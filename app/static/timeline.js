@@ -625,7 +625,7 @@ function shortcuts() {
     ['Step one second', 'Shift ← / →'],
     ['Undo / redo', modLabel + ' Z / ' + modLabel + ' Shift Z'],
     ['Save now', modLabel + ' S'],
-    ['Show shortcuts', '?'],
+    ['Show shortcuts', 'Ctrl + / (or ?)'],
   ];
   show(
     'Keyboard shortcuts',
@@ -689,6 +689,7 @@ document.addEventListener('keydown', (e) => {
     }
     return;
   }
+  if ((e.ctrlKey && !e.metaKey && (e.code === 'Slash' || e.key === '/')) && !e.isComposing && !e.repeat && !$('#studio').hidden) { e.preventDefault(); if (modal.open) hide(); shortcuts(); return; }
   if (!project || modal.open || e.isComposing || e.defaultPrevented || e.altKey || $('#studio').hidden)
     return;
   if (trimDrag) {
