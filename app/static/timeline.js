@@ -8,6 +8,16 @@ const clipStart = (i = selected, which = lane) => startOf(i, clipsFor(which));
 const clipEnd = () => clipStart() + currentClip().duration;
 const trackLength = (which) => (which === 'audio' ? track() : total());
 const sourceTime = (clip, delta) => clip.start + delta * (clip.speed || 1);
+// A slip moves the source window. Round the last legal in point down to a millisecond.
+function slipLimit(clip) {
+  const asset = A[clip.id];
+  if (asset.kind === 'image') return 0;
+  const spare = asset.duration - clip.duration * (clip.speed || 1);
+  return Math.max(0, Math.floor(spare * 1000 + 1e-6) / 1000);
+}
+const slipPosition = (start, limit) => 100 * clamp(start / limit, 0, 1) + '%';
+const onMac = /Mac|iPhone|iPad/.test(navigator.platform);
+const slipKey = onMac ? 'Option' : 'Alt';
 const editSnapshot = () => ({ S: structuredClone(S), lane, selected, pos });
 let multiClips = new Set(), selectionAnchor = -1;
 let clipCopy = null,
@@ -73,6 +83,12 @@ function syncMusic(force) {
   if (force || changed || Math.abs(audio.currentTime - v) > 0.22) audio.currentTime = Math.max(0, v);
   if (playing && audio.paused) audio.play().catch(() => {});
 }
+function clipWaveform(s, px) {
+  const a = A[s.id];
+  const lo = Math.floor((a.peaks.length * s.start) / a.duration);
+  const hi = Math.ceil((a.peaks.length * sourceTime(s, s.duration)) / a.duration);
+  return waveform(a.peaks.slice(lo, hi), clamp(Math.round(px / 3), 8, 4200));
+}
 function renderClips(which, len, w) {
   const isAudio = which === 'audio';
   return clipsFor(which)
@@ -90,18 +106,20 @@ function renderClips(which, len, w) {
         .filter(Boolean)
         .join(' ');
       const name = esc(a.name),
-        title = `${label} ${num} · ${name} · ${s.duration}s ${badge} · Right-click for actions`;
-      let content = `<b>${num}</b>`;
-      if (isAudio) {
-        const lo = Math.floor((a.peaks.length * s.start) / a.duration);
-        const hi = Math.ceil((a.peaks.length * sourceTime(s, s.duration)) / a.duration);
-        content =
-          waveform(a.peaks.slice(lo, hi), clamp(Math.round(px / 3), 8, 4200)) + `<span>${name}</span>`;
-      }
+        limit = slipLimit(s),
+        hint = limit
+          ? ` · Source ${s.start}s–${roundTime(sourceTime(s, s.duration))}s · Drag ↔ or ${slipKey}-drag to slip`
+          : '',
+        title = `${label} ${num} · ${name} · ${s.duration}s ${badge}${hint} · Right-click for actions`;
+      const content = isAudio ? clipWaveform(s, px) + `<span>${name}</span>` : `<b>${num}</b>`;
+      const slip = limit
+        ? `<i class="slipTrack" aria-hidden="true"><i data-slip style="--at:${slipPosition(s.start, limit)}"
+            title="Drag to slip · left for earlier, right for later · ${slipKey}-drag for fine control">↔${px >= 110 ? ' Slip' : ''}</i></i>`
+        : '';
       return `<button draggable="true" title="${title}" aria-label="${title}" aria-pressed="${on}" data-${isAudio ? 'music' : 'shot'}="${i}"
       class="${isAudio ? 'waveBox' : 'shot'} clip ${on ? 'on' : ''} ${px < 38 ? 'narrow' : ''}"
       style="width:${(100 * s.duration) / len}%;${isAudio ? '' : `background-image:url(${file(s.id, true)})`}">
-      ${content}${badge ? `<em>${badge}</em>` : ''}
+      ${content}${badge ? `<em>${badge}</em>` : ''}${slip}
       <i data-edge="left" title="Drag to trim start"></i><i data-edge="right" title="Drag to trim end"></i>
     </button>`;
     })
@@ -256,15 +274,45 @@ function trimPanel() {
     `<p>${esc(a.name)} · ${image ? 'Still image' : 'Source ' + timecode(a.duration) + ' · ' + (s.speed || 1) + '×'}</p>
      <div class="row">${image ? '' : `<label>Source in (s)<input id="trimStart" type="number" value="${s.start}" min="0" step=".001"></label>`}
      <label>Timeline length (s)<input id="length" type="number" value="${s.duration}" min=".1" step=".001"></label></div>
+     ${image ? '' : `<label id="slipField">Slip source <output for="slipSource"></output>
+       <input type="range" id="slipSource" min="0" step=".001" aria-label="Slip source"></label>`}
      <div class="actions">${action('left', 'Left', 'MoveLeft')}${action('right', 'Right', 'MoveRight')}<div class="spacer"></div>${action('saveTrim', 'Apply', '', 'primary')}</div>`,
   );
   $('#body [data-act=left]').disabled = selected === 0;
   $('#body [data-act=right]').disabled = selected === clipsFor(lane).length - 1;
+  if (!image) {
+    const input = $('#trimStart'), length = $('#length'), slider = $('#slipSource');
+    const refresh = () => {
+      const clip = { ...s, start: Number(input.value), duration: Number(length.value) };
+      const limit = slipLimit(clip);
+      $('#slipField').hidden = !limit || clip.duration <= 0;
+      slider.max = limit;
+      slider.value = clip.start;
+      const end = roundTime(sourceTime(clip, clip.duration));
+      $('#slipField output').textContent = `${clip.start.toFixed(3)}s – ${end.toFixed(3)}s`;
+    };
+    input.oninput = length.oninput = refresh;
+    slider.oninput = () => {
+      input.value = slider.value;
+      refresh();
+    };
+    refresh();
+  }
+}
+function applySlip(clip, start) {
+  if (start === clip.start) return;
+  edit(lane === 'audio' ? 'Slipped music' : 'Slipped shot', () => {
+    clip.start = start;
+  });
 }
 function saveTrim() {
   const s = currentClip(),
     start = roundTime(Number($('#trimStart')?.value || 0)),
     duration = roundTime(Number($('#length').value));
+  if (duration === s.duration && (start === s.start || (start >= 0 && start <= slipLimit(s)))) {
+    hide();
+    return applySlip(s, start);
+  }
   if (!validRange(s, start, duration, s.speed || 1))
     return tell('Choose a range inside the source and timeline limits.');
   hide();
@@ -283,6 +331,7 @@ function beginTrim(e, el, edge) {
   closeClipMenu();
   document.activeElement?.blur();
   const before = pos;
+  const previous = { lane, selected, multiClips, selectionAnchor };
   selectElement(el, e, true);
   const s = currentClip();
   trimDrag = {
@@ -292,17 +341,57 @@ function beginTrim(e, el, edge) {
     orig: s,
     draft: { ...s },
     before,
+    previous,
     x: e.clientX,
     len: span(),
     width: sequence.getBoundingClientRect().width,
   };
+  if (edge === 'slip') {
+    const grip = el.querySelector('[data-slip]');
+    const travel = grip.parentElement.clientWidth - grip.offsetWidth;
+    trimDrag.grip = grip;
+    trimDrag.limit = slipLimit(s);
+    // Slide the handle over the whole source, or use the zoomed timeline scale for fine control.
+    trimDrag.secondsPerPixel = e.altKey
+      ? (trimDrag.len / trimDrag.width) * (s.speed || 1)
+      : trimDrag.limit / Math.max(24, travel);
+    el.classList.add('slipping');
+    moveSlip(e, trimDrag);
+  }
   el.draggable = false;
   sequence.setPointerCapture(e.pointerId);
   document.body.classList.add('trimming');
 }
+function trimTip(e, el, message) {
+  const tip = $('#trimTip');
+  tip.hidden = false;
+  tip.textContent = message;
+  tip.style.left = clamp(e.clientX - tip.offsetWidth / 2, 6, innerWidth - tip.offsetWidth - 6) + 'px';
+  tip.style.top = Math.max(4, el.getBoundingClientRect().top - tip.offsetHeight - 5) + 'px';
+}
+function moveSlip(e, d) {
+  const { orig, draft, grip, limit, el } = d;
+  const delta = (e.clientX - d.x) * d.secondsPerPixel;
+  const start = delta === 0 ? orig.start : clamp(roundTime(orig.start + delta), 0, limit);
+  if (start !== draft.start) {
+    draft.start = start;
+    grip.style.setProperty('--at', slipPosition(start, limit));
+    const preview = sourceTime(draft, clamp(pos - clipStart(), 0, draft.duration - 0.001));
+    if (lane === 'audio') {
+      const wave = el.querySelector('.waveform');
+      if (wave) wave.outerHTML = clipWaveform(draft, (d.width * draft.duration) / d.len);
+      audio.currentTime = preview;
+    } else {
+      movie.currentTime = preview;
+    }
+  }
+  const end = roundTime(sourceTime(draft, draft.duration));
+  trimTip(e, el, `Slip · In ${start.toFixed(3)}s · Out ${end.toFixed(3)}s · ${draft.duration}s fixed`);
+}
 function moveTrim(e) {
   const d = trimDrag;
   if (!d || d.id !== e.pointerId) return;
+  if (d.edge === 'slip') return moveSlip(e, d);
   const { orig: s, el, len } = d,
     left = d.edge === 'left',
     a = A[s.id],
@@ -319,29 +408,38 @@ function moveTrim(e) {
   d.draft = { ...s, start, duration };
   el.style.width = (100 * duration) / len + '%';
   if (left) el.style.marginLeft = (100 * (s.duration - duration)) / len + '%';
-  const tip = $('#trimTip');
-  tip.hidden = false;
-  tip.textContent =
+  trimTip(
+    e, el,
     (a.kind === 'image'
       ? ''
       : (left ? 'In ' + start : 'Out ' + roundTime(start + duration * rate)) + 's · ') +
     duration +
-    's';
-  tip.style.left = clamp(e.clientX - tip.offsetWidth / 2, 6, innerWidth - tip.offsetWidth - 6) + 'px';
-  tip.style.top = Math.max(4, el.getBoundingClientRect().top - tip.offsetHeight - 5) + 'px';
+    's',
+  );
   const v = left ? start : start + duration * rate - 1 / 48;
   if (a.kind === 'video' && !movie.hidden) movie.currentTime = clamp(v, 0, a.duration - 0.001);
   if (a.kind === 'audio') audio.currentTime = clamp(v, 0, a.duration - 0.001);
 }
 function endTrim(commit) {
   if (!trimDrag) return;
-  const { orig, draft, before, el, id, edge } = trimDrag;
+  const { orig, draft, before, previous, el, id, edge } = trimDrag;
   trimDrag = null;
   el.draggable = true;
   document.body.classList.remove('trimming');
   $('#trimTip').hidden = true;
   if (sequence.hasPointerCapture(id)) sequence.releasePointerCapture(id);
   pos = before;
+  if (edge === 'slip') {
+    if (commit && currentClip() === orig && draft.start !== orig.start &&
+        draft.start >= 0 && draft.start <= slipLimit(orig))
+      return applySlip(orig, draft.start);
+    if (!commit && currentClip() === orig)
+      ({ lane, selected, multiClips, selectionAnchor } = previous);
+    buttons();
+    timeline();
+    sync(true);
+    return;
+  }
   if (
     commit &&
     orig === currentClip() &&
@@ -358,14 +456,25 @@ function endTrim(commit) {
   }
 }
 sequence.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 || !e.isPrimary || trimDrag) return;
   const handle = e.target.closest('[data-edge]');
-  if (handle && e.button === 0 && e.isPrimary && !trimDrag)
-    beginTrim(e, handle.closest('.clip'), handle.dataset.edge);
+  const el = e.target.closest('.clip');
+  if (!el) return;
+  if (handle) return beginTrim(e, el, handle.dataset.edge);
+  if (e.shiftKey || !(e.altKey || e.target.closest('[data-slip]'))) return;
+  if (!el.querySelector('[data-slip]')) {
+    e.preventDefault();
+    return tell('Slip needs a video or music clip with unused source material.');
+  }
+  beginTrim(e, el, 'slip');
 });
 sequence.addEventListener('pointermove', moveTrim);
 sequence.addEventListener('pointerup', (e) => {
-  if (e.pointerId === trimDrag?.id) endTrim(true);
+  if (e.pointerId !== trimDrag?.id) return;
+  if (trimDrag.edge === 'slip') moveSlip(e, trimDrag);
+  endTrim(true);
 });
+window.addEventListener('blur', () => endTrim(false));
 for (const event of ['pointercancel', 'lostpointercapture'])
   sequence.addEventListener(event, (e) => {
     if (e.pointerId === trimDrag?.id) endTrim(false);
@@ -376,7 +485,7 @@ sequence.onclick = (e) => {
   else if (e.target.closest('#ruler')) seek(cursorTime(e));
 };
 sequence.ondblclick = (e) => {
-  if (e.target.closest('.clip') && !e.target.closest('[data-edge]')) trimPanel();
+  if (e.target.closest('.clip') && !e.target.closest('[data-edge],[data-slip]')) trimPanel();
 };
 $('#ruler').onpointerdown = (e) => {
   if (e.button !== 0) return;
@@ -573,7 +682,7 @@ function replaceRef(from, id) {
     updateTags(old, from, id);
   });
 }
-const modLabel = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
+const modLabel = onMac ? '⌘' : 'Ctrl';
 const menuButton = (act, text, ic, key = '', disabled = false) =>
   `<button data-act="${act}" ${disabled ? 'disabled' : ''}>${icon(ic)}${text}<kbd>${key}</kbd></button>`;
 function closeClipMenu() {
@@ -596,7 +705,7 @@ function openClipMenu(x, y, focus = false) {
           menuButton('freeze', 'Freeze at playhead', 'Camera', 'F')
         : ''
     }
-    ${s ? menuButton('trim', 'Trim clip…', 'SlidersHorizontal') + menuButton('split', 'Split at playhead', 'Scissors', 'S') + '<hr>' : ''}
+    ${s ? menuButton('trim', slipLimit(s) ? 'Trim or slip…' : 'Trim clip…', 'SlidersHorizontal') + menuButton('split', 'Split at playhead', 'Scissors', 'S') + '<hr>' : ''}
     ${s ? menuButton('duplicate', 'Duplicate', 'Copy', 'Shift D') + menuButton('copy', 'Copy', 'Copy', modLabel + ' C') : ''}
     ${menuButton('paste', 'Paste', 'FolderPlus', modLabel + ' V', !clipCopy)}
     ${s ? `<div class="moveRow">${menuButton('moveLeft', 'Left', 'MoveLeft', '', selected === 0)}${menuButton('moveRight', 'Right', 'MoveRight', '', selected === clipsFor(lane).length - 1)}</div><hr>` + menuButton('remove', 'Remove clip', 'Trash2', 'X') : ''}`;
@@ -628,6 +737,9 @@ window.addEventListener('resize', closeClipMenu);
 $('#scroll').addEventListener('scroll', closeClipMenu);
 function shortcuts() {
   const rows = [
+    ['Slip a trimmed clip', 'Drag ↔ Slip'],
+    ['Slip at timeline scale', slipKey + ' + drag'],
+    ['Cancel a trim or slip', 'Esc'],
     ['Remove selected clip', 'X / Delete / Backspace'],
     ['Duplicate', 'Shift D'],
     ['Copy / paste', modLabel + ' C / ' + modLabel + ' V'],
@@ -644,7 +756,7 @@ function shortcuts() {
   ];
   show(
     'Keyboard shortcuts',
-    `<p>Click a video or music clip to select it. Drag either edge to trim. Right-click or open ••• for speed, order and more.</p>
+    `<p>Drag an edge to trim. Hover over a trimmed video or music clip and drag ↔ Slip left for earlier material or right for later. Both cuts stay fixed. Drag the clip body to reorder.</p>
     <div class="keyRows">${rows.map(([label, key]) => `<div>${label}<kbd>${key}</kbd></div>`).join('')}</div>
     <p>Shift F also works in a Media video. It attaches a still without changing the cut. F inserts a 2 s hold. Removing a clip leaves its file in Media. Text fields keep their usual shortcuts.</p>`,
   );
@@ -687,6 +799,11 @@ Object.assign(handlers, {
   nextFrame: () => stepAsset(1),
 });
 document.addEventListener('keydown', (e) => {
+  if (trimDrag) {
+    if (e.key === 'Escape') endTrim(false);
+    e.preventDefault();
+    return;
+  }
   if (
     modal.open &&
     $('#body video.previewMedia') &&
@@ -707,11 +824,6 @@ document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey && !e.metaKey && (e.code === 'Slash' || e.key === '/')) && !e.isComposing && !e.repeat && !$('#studio').hidden) { e.preventDefault(); if (modal.open) hide(); shortcuts(); return; }
   if (!project || modal.open || e.isComposing || e.defaultPrevented || e.altKey || $('#studio').hidden)
     return;
-  if (trimDrag) {
-    if (e.key === 'Escape') endTrim(false);
-    e.preventDefault();
-    return;
-  }
   if (e.key === 'Escape' && !clipMenu.hidden) {
     closeClipMenu();
     return;

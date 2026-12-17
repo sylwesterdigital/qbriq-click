@@ -1139,6 +1139,22 @@ dialog.wide {
 #body .row > label {
   flex: 1;
 }
+#slipField output {
+  float: right;
+  color: var(--lime);
+  font-variant-numeric: tabular-nums;
+}
+#slipSource {
+  display: block;
+  width: 100%;
+  height: 6px;
+  margin: 12px 0 6px;
+}
+#slipSource::-webkit-slider-thumb {
+  background: var(--lime);
+  height: 15px;
+  width: 15px;
+}
 .gallery {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
@@ -1830,6 +1846,54 @@ dialog.wide {
 .clip.narrow b,
 .clip.narrow span {
   display: none;
+}
+.slipTrack {
+  position: absolute;
+  inset: auto min(12px, 27%) 2px;
+  height: 18px;
+  border-radius: 6px;
+  background: #0e1015c9;
+  pointer-events: none;
+  visibility: hidden;
+}
+.slipTrack::before {
+  content: '';
+  position: absolute;
+  inset: 8px 5px auto;
+  height: 2px;
+  background: #ffffff56;
+}
+.clip:is(:hover, :focus-visible, .slipping) .slipTrack {
+  visibility: visible;
+}
+.clip:has(.slipTrack):is(:hover, :focus-visible, .slipping) em {
+  visibility: hidden;
+}
+.clip [data-slip] {
+  position: absolute;
+  left: var(--at);
+  transform: translateX(calc(-1 * var(--at)));
+  background: var(--lime);
+  color: #18220f;
+  box-shadow: 0 1px 4px #0006;
+  border-radius: 6px;
+  padding: 0 7px;
+  max-width: 100%;
+  display: flex;
+  justify-content: center;
+  font: 600 11px/18px Inter, sans-serif;
+  pointer-events: auto;
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
+}
+.clip [data-slip]:hover,
+.clip.slipping [data-slip] {
+  background: white;
+}
+@media (hover: none) {
+  .clip.on .slipTrack { visibility: visible; }
+  .clip.on:has(.slipTrack) em { visibility: hidden; }
 }
 .clip [data-edge] {
   position: absolute;

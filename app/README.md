@@ -1,10 +1,18 @@
-# qbriq.click · v0.1.2
+# qbriq.click · v0.2.6
 
 A single-page music video studio for macOS and Ubuntu. Flask serves the editor and private media. SQLite keeps accounts, edits, prompts, references and render jobs. A separate worker talks to Meta and renders local MP4s with FFmpeg. Frontend libraries, fonts and the sample project ship with the release.
 
-## Updating from v0.1.0 or v0.1.1
+## Updating to v0.2.6
 
-Wait for any current render to finish and check that the project says **Saved**. Place the intact `QBRIQ_CLICK_RELEASE_v0.1.2.zip` in `updates/`. Keep the current watcher running. Once the log shows `Installed local release v0.1.2` and the local server has restarted, hard-refresh the studio with Cmd+Shift+R. The watcher itself stays at v0.1.0. This full release includes the macOS temporary folder fix. Projects, earlier saved edits, media and keys stay in the data directory.
+When the project shows **Saved** and current renders have finished, put the intact `QBRIQ_CLICK_RELEASE_v0.2.6.zip` in `updates/`. The existing watcher picks it up. Refresh Studio after the local service restarts and check the version beside the logo. The watcher stays at v0.1.6.
+
+### Slip a trimmed video or music clip
+
+Hover over a clip that uses part of a longer file. Drag **↔ Slip** to the right to use a later section or to the left to use an earlier one. The handle covers the available source range. For example, a five-second shot can move from seconds 2–7 to 12–17 while both timeline cuts stay in place.
+
+The preview or waveform and source times update as you drag. Release to apply the change in one undo step. **Esc** cancels it. For fine control, hold **Option** on Mac or **Alt** on Windows or Linux and drag the clip body at the current timeline zoom. For narrow clips, double-click and use **Slip source**. On a touchscreen, select the clip to reveal the handle.
+
+Speed and length stay fixed. A video's own sound follows the picture. A separate music track stays in place unless you slip that track. Stills and clips using their full source have no slip handle.
 
 ### Use one frame as a reference
 
@@ -24,6 +32,8 @@ Select a picture or music clip to see its green outline. Drag its left or right 
 | Use the current frame as an image reference | Shift+F |
 | Insert a two-second hold on the current video frame | F |
 | Play a selected video backwards or restore forward playback | R |
+| Slip a trimmed video or music clip | Drag ↔ Slip or Option/Alt-drag the clip body |
+| Cancel an in-progress slip or trim | Esc |
 | Split at the playhead on the selected track | S |
 | Duplicate the selected clip | Shift+D |
 | Copy or paste within the current project | Cmd/Ctrl+C or Cmd/Ctrl+V |
@@ -47,7 +57,7 @@ brew install python@3.12 ffmpeg
 Start in the root of the existing `qbriq-click` clone. Save the original ZIP in `updates/`. Keep its exact filename. Some browsers unpack downloads automatically. If that happens, save the intact ZIP again. The first release includes the watcher.
 
 ```bash
-unzip -p updates/QBRIQ_CLICK_RELEASE_v0.1.2.zip watch-updates.sh > watch-updates.sh
+unzip -p updates/QBRIQ_CLICK_RELEASE_v0.2.6.zip watch-updates.sh > watch-updates.sh
 chmod +x watch-updates.sh
 ./watch-updates.sh --serve
 ```
@@ -143,3 +153,6 @@ Edit a separate working copy for new releases. Bump `app/version.json`. For watc
 
 [Video guide](https://dev.meta.ai/docs/muse-video) · [File uploads](https://dev.meta.ai/docs/file-handling) · [Prices](https://dev.meta.ai/docs/pricing-rate-limits). The app bundles Three.js, Lucide icons and Inter subsets. License notices are in `app/static/`.
 
+### Optional browser regression
+
+The slip gesture test runs against a temporary project on loopback. With Playwright for Python and Chromium installed in a development environment, run `python -m unittest discover -s tests -p browser_slip.py -v` from `app/`. Set `QBRIQ_TEST_CHROMIUM` to use a specific Chromium binary. This separate test adds no dependencies to the watcher or server.
