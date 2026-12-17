@@ -1,0 +1,1235 @@
+'use strict';
+const $ = (s) => document.querySelector(s),
+  $$ = (s) => [...document.querySelectorAll(s)];
+const icon = (name, cl = '') => `<svg aria-hidden="true" class="${cl}"><use href="#${name}"/></svg>`;
+const esc = (s) =>
+  String(s ?? '').replace(
+    /[&<>"']/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
+  );
+const fmt = (s) =>
+  String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+const timecode = (s) => fmt(s) + '.' + (Math.floor((s + 0.00001) * 10) % 10);
+const money = (c) => '$' + (c / 100).toFixed(2);
+const when = (t) =>
+  new Date(1000 * t).toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+const file = (id, thumb = false) => '/api/media/' + id + (thumb ? '?thumb' : '');
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const action = (name, text, ic = '', cl = 'outline') =>
+  `<button class="${cl}" data-act="${name}">${ic ? icon(ic) : ''}${text}</button>`;
+const download = (id) =>
+  `<a class="primary" href="${file(id)}?download" download>${icon('Download')}Download</a>`;
+const modal = $('#modal'),
+  body = $('#body'),
+  audio = $('#music'),
+  movie = $('#movie'),
+  still = $('#still');
+let me,
+  project,
+  S,
+  A = {},
+  selected = 0,
+  lane = 'video',
+  pos = 0,
+  playing = false,
+  muted = false,
+  loop = false,
+  zoom = 1,
+  fit = true,
+  filter = 'all';
+let dirty = '',
+  timer,
+  chain = Promise.resolve(),
+  saveError = false,
+  undo = [],
+  redo = [],
+  lastEdit = '',
+  editTime = 0;
+let tick,
+  base,
+  origin,
+  showId = null,
+  toastTimer,
+  pollTimer,
+  picking = null,
+  cleanup = () => {},
+  pending = new Set();
+let handlers = {};
+const endpoint = (extra = '') => '/api/projects/' + project.id + extra;
+const total = () => S.shots.reduce((v, s) => v + s.duration, 0);
+const track = () => S.music.reduce((v, s) => v + s.duration, 0);
+const span = () => Math.max(1, total(), track(), S.shots.length || S.song ? 0 : 30);
+const startOf = (i, clips = S.shots) => clips.slice(0, i).reduce((v, s) => v + s.duration, 0);
+const playingLength = () => Math.max(total(), track());
+const activeJob = () => project.jobs.find((j) => !['completed', 'failed'].includes(j.status));
+const uid = () => crypto.randomUUID().replaceAll('-', '');
+for (const el of $$('[data-i]')) el.outerHTML = icon(el.dataset.i);
+$('#duration').innerHTML = Array.from(
+  { length: 27 },
+  (_, i) => `<option value="${i + 4}">${i + 4} s</option>`,
+).join('');
+async function api(path, method = 'GET', data) {
+  const form = data instanceof FormData;
+  const response = await fetch(path, {
+    method,
+    headers: { 'X-Qbriq': 'studio', ...(!form && data ? { 'Content-Type': 'application/json' } : {}) },
+    body: form ? data : JSON.stringify(data),
+  });
+  const raw = await response
+    .json()
+    .catch(() => ({ error: 'Server unavailable. Check the service and upload size.' }));
+  if (!response.ok) throw Error(raw.error || 'Request failed.');
+  return raw;
+}
+function tell(message) {
+  const box = $('#toast');
+  (modal.open ? modal : document.body).append(box);
+  box.textContent = message;
+  box.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (box.hidden = true), 4800);
+}
+const report = (e) => tell(e.message || String(e));
+function hide() {
+  cleanup();
+  cleanup = () => {};
+  modal.close();
+  body.replaceChildren();
+  picking = null;
+}
+function show(title, html, wide = false) {
+  cleanup();
+  cleanup = () => {};
+  picking = null;
+  $('#modal h2').textContent = title;
+  modal.className = wide ? 'wide' : '';
+  body.innerHTML = html;
+  if (!modal.open) modal.showModal();
+  modal.scrollTop = 0;
+}
+modal.addEventListener('cancel', (e) => {
+  e.preventDefault();
+  hide();
+});
+modal.addEventListener('click', (e) => {
+  if (
+    e.target === modal &&
+    (e.clientX < modal.getBoundingClientRect().left ||
+      e.clientX > modal.getBoundingClientRect().right ||
+      e.clientY < modal.getBoundingClientRect().top ||
+      e.clientY > modal.getBoundingClientRect().bottom)
+  )
+    hide();
+});
+function gate(register = false) {
+  $('#studio').hidden = true;
+  $('#gate').hidden = false;
+  $('#gate').innerHTML =
+    `<section id="welcome"><div class="loginArt"><div class="row"><span>RED SIGNAL</span><div class="spacer"></div><span>01 / 04</span></div></div><form id="login"><div class="logo"><img src="/static/mark.svg" alt="">qbriq<span>.click</span></div>
+ <h2>${register ? 'Create your workspace' : 'Sign in to your studio'}</h2>
+ <label>Username<input name="login" required minlength="3" maxlength="32" autocomplete="username" placeholder="Your username"></label>
+ <label>Password<input type="password" required minlength="10" autocomplete="${register ? 'new-password' : 'current-password'}" name="password" placeholder="At least 10 characters"></label>
+ ${register ? '<p>Bring your own Meta API key for video generation. Local editing and MP4 export work without one.</p>' : ''}
+ <div class="err"></div><button class="primary">${register ? 'Create account' : 'Sign in'}${icon('ArrowRight')}</button>
+ <button type="button" class="subtle" data-act="${register ? 'signin' : 'signup'}">${register ? 'Already registered? Sign in' : 'Create a new account'}</button>
+ ${me.local ? action('local', 'Open local studio', '', 'subtle') : ''}</form></section>`;
+  $('#login').onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      await api(
+        '/api/auth/' + (register ? 'register' : 'login'),
+        'POST',
+        Object.fromEntries(new FormData(e.target)),
+      );
+      location.reload();
+    } catch (ex) {
+      $('#login .err').textContent = ex.message;
+    }
+  };
+}
+async function init() {
+  me = await api('/api/me');
+  if (!me.user) return gate();
+  $('.avatar').textContent = me.user === 'local' ? 'L' : me.user.slice(0, 2);
+  const all = (await api('/api/projects')).items;
+  if (!all.length) {
+    $('#gate').hidden = false;
+    $('#gate').innerHTML =
+      '<div class="stack"><div class="logo"><img src="/static/mark.svg" alt="">qbriq<span>.click</span></div>' +
+      action('new', 'New project', 'Plus', 'primary') +
+      action('settings', 'Workspace', 'Settings', 'subtle') +
+      '</div>';
+    return projectForm(true);
+  }
+  const last = localStorage.getItem('qbriq:last:' + me.user);
+  await openProject(all.find((p) => p.id === last)?.id || all[0].id);
+}
+async function openProject(id) {
+  if (project) await flush();
+  const next = await api('/api/projects/' + id);
+  stop();
+  hide();
+  clearTimeout(pollTimer);
+  $('#gate').hidden = true;
+  $('#studio').hidden = false;
+  project = next;
+  S = project.state;
+  A = Object.fromEntries(next.assets.map((a) => [a.id, a]));
+  localStorage.setItem('qbriq:last:' + me.user, id);
+  resetTimeline();
+  pending.clear();
+  showId = null;
+  filter = 'all';
+  undo = [];
+  redo = [];
+  lastEdit = '';
+  zoom = 1;
+  $('#zoom').value = 1;
+  $('#scroll').scrollLeft = 0;
+  document.title = next.name + ' · qbriq.click';
+  saved('Saved');
+  paint();
+  if (activeJob()) planPoll();
+}
+function saved(msg) {
+  if ($('#saveStatus').textContent === msg) return;
+  $('#saveStatus').innerHTML =
+    icon(msg === 'Saved' ? 'CloudCheck' : msg === 'Saving…' ? 'CloudUpload' : 'TriangleAlert') + esc(msg);
+}
+function schedule(label) {
+  dirty = label;
+  clearTimeout(timer);
+  saved('Saving…');
+  timer = setTimeout(() => flush().catch(report), label === 'Edited prompt' ? 2200 : 550);
+}
+function flush() {
+  clearTimeout(timer);
+  if (!dirty) return chain;
+  const current = project,
+    action = dirty,
+    snapshot = structuredClone(S),
+    name = current.name;
+  dirty = '';
+  chain = chain
+    .catch(() => {})
+    .then(async () => {
+      try {
+        const res = await api('/api/projects/' + current.id, 'PUT', {
+          action,
+          state: snapshot,
+          name,
+          revision: current.revision,
+        });
+        current.revision = res.revision;
+        saveError = false;
+        if (!dirty) saved('Saved');
+      } catch (e) {
+        saveError = true;
+        saved('Save failed');
+        if (!dirty) dirty = action;
+        throw e;
+      }
+    });
+  return chain;
+}
+addEventListener('beforeunload', (e) => {
+  if (dirty || saveError || $('#saveStatus').textContent === 'Saving…') {
+    e.preventDefault();
+    e.returnValue = '';
+  }
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && dirty) flush().catch(report);
+});
+function edit(label, mutate, repaint = true) {
+  if (dirty && (dirty !== label || label !== 'Edited prompt')) flush().catch(report);
+  if (label !== 'Edited prompt' || lastEdit !== label || Date.now() - editTime > 2200) {
+    undo.push(editSnapshot());
+    if (undo.length > 80) undo.shift();
+  }
+  lastEdit = label;
+  editTime = Date.now();
+  redo = [];
+  const oldGuide = repaint && S.guide && S.prompt.includes('@Audio') ? tags() : null;
+  const oldPrompt = S.prompt;
+  mutate();
+  if (repaint) syncMusicFields();
+  if (oldGuide && !S.guide && S.prompt === oldPrompt && label !== 'Restored edit') updateTags(oldGuide);
+  schedule(label);
+  if (repaint) paint();
+  else buttons();
+}
+function travel(src, dst, label) {
+  if (!src.length) return;
+  stop();
+  dst.push(editSnapshot());
+  ({ S, selected, lane, pos } = src.pop());
+  lastEdit = '';
+  schedule(label);
+  paint();
+}
+function buttons() {
+  $('[data-act=undo]').disabled = !undo.length;
+  $('[data-act=redo]').disabled = !redo.length;
+  for (let act of ['split', 'duplicate', 'remove', 'trim'])
+    $('#timeline [data-act=' + act + ']').disabled = !currentClip();
+  $('#timeline [data-act=clipMenu]').disabled = !currentClip() && !clipCopy;
+}
+function paint() {
+  closeClipMenu();
+  pos = clamp(pos, 0, span());
+  $('#title span').textContent = project.name;
+  $('#prompt').value = S.prompt;
+  $('#duration').value = S.duration;
+  $('#ratio').value = S.ratio;
+  for (const b of $$('[data-mode]')) b.classList.toggle('on', b.dataset.mode === S.mode);
+  $('#previousRow').hidden = S.mode !== 'continue';
+  $('[data-act=clearPrevious]').hidden = !S.previous;
+  $('#previous').textContent = S.previous
+    ? 'Previous · ' + A[S.previous].name
+    : '＋ Choose previous video';
+  $('#cueRow').hidden = !S.song;
+  $('#guide').checked = S.guide;
+  $('#cue').textContent = fmt(S.cue) + ' ↗';
+  $('#letters').textContent = S.prompt.length + ' / 6000';
+  buttons();
+  mediaBin();
+  refs();
+  jobsUI();
+  timeline();
+  layout();
+  sync(true);
+}
+function waveform(peaks, width = 420) {
+  if (!peaks?.length) return '';
+  let d = '';
+  for (let j = 0; j < width; j++) {
+    let h = Math.max(1, peaks[Math.floor((j * peaks.length) / width)] * 0.48);
+    d += `M${j * 3} ${50 - h}h1.95v${2 * h}h-1.95Z`;
+  }
+  return `<svg viewBox="0 0 ${width * 3} 100" class="waveform" preserveAspectRatio="none"> <path d="${d}"/></svg>`;
+}
+function tile(a) {
+  return `<div class="tile">${a.kind === 'audio' ? waveform(a.peaks, 85) : `<img loading="lazy" draggable="false" src="${file(a.id, true)}" alt="">`}
+ ${icon(a.kind === 'audio' ? 'Music2' : a.kind === 'video' ? 'Video' : 'Image')}${a.duration ? `<span class="badge">${fmt(a.duration)}</span>` : ''}<div class="hint" data-plus="${a.id}" title="${a.kind === 'audio' ? 'Set soundtrack' : 'Add as reference'}">${icon('Plus')}</div></div><span>${esc(a.name)}</span>`;
+}
+function mediaBin() {
+  $('#mediaCount').textContent = project.assets.length;
+  for (const b of $$('[data-filter]')) b.classList.toggle('on', b.dataset.filter === filter);
+  $('#assets').innerHTML =
+    project.assets
+      .filter((a) => filter === 'all' || a.kind === filter)
+      .map(
+        (a) =>
+          `<button draggable="true" data-item="${a.id}" class="asset ${a.kind}" title="${esc(a.name)}">${tile(a)}</button>`,
+      )
+      .join('') +
+    `<button class="drop" data-act="import">${icon('CloudUpload')}Drop files or import</button>`;
+}
+function tags() {
+  const count = { image: 0, audio: 0, video: 0 };
+  let entries = S.refs.map((id) => {
+    const a = A[id];
+    return { a, tag: '@' + a.kind[0].toUpperCase() + a.kind.slice(1) + ++count[a.kind] };
+  });
+  if (S.guide)
+    entries.push({
+      a: A[S.music[findAt(S.cue, S.music)]?.id || S.song],
+      tag: '@Audio' + ++count.audio,
+      guide: true,
+    });
+  return entries;
+}
+function refs() {
+  const items = tags();
+  $('#refCount').textContent = items.length || '';
+  $('[data-act=clearRefs]').hidden = !items.length;
+  $('#refs').innerHTML =
+    items
+      .map(
+        ({ a, tag, guide }) =>
+          `<div class="ref"><button class="refSwap" ${guide ? 'data-act="cue"' : `data-replace="${a.id}"`} title="${guide ? 'Change song cue' : 'Replace ' + tag} · ${esc(a.name)}">${a.kind === 'audio' ? icon('AudioLines') : `<img src="${file(a.id, true)}" alt="">`}<span>${tag}</span></button>
+    <button class="refRemove" data-ref="${guide ? 'cue' : a.id}" aria-label="Remove ${tag}" title="Remove ${tag}">${icon('X')}</button></div>`,
+      )
+      .join('') +
+    `<button class="ref add" data-act="reference" title="Add or import references" aria-label="Add or import references">${icon('Plus')}</button>`;
+  $('#price').textContent = money(cents());
+}
+function cents() {
+  const input = S.refs.filter((id) => A[id].kind === 'video').reduce((v, id) => v + A[id].duration, 0);
+  return Math.ceil(
+    (input + S.duration + (S.mode === 'continue' && S.previous ? A[S.previous].duration : 0)) * 8 - 1e-7,
+  );
+}
+function timeline() {
+  const len = span(),
+    w = $('#scroll').clientWidth * zoom,
+    step = [1, 2, 4, 5, 8, 10, 15, 20, 30, 60, 120, 300, 600].find((j) => (w * j) / len >= 74) || 600;
+  $('#sequence').style.width = zoom * 100 + '%';
+  let ticks = '';
+  for (let i = 0; i < len - step * 0.6 && i < len - (54 * len) / Math.max(1, w); i += step)
+    ticks += `<span style="left:${(100 * i) / len}%">${fmt(i)}</span>`;
+  $('#ruler').style.backgroundSize = (25 * step) / len + '% 6px';
+  $('#ruler').innerHTML = ticks + `<span style="left:100%">${fmt(len)}</span>`;
+  $('#clips').innerHTML =
+    renderClips('video', len, w) +
+    (total() < len - 0.5
+      ? `<button class="plusTrack" data-act="addShot">${icon('Plus')}${((len - total()) / len) * w > 130 ? 'Add shot' : ''}</button>`
+      : '');
+  $('#wave').innerHTML = S.song
+    ? renderClips('audio', len, w)
+    : `<button class="plusTrack" data-act="song">${icon('Plus')}Add a soundtrack</button>`;
+  if (S.guide && track() > S.cue) {
+    const range = document.createElement('div');
+    range.className = 'guideRange';
+    range.style.left = (100 * S.cue) / len + '%';
+    range.style.width = (100 * Math.min(S.duration, track() - S.cue)) / len + '%';
+    $('#wave').append(range);
+  }
+  $('#runtime').textContent = timecode(playingLength());
+  moveNeedle();
+}
+function moveNeedle() {
+  $('#sequence').style.setProperty('--play', (100 * pos) / span() + '%');
+  $('#position').textContent = timecode(pos);
+  if (playing && zoom > 1) {
+    const region = $('#scroll'),
+      x = (pos / span()) * region.scrollWidth;
+    if (x > region.scrollLeft + region.clientWidth - 5 || x < region.scrollLeft)
+      region.scrollLeft = x - 30;
+  }
+}
+function layout() {
+  const box = $('#screen'),
+    [x, y] = S.ratio.split(':').map(Number),
+    r = x / y;
+  let w = (fit ? Math.min : Math.max)(box.clientWidth, box.clientHeight * r);
+  $('#frame').style.width = w + 'px';
+  $('#frame').style.height = w / r + 'px';
+}
+new ResizeObserver(() => {
+  if (S) {
+    layout();
+    timeline();
+  }
+}).observe($('#screen'));
+function indexAt(t) {
+  return findAt(t, S.shots);
+}
+function sync(force = false) {
+  const i = indexAt(pos),
+    s = S.shots[i],
+    a = s && A[s.id],
+    changed = showId !== i + '-' + a?.id;
+  if (changed || force) {
+    showId = i + '-' + a?.id;
+    still.hidden = a?.kind !== 'image';
+    movie.hidden = a?.kind !== 'video';
+    $('#blank').hidden = !!a;
+    $('#frameReference').hidden = !a;
+    if (!a || movie.hidden) {
+      movie.pause();
+      if (movie.getAttribute('src')) {
+        movie.removeAttribute('src');
+        movie.load();
+      }
+    }
+    if (!still.hidden && still.getAttribute('src') !== file(a.id)) still.src = file(a.id);
+    $('#modeTag').textContent = a ? 'Shot ' + String(i + 1).padStart(2, '0') : '';
+    if (!movie.hidden && movie.getAttribute('src') !== file(a.id)) movie.src = file(a.id);
+  }
+  if (!movie.hidden) {
+    const rate = s.speed || 1;
+    const v = playheadSource(s, i);
+    if (movie.playbackRate !== rate) movie.playbackRate = rate;
+    movie.muted = muted || !!S.song;
+    if (force || changed || Math.abs(movie.currentTime - v) > 0.24)
+      movie.currentTime = Math.min(a.duration - 0.025, v);
+    if (playing && movie.paused && !movie.ended) movie.play().catch(() => {});
+  }
+  syncMusic(force);
+  moveNeedle();
+}
+function stop() {
+  playing = false;
+  cancelAnimationFrame(tick);
+  movie.pause();
+  audio.pause();
+  $('.play').innerHTML = icon('Play');
+}
+function play() {
+  if (playing) return stop();
+  if (!playingLength()) return handlers.addShot();
+  if (pos >= playingLength() - 0.02) pos = 0;
+  base = pos;
+  origin = performance.now();
+  playing = true;
+  $('.play').innerHTML = icon('Pause');
+  sync(true);
+  function frame(t) {
+    if (!playing) return;
+    pos = base + Math.max(0, t - origin) / 1000;
+    if (pos >= playingLength()) {
+      if (loop) {
+        base = pos = 0;
+        origin = t;
+        sync(true);
+      } else {
+        pos = playingLength();
+        stop();
+        sync(true);
+        return;
+      }
+    }
+    sync();
+    tick = requestAnimationFrame(frame);
+  }
+  tick = requestAnimationFrame(frame);
+}
+function seek(value, select = true) {
+  pos = clamp(value, 0, span());
+  base = pos;
+  origin = performance.now();
+  if (select) {
+    selected = findAt(pos, clipsFor(lane));
+    if (selected < 0 && indexAt(pos) >= 0) {
+      lane = 'video';
+      selected = indexAt(pos);
+    }
+    highlightClips();
+  }
+  sync(true);
+}
+function jump(i) {
+  if (!S.shots.length) return;
+  lane = 'video';
+  selected = clamp(i, 0, S.shots.length - 1);
+  seek(startOf(selected));
+}
+function appendShot(id) {
+  stop();
+  const a = A[id],
+    duration = a.kind === 'image' ? S.duration : a.duration;
+  if (duration < 0.1 || total() + duration > 1200 || S.shots.length >= 180)
+    return tell('Timeline limit is 180 shots or 20 minutes.');
+  edit('Added shot', () => {
+    lane = 'video';
+    selected = S.shots.length;
+    pos = total();
+    S.shots.push({ id, start: 0, duration });
+  });
+}
+function setSong(id) {
+  stop();
+  if (id && A[id].duration < 0.1) return tell('Choose audio at least 0.1 seconds long.');
+  edit(id ? 'Set soundtrack' : 'Removed soundtrack', () => {
+    S.music = id ? [{ id, start: 0, duration: Math.min(1200, A[id].duration) }] : [];
+    S.cue = 0;
+    S.guide = false;
+    pos = 0;
+    lane = 'audio';
+    selected = id ? 0 : -1;
+  });
+}
+function addRef(id, label = 'Added reference') {
+  if (S.mode === 'continue' && S.previous === id) return tell('This is already the previous video.');
+  if (S.refs.includes(id)) return tell('Already in references.');
+  const kind = A[id].kind;
+  if (tags().filter((item) => item.a.kind === kind).length >= (kind === 'image' ? 20 : 5))
+    return tell('Reference limit reached.');
+  edit(label, () => {
+    const old = tags();
+    S.refs.push(id);
+    if (S.guide && kind === 'audio') updateTags(old);
+  });
+  return true;
+}
+
+async function projects() {
+  stop();
+  await flush();
+  let { items } = await api('/api/projects');
+  show(
+    'Projects',
+    `<div class="row"><span class="small">${items.length} projects · ${esc(me.user)}</span><div class="spacer"></div>${action('new', 'New project', 'Plus', 'primary')}</div>
+ <div class="gallery">${items.map((p) => `<button data-project="${p.id}"><div class="cover">${p.cover ? `<img src="${file(p.cover, true)}" alt="">` : icon('Film')}</div><h3>${esc(p.name)}</h3><small>${p.count} shots · ${when(p.updated)}</small></button>`).join('')}</div>`,
+    true,
+  );
+}
+function projectForm(isNew) {
+  show(
+    isNew ? 'New project' : 'Project settings',
+    `<form class="stack" id="naming"><label>Project name<input id="name" maxlength="90" autocomplete="off" placeholder="Name your music video" required value="${isNew ? '' : esc(project.name)}"></label>
+ <div class="actions">${isNew ? '' : '<button type="button" class="subtle danger" data-act="deleteProject">Delete</button>'}<div class="spacer"></div><button class="primary">${isNew ? 'Create project' : 'Save name'}</button></div></form>`,
+  );
+  $('#name').select();
+  $('#naming').onsubmit = async (e) => {
+    e.preventDefault();
+    const name = $('#name').value.trim();
+    if (!name) return;
+    try {
+      if (isNew) {
+        let p = await api('/api/projects', 'POST', { name });
+        await openProject(p.id);
+      } else {
+        project.name = name;
+        document.title = name + ' · qbriq.click';
+        schedule('Renamed project');
+        await flush();
+        paint();
+        hide();
+      }
+    } catch (ex) {
+      report(ex);
+    }
+  };
+}
+async function settings() {
+  me = await api('/api/me');
+  show(
+    'Workspace',
+    `<div class="row"><div class="avatar">${esc(me.user.slice(0, 1).toUpperCase())}</div><h3>${esc(me.user)}</h3><div class="spacer"></div>${action('logout', me.user === 'local' ? 'Switch account' : 'Sign out', 'LogOut', 'subtle')}</div>
+ <p>${(me.used / 1048576).toFixed(1)} MB of ${me.limit / 1048576} MB · v${esc(me.version)}</p>
+ <form id="keyForm" class="stack"><label>Meta Model API key · <span class="${me.hasKey ? 'accent' : 'faint'}">${me.hasKey ? 'Saved' : 'Not connected'}</span>
+ <input type="password" id="key" required autocomplete="off" placeholder="${me.hasKey ? 'Replace your key' : 'Paste your key here'}"></label>
+ <p>Encrypted on this server for your account. Only generated clips use your Meta billing. Editing and export run on this machine.</p>
+ <div class="row"><a class="subtle" href="https://dev.meta.ai/" rel="noopener noreferrer" target="_blank">Get a key ${icon('ArrowUpRight')}</a><div class="spacer"></div>
+ ${me.hasKey ? '<button type="button" class="subtle danger" data-act="forget">Remove</button>' : ''}<button class="primary">Save key</button></div></form>`,
+  );
+  $('#keyForm').onsubmit = (e) => {
+    e.preventDefault();
+    saveKey($('#key').value.trim()).catch(report);
+  };
+}
+async function saveKey(token) {
+  me.hasKey = (await api('/api/key', 'PUT', { token })).hasKey;
+  hide();
+  tell(token ? 'Key saved. Review cost before generating.' : 'Key removed.');
+}
+function picker(mode, replaceId = null) {
+  stop();
+  const list = project.assets.filter((a) =>
+    ['song', 'addMusic'].includes(mode)
+      ? a.kind === 'audio'
+      : mode === 'previous'
+        ? a.kind === 'video'
+        : mode === 'shot'
+          ? a.kind !== 'audio'
+          : true,
+  );
+  let title = {
+    song: 'Soundtrack',
+    previous: 'Continue from video',
+    ref: 'Add references',
+    replace: 'Replace reference',
+    addMusic: 'Add audio clip',
+    shot: 'Add to timeline',
+  }[mode];
+  show(
+    title,
+    `<div class="row"><p>${mode === 'ref' ? 'Select media or import your own images, video or audio.' : mode === 'replace' ? 'Choose a replacement or import a file.' : mode === 'song' ? 'Select a file to replace the soundtrack or add another clip.' : 'Select media or import a file.'}</p><div class="spacer"></div>${action('pickImport', 'Import', 'Upload')}</div>
+ ${mode === 'song' && S.song ? `<div class="actions">${action('moreMusic', 'Append audio clip', 'Plus')}${action('noSong', 'Remove track', '', 'subtle danger')}</div>` : ''}
+ ${mode === 'song' && S.music.length === 1 ? `<audio controls src="${file(S.song)}"></audio><div class="row"><label>Start in song (seconds)<input id="offset" type="number" min="0" step="0.01" value="${S.offset}"></label>${action('offset', 'Apply')}</div>` : ''}
+ <div class="choices">${list.map((a) => `<button class="pick ${(mode === 'ref' ? S.refs.includes(a.id) : S[mode] === a.id) ? 'on' : ''}" data-pick="${a.id}">${tile(a)}</button>`).join('')}</div>
+ <div class="actions">${action('close', 'Done', '', 'primary')}</div>`,
+    true,
+  );
+  picking = mode;
+  replacement = replaceId;
+}
+function pick(id, mode) {
+  if (mode === 'replace') {
+    hide();
+    return replaceRef(replacement, id);
+  }
+  if (mode === 'addMusic') {
+    hide();
+    return appendMusic(id);
+  }
+  if (mode === 'ref') {
+    if (S.refs.includes(id)) removeRef(id);
+    else addRef(id);
+    const b = $('[data-pick="' + id + '"]');
+    if (b) b.classList.toggle('on', S.refs.includes(id));
+    return;
+  }
+  hide();
+  if (mode === 'shot') appendShot(id);
+  if (mode === 'song') setSong(id);
+  if (mode === 'previous')
+    edit('Selected previous video', () => {
+      const old = tags();
+      S.mode = 'continue';
+      S.previous = id;
+      S.refs = S.refs.filter((i) => i !== id);
+      updateTags(old);
+    });
+}
+function inspect(id) {
+  stop();
+  const a = A[id];
+  if (!a) return;
+  const kind = a.kind,
+    content =
+      kind === 'image'
+        ? `<img class="previewMedia" src="${file(id)}" alt="">`
+        : `<${kind} class="previewMedia" controls playsinline src="${file(id)}"></${kind}>`;
+  show(
+    a.name,
+    `${content}${
+      kind === 'video'
+        ? `<div class="row frameTools">
+  <button class="icon" data-act="prevFrame" title="Previous frame · ←">${icon('ChevronLeft')}</button>
+  <output id="assetPosition"></output>
+  <button class="icon" data-act="nextFrame" title="Next frame · →">${icon('ChevronRight')}</button>
+  <div class="spacer"></div>
+  <button class="outline compact" data-act="assetFrame" title="Use frame as reference · Shift F">${icon('ImagePlus')}Use frame as reference</button>
+ </div>`
+        : ''
+    }<div class="row"><small>${a.width ? a.width + ' × ' + a.height + ' · ' : ''}${a.duration ? timecode(a.duration) + ' · ' : ''}${esc(a.origin)}</small><div class="spacer"></div>
+ <a href="${file(id)}?download" class="subtle" download>${icon('Download')}Download</a></div>
+ <div class="actions">${action('assetRef', S.refs.includes(id) ? 'Remove reference' : kind === 'video' ? 'Use full video as reference' : 'Use as reference', 'AtSign')}
+ ${kind === 'video' && a.duration >= 4 ? action('assetCut', 'Extract clip', 'Scissors') : ''}
+ ${kind === 'video' ? action('assetPrevious', 'Continue', 'SkipForward') + action('assetEdit', 'Edit', 'Pencil') : ''}
+ ${kind === 'audio' ? action('assetSong', 'Use as soundtrack', 'Music2', 'primary') : action('assetShot', 'Add to timeline', 'Plus', 'primary')}</div>`,
+    true,
+  );
+  body.dataset.asset = id;
+  if (kind === 'video') {
+    const video = $('#body video.previewMedia');
+    const label = $('#assetPosition');
+    const update = () => (label.textContent = frameClock(video.currentTime, a.duration));
+    video.ontimeupdate = video.onseeked = update;
+    update();
+  }
+}
+let uploadFor = null;
+function browse(mode) {
+  uploadFor = mode;
+  const input = $('#upload');
+  input.accept = ['song', 'addMusic'].includes(mode)
+    ? 'audio/*'
+    : mode === 'previous'
+      ? 'video/*'
+      : mode === 'shot'
+        ? 'video/*,image/*'
+        : 'image/*,audio/*,video/*';
+  input.multiple = !['previous', 'song', 'replace'].includes(mode);
+  input.value = '';
+  input.click();
+}
+async function uploadFiles(files, mode = null) {
+  if (!files.length) return;
+  const pid = project.id,
+    oldRef = replacement,
+    ids = [];
+  await flush();
+  const note = $('#uploadNote');
+  note.hidden = false;
+  try {
+    for (const f of files) {
+      note.textContent = 'Importing ' + f.name + '…';
+      const form = new FormData();
+      form.append('file', f);
+      const item = await api('/api/projects/' + pid + '/media', 'POST', form);
+      if (pid !== project.id) continue;
+      A[item.id] = item;
+      project.assets.unshift(item);
+      ids.push(item.id);
+      filter = 'all';
+      mediaBin();
+      if (mode === 'ref') addRef(item.id);
+      else if (mode === 'replace') replaceRef(oldRef, item.id);
+      else if (mode === 'addMusic' && item.kind === 'audio') appendMusic(item.id);
+      else if (mode === 'shot' && item.kind !== 'audio') appendShot(item.id);
+      else if (mode === 'song' && item.kind === 'audio') setSong(item.id);
+      else if (mode === 'previous' && item.kind === 'video') pick(item.id, mode);
+      else if (mode == null && item.kind === 'audio' && !S.song) setSong(item.id);
+    }
+    if (ids.length && mode !== 'replace')
+      tell(ids.length === 1 ? 'Added ' + A[ids[0]].name : 'Imported ' + ids.length + ' files');
+    return ids;
+  } finally {
+    note.hidden = true;
+  }
+}
+$('#upload').onchange = (e) => {
+  const files = Array.from(e.target.files);
+  if (files.length) hide();
+  uploadFiles(files, uploadFor).catch(report);
+};
+async function historyPanel(before) {
+  await flush();
+  const r = await api(endpoint('/history') + (before ? '?before=' + before : ''));
+  if (!before)
+    show(
+      'History',
+      `<div class="row"><p>Restore a saved edit or reuse its prompt.</p><div class="spacer"></div>${action('jobs', 'Jobs', 'Film')}</div><div id="events" class="stack"></div>`,
+      true,
+    );
+  if (!$('#events')) return;
+  $('#moreHistory')?.remove();
+  $('#events').insertAdjacentHTML(
+    'beforeend',
+    r.items
+      .map(
+        (
+          row,
+        ) => `<div class="event"><div class="row"><h3>${esc(row.label)}</h3><div class="spacer"></div><small>${when(row.created)}</small></div>
+ ${row.prompt ? `<p>${esc(row.prompt)}</p>` : ''}${row.restorable ? `<div class="actions">${row.prompt ? `<button class="subtle" data-prompt="${row.id}">Use prompt</button>` : ''}<button class="outline compact" data-restore="${row.id}">Restore edit</button></div>` : ''}</div>`,
+      )
+      .join('') +
+      (r.items.length === 60
+        ? `<button class="outline" id="moreHistory" data-more="${r.items.at(-1).id}">Older edits</button>`
+        : ''),
+  );
+}
+function jobsUI() {
+  const running = activeJob(),
+    latest = project.jobs[0];
+  $('#progress').hidden = !running;
+  if (running)
+    $('#progress').innerHTML =
+      icon('LoaderCircle', 'spin') + esc(running.message || 'Waiting for worker');
+  $('#jobLink').hidden = !latest;
+  if (latest)
+    $('#jobLink').innerHTML =
+      icon(
+        running ? 'LoaderCircle' : latest.status === 'completed' ? 'Check' : 'TriangleAlert',
+        running ? 'spin' : '',
+      ) + esc(running ? 'Processing' : latest.status === 'completed' ? 'Results' : 'Job failed');
+  $('#make').disabled = !!running;
+}
+function jobPanel() {
+  show(
+    'Render jobs',
+    project.jobs
+      .map(
+        (
+          j,
+        ) => `<div class="event"><div class="row">${j.output ? `<img src="${file(j.output, true)}" alt="">` : ''}<h3>${j.kind === 'export' ? 'MP4 export' : 'Muse Video 2 · ' + money(j.price)}</h3><div class="spacer"></div><small>${when(j.created)}</small></div>
+ ${j.kind === 'muse' ? `<p>${esc(j.prompt)}</p>` : ''}
+ <div class="${j.status === 'failed' ? 'err' : 'accent'}">${esc(j.message || j.status)}</div>
+ ${j.remote ? `<small>${esc(j.remote)}</small>` : ''}
+ ${j.output ? `<div class="actions"><button data-item="${j.output}" class="outline">Preview</button>${download(j.output)}</div>` : ''}</div>`,
+      )
+      .join('') || '<p>Generated shots and exports will appear here.</p>',
+    true,
+  );
+  body.dataset.jobs = 'open';
+  cleanup = () => delete body.dataset.jobs;
+}
+function planPoll() {
+  clearTimeout(pollTimer);
+  const job = activeJob();
+  if (job || pending.size) pollTimer = setTimeout(poll, job?.kind === 'muse' ? 10000 : 2200);
+}
+async function poll() {
+  clearTimeout(pollTimer);
+  const current = project;
+  try {
+    const list = (await api(endpoint('/jobs'))).items;
+    if (current !== project) return;
+    const finished = list.find(
+      (j) =>
+        (j.status === 'completed' || j.status === 'failed') &&
+        (pending.has(j.id) || project.jobs.some((old) => old.id === j.id && old.status !== j.status)),
+    );
+    if (list.some((j) => j.output && !A[j.output])) {
+      const fresh = await api(endpoint());
+      if (current !== project) return;
+      project.assets = fresh.assets;
+      A = Object.fromEntries(fresh.assets.map((a) => [a.id, a]));
+      filter = 'all';
+      mediaBin();
+    }
+    const changed = JSON.stringify(project.jobs) !== JSON.stringify(list);
+    project.jobs = list;
+    if (changed) jobsUI();
+    if (finished) {
+      pending.delete(finished.id);
+      if (!modal.open || body.dataset.jobs) {
+        if (
+          finished.output &&
+          (document.activeElement === $('#prompt') || playing || trimDrag || deriving)
+        )
+          tell('Ready in Media');
+        else if (finished.output) inspect(finished.output);
+        else jobPanel();
+      } else tell(finished.output ? 'Ready in Media' : 'Job failed. Open Jobs for details.');
+    } else if (changed && body.dataset.jobs && activeJob()) jobPanel();
+  } catch (e) {
+    if (current === project && activeJob()) tell('Reconnecting to job status…');
+  }
+  if (current === project) planPoll();
+}
+async function queue(kind) {
+  const button = $('#submitJob');
+  if (!button || button.disabled) return;
+  button.disabled = true;
+  try {
+    await flush();
+    const current = project;
+    const r = await api(endpoint('/jobs'), 'POST', {
+      kind,
+      id: button.dataset.id,
+      cents: cents(),
+      revision: project.revision,
+    });
+    if (current !== project) return;
+    pending.add(r.id);
+    hide();
+    await poll();
+  } finally {
+    button.disabled = false;
+  }
+}
+function review(kind) {
+  stop();
+  if (activeJob()) return jobPanel();
+  const gen = kind === 'muse';
+  if (gen && !S.prompt.trim()) {
+    $('#prompt').focus();
+    return tell('Describe your shot first.');
+  }
+  if (gen && S.mode === 'continue' && !S.previous) return picker('previous');
+  if (gen && S.mode === 'edit' && !S.refs.some((id) => A[id].kind === 'video')) {
+    picker('ref');
+    return tell('Select a video to edit.');
+  }
+  if (gen) {
+    const inputs = S.refs.filter((id) => A[id].kind === 'video').map((id) => A[id]);
+    if (S.mode === 'continue' && S.previous) inputs.push(A[S.previous]);
+    if (inputs.some((a) => a.duration < 4) || inputs.reduce((n, a) => n + a.duration, 0) > 30.001)
+      return tell(
+        'Use 4–30 seconds of input video in total. Select a video in Media to extract a shorter clip.',
+      );
+  }
+  if (gen && !me.hasKey) return settings();
+  if (!gen && !S.shots.length) return handlers.addShot();
+  const names = tags().map(
+    ({ tag, a, guide }) => esc(tag + ' · ' + a.name) + (guide ? ' from ' + timecode(S.cue) : ''),
+  );
+  if (S.mode === 'continue' && S.previous) names.unshift('Previous video · ' + esc(A[S.previous].name));
+  show(
+    gen ? 'Send to Muse Video 2' : 'Export music video',
+    `<h3>${gen ? S.duration + ' seconds' : timecode(total())} · ${S.ratio} · 720p · 24 fps</h3>
+ ${
+   gen
+     ? `<div class="note">${esc(S.prompt)}</div>${names.length ? `<p>${names.join('<br>')}</p>` : ''}
+ <p>Meta receives the prompt and selected references. Estimated cost is ${money(cents())} at $0.08 per second of input and output video. Credit coverage depends on your Meta account.</p>`
+     : `<p>${S.shots.length} shots · ${S.song ? S.music.length + ' music clip' + (S.music.length === 1 ? '' : 's') + ' · ' + timecode(track()) + '. This replaces clip audio.' : 'Original clip audio.'} The export ends with the final shot. ${S.song && track() < total() ? 'Silence fills the remaining time.' : ''}</p>
+ <p>FFmpeg will create a local H.264 MP4 with AAC audio. No Meta charges.</p>`
+ }
+ <div class="actions">${action('close', 'Cancel', '', 'subtle')}<button id="submitJob" class="primary" data-id="${uid()}" data-act="${gen ? 'send' : 'render'}">${gen ? 'Generate · ' + money(cents()) : 'Export MP4'}</button></div>`,
+  );
+}
+
+function applyZoom(n) {
+  zoom = clamp(n, 1, 6);
+  $('#zoom').value = zoom;
+  timeline();
+  moveNeedle();
+}
+Object.assign(handlers, {
+  close: hide,
+  projects,
+  rename: () => projectForm(false),
+  new: () => projectForm(true),
+  settings,
+  media: () => {
+    if (matchMedia('(max-width:1030px)').matches) $('#bin').classList.toggle('open');
+    else {
+      filter = 'all';
+      mediaBin();
+      $('#assets').scrollTop = 0;
+    }
+  },
+  signin: () => gate(),
+  signup: () => gate(true),
+  local: async () => {
+    await api('/api/auth/local', 'POST', {});
+    location.reload();
+  },
+  logout: async () => {
+    await flush();
+    await api('/api/logout', 'POST', {});
+    location.reload();
+  },
+  forget: () => saveKey(''),
+  import: () => browse(null),
+  pickImport: () => browse(picking),
+  deleteProject: () =>
+    show(
+      'Delete project?',
+      `<p>Permanently delete “${esc(project.name)}”, including its media, jobs and history on this machine?</p><div class="actions">${action('close', 'Cancel')}${action('confirmDelete', 'Delete project', 'Trash2', 'outline danger')}</div>`,
+    ),
+  confirmDelete: async () => {
+    await flush();
+    await api(endpoint(), 'DELETE', { name: project.name });
+    location.reload();
+  },
+  assetCut: () => {
+    const a = A[body.dataset.asset],
+      start = Math.max(0, Math.min(a.duration - 4, $('#body video').currentTime));
+    show(
+      'Extract a reference clip',
+      `<p>${esc(a.name)} · ${timecode(a.duration)}</p><div class="row"><label>Start (s)<input id="clipStart" type="number" min="0" step=".01" value="${Math.floor(start * 100) / 100}"></label><label>Length (s)<input id="clipLength" type="number" min="4" max="30" step="1" value="${Math.min(S.duration, Math.max(4, Math.floor(a.duration - start)))}"></label></div><div class="actions">${action('saveCut', 'Extract clip', 'Scissors', 'primary')}</div>`,
+    );
+    body.dataset.asset = a.id;
+  },
+  saveCut: async (b) => {
+    const id = body.dataset.asset,
+      pid = project.id;
+    b.disabled = true;
+    try {
+      const a = await api(endpoint('/extract'), 'POST', {
+        id,
+        start: +$('#clipStart').value,
+        duration: +$('#clipLength').value,
+      });
+      if (pid === project.id) {
+        A[a.id] = a;
+        project.assets.unshift(a);
+        filter = 'all';
+        mediaBin();
+        inspect(a.id);
+      }
+    } finally {
+      b.disabled = false;
+    }
+  },
+  assetRef: () => {
+    const id = body.dataset.asset;
+    hide();
+    pick(id, 'ref');
+  },
+  assetPrevious: () => pick(body.dataset.asset, 'previous'),
+  assetSong: () => pick(body.dataset.asset, 'song'),
+  assetShot: () => pick(body.dataset.asset, 'shot'),
+  assetEdit: () => {
+    const id = body.dataset.asset;
+    hide();
+    edit('Chose video to edit', () => {
+      S.mode = 'edit';
+      S.refs = [id, ...S.refs.filter((i) => A[i].kind !== 'video')];
+    });
+  },
+  song: () => picker('song'),
+  moreMusic: () => picker('addMusic'),
+  clearPrevious: () => edit('Removed previous video', () => (S.previous = null)),
+  clearRefs: () => removeRef('all'),
+  noSong: () => {
+    hide();
+    setSong(null);
+  },
+  offset: () => {
+    const v = +$('#offset').value;
+    if (!(v >= 0 && v <= A[S.song].duration - 0.1 * (S.music[0].speed || 1)))
+      return tell('Start must be inside the song.');
+    hide();
+    edit('Set soundtrack offset', () => {
+      const c = S.music[0];
+      c.start = roundTime(v);
+      c.duration = Math.min(roundTime((A[c.id].duration - c.start) / (c.speed || 1)), c.duration);
+      if ((c.speed || 1) === 1) c.duration = Math.min(1200, roundTime(A[c.id].duration - c.start));
+      S.cue = 0;
+      pos = 0;
+    });
+  },
+  previous: () => picker('previous'),
+  addShot: () => picker('shot'),
+  reference: () => picker('ref'),
+  history: () => historyPanel(),
+  jobs: jobPanel,
+  generate: () => review('muse'),
+  export: () => review('export'),
+  send: () => queue('muse'),
+  render: () => queue('export'),
+  play,
+  undo: () => travel(undo, redo, 'Undo'),
+  redo: () => travel(redo, undo, 'Redo'),
+  in: () => applyZoom(zoom + 0.5),
+  out: () => applyZoom(zoom - 0.5),
+  back: () => jump(Math.max(0, indexAt(pos) - 1)),
+  next: () => jump(indexAt(pos) + 1),
+  loop: () => {
+    loop = !loop;
+    $('[data-act=loop]').classList.toggle('on', loop);
+  },
+  mute: () => {
+    muted = !muted;
+    $('[data-act=mute]').innerHTML = icon(muted ? 'VolumeX' : 'Volume2');
+    sync();
+  },
+  full: () => {
+    if (document.fullscreenElement) return document.exitFullscreen();
+    if ($('#view').requestFullscreen) return $('#view').requestFullscreen();
+    if (movie.webkitEnterFullscreen && !movie.hidden) movie.webkitEnterFullscreen();
+    else tell('Full screen is unavailable in this browser.');
+  },
+  fit: () => {
+    fit = !fit;
+    $('#fit').innerHTML = (fit ? 'Fit' : 'Fill') + icon('ChevronDown');
+    layout();
+  },
+  cue: () =>
+    show(
+      'Song reference',
+      `<p>Send up to ${S.duration} seconds from the selected music cue to Meta as an audio reference. Export uses the soundtrack from the start of your timeline.</p><label>Time on timeline (s)<input type="number" step=".01" id="cueTime" value="${S.cue}"></label>
+ <div class="actions">${action('atCursor', 'Use playhead')}${action('setCue', 'Use excerpt', '', 'primary')}</div>`,
+    ),
+  atCursor: () => ($('#cueTime').value = pos.toFixed(2)),
+  setCue: () => {
+    const v = +$('#cueTime').value;
+    if (!(v >= 0 && v < track() - 0.05)) return tell('Choose a time within the song.');
+    hide();
+    edit('Set song reference', () => {
+      S.guide = true;
+      S.cue = v;
+    });
+  },
+  mention: () => {
+    if (!tags().length) return picker('ref');
+    show(
+      'Insert reference',
+      tags()
+        .map(({ a, tag }) => `<button class="outline" data-tag="${tag}">${tag} · ${esc(a.name)}</button>`)
+        .join(''),
+    );
+  },
+  help: () =>
+    show(
+      'Studio guide',
+      `<h3>Start a cut</h3><p>Open Projects to name a new video. Import your Suno MP3 or WAV, then add photos and clips. Drag media to a track or select it to see its actions. Open Music to set the start of the song.</p><h3>Direct a shot</h3><p>Use + in References to choose or import material. Click a thumbnail to replace it or its × to detach it. Pause the preview or a video from Media and choose Use frame to attach a single still. Insert tags with @. Continue takes one previous video and returns a new shot. Each input video must be at least 4 seconds, up to 30 seconds combined. Meta receives the song excerpt only when Song reference is on or audio is attached manually.</p><h3>Edit and export</h3><p>Select a clip or music waveform to edit it. Drag edges to trim, drag the middle to reorder, or right-click for more actions. History restores saved edits. Export plays the music track over the cut.</p>${action('shortcuts', 'Keyboard shortcuts', 'CircleHelp')}<a class="outline" href="https://dev.meta.ai/docs/muse-video" target="_blank" rel="noreferrer">Muse Video 2 guide ${icon('ArrowUpRight')}</a>`,
+    ),
+});
+async function click(e) {
+  const target = e.target.closest('button,[data-act]');
+  if (!target) {
+    if (!e.target.closest('#bin')) $('#bin').classList.remove('open');
+    return;
+  }
+  if (e.detail > 0) target.blur();
+  const d = target.dataset;
+  if (d.act !== 'media' && !target.closest('#bin')) $('#bin').classList.remove('open');
+  if (d.act && handlers[d.act]) return handlers[d.act](target);
+  if (d.project) return openProject(d.project);
+  if (d.filter) {
+    filter = d.filter;
+    mediaBin();
+    return;
+  }
+  if (d.mode) {
+    edit('Switched to ' + d.mode, () => {
+      const old = tags();
+      S.mode = d.mode;
+      if (d.mode === 'continue') {
+        S.refs = S.refs.filter((id) => id !== S.previous);
+        updateTags(old);
+      }
+    });
+    return;
+  }
+  if (d.pick) return pick(d.pick, picking);
+  if (d.item) {
+    if (e.target.closest('[data-plus]'))
+      return A[d.item].kind === 'audio' ? setSong(d.item) : addRef(d.item);
+    return inspect(d.item);
+  }
+  if (d.replace) return picker('replace', d.replace);
+  if (d.ref) return removeRef(d.ref);
+  if (d.tag) {
+    const t = $('#prompt');
+    hide();
+    t.focus();
+    t.setRangeText(d.tag + ' ', t.selectionStart, t.selectionEnd, 'end');
+    t.dispatchEvent(new Event('input'));
+    return;
+  }
+  if (d.more) return historyPanel(d.more);
+  if (d.restore || d.prompt) {
+    const snapshot = (await api(endpoint('/history/' + (d.restore || d.prompt)))).state;
+    stop();
+    hide();
+    edit(d.restore ? 'Restored edit' : 'Reused prompt', () => {
+      if (d.restore) {
+        S = snapshot;
+        resetTimeline(false);
+      } else S.prompt = snapshot.prompt;
+    });
+    return;
+  }
+}
+document.addEventListener('click', (e) => click(e).catch(report));
+$('#duration').onchange = (e) => edit('Changed duration', () => (S.duration = +e.target.value));
+$('#ratio').onchange = (e) => edit('Changed aspect ratio', () => (S.ratio = e.target.value));
+$('#guide').onchange = (e) =>
+  edit('Changed song reference', () => {
+    S.guide = e.target.checked;
+    if (S.guide && S.cue >= track() - 0.05) S.cue = 0;
+  });
+$('#prompt').onblur = () => {
+  if (dirty === 'Edited prompt') flush().catch(report);
+};
+$('#prompt').oninput = (e) => {
+  edit('Edited prompt', () => (S.prompt = e.target.value), false);
+  $('#letters').textContent = S.prompt.length + ' / 6000';
+};
+$('#zoom').oninput = (e) => applyZoom(+e.target.value);
+$('#screen').onclick = (e) => {
+  if (!e.target.closest('button')) play();
+};
+document.addEventListener('dragstart', (e) => {
+  const b = e.target.closest('[data-shot],[data-music],[data-item]');
+  if (!b) return;
+  e.dataTransfer.setData('application/qbriq', JSON.stringify(b.dataset));
+});
+document.addEventListener('dragover', (e) => {
+  e.preventDefault();
+  if (!project || modal.open) return;
+  $$('.dropOn').forEach((el) => el.classList.remove('dropOn'));
+  e.target.closest('[data-shot],[data-music]')?.classList.add('dropOn');
+  if (e.dataTransfer.types.includes('Files')) $('#bin').classList.add('drag');
+});
+function clearDrag() {
+  $$('.dropOn,.drag').forEach((el) => el.classList.remove('dropOn', 'drag'));
+}
+document.addEventListener('dragend', clearDrag);
+document.addEventListener('drop', (e) => {
+  e.preventDefault();
+  clearDrag();
+  if (!project || modal.open) return;
+  const dest = e.target.closest('[data-shot],[data-music]')?.dataset;
+  const to = e.target.closest('#wave')
+    ? 'song'
+    : e.target.closest('#clips')
+      ? 'shot'
+      : e.target.closest('#director')
+        ? 'ref'
+        : null;
+  if (e.dataTransfer.files.length) return uploadFiles(Array.from(e.dataTransfer.files), to).catch(report);
+  const raw = e.dataTransfer.getData('application/qbriq');
+  if (!raw) return;
+  let d;
+  try {
+    d = JSON.parse(raw);
+  } catch {
+    return;
+  }
+  if (!d || typeof d !== 'object') return;
+  if (d.item && A[d.item]) {
+    if (to === 'ref') addRef(d.item);
+    else if (A[d.item].kind === 'audio') setSong(d.item);
+    else if (to === 'shot' || e.target.closest('#view')) appendShot(d.item);
+  } else if (dest && d.shot !== undefined && dest.shot !== undefined)
+    reorder('video', +d.shot, +dest.shot);
+  else if (dest && d.music !== undefined && dest.music !== undefined)
+    reorder('audio', +d.music, +dest.music);
+});
+document.addEventListener('DOMContentLoaded', () => init().catch(report));

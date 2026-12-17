@@ -1,0 +1,736 @@
+'use strict';
+// A clip stores its in point in the source and its duration on the timeline.
+const roundTime = (n) => Math.round(n * 1000) / 1000;
+const rates = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
+const clipsFor = (which) => (which === 'audio' ? S.music : S.shots);
+const currentClip = () => clipsFor(lane)[selected];
+const clipStart = (i = selected, which = lane) => startOf(i, clipsFor(which));
+const clipEnd = () => clipStart() + currentClip().duration;
+const trackLength = (which) => (which === 'audio' ? track() : total());
+const sourceTime = (clip, delta) => clip.start + delta * (clip.speed || 1);
+const editSnapshot = () => ({ S: structuredClone(S), lane, selected, pos });
+let clipCopy = null,
+  trimDrag = null,
+  deriving = false,
+  replacement = null;
+const clipMenu = $('#clipMenu'),
+  sequence = $('#sequence');
+function resetTimeline(clearCopy = true) {
+  if (!S.music)
+    S.music = S.song
+      ? [
+          {
+            id: S.song,
+            start: S.offset,
+            duration: Math.min(1200, roundTime(A[S.song].duration - S.offset)),
+          },
+        ]
+      : [];
+  if (clearCopy) clipCopy = null;
+  lane = S.shots.length || !S.music.length ? 'video' : 'audio';
+  selected = clipsFor(lane).length ? 0 : -1;
+  pos = 0;
+  audio.dataset.index = '';
+}
+function syncMusicFields() {
+  const first = S.music[0];
+  S.song = first?.id || null;
+  S.offset = first?.start || 0;
+  if (!first || S.cue >= track() - 0.05) {
+    S.cue = 0;
+    S.guide = false;
+  }
+}
+function findAt(t, clips) {
+  let cursor = 0;
+  const n = clips.findIndex((c) => (cursor += c.duration) > t + 0.000001);
+  return n < 0 && Math.abs(cursor - t) < 0.00001 ? clips.length - 1 : n;
+}
+function syncMusic(force) {
+  audio.muted = muted;
+  const i = pos < track() ? findAt(pos, S.music) : -1;
+  const c = S.music[i];
+  if (!c) {
+    audio.pause();
+    audio.dataset.index = '';
+    if (!S.song && audio.hasAttribute('src')) {
+      audio.removeAttribute('src');
+      audio.load();
+      audio.dataset.id = '';
+    }
+    return;
+  }
+  const changed = audio.dataset.id !== c.id || audio.dataset.index !== String(i);
+  if (audio.dataset.id !== c.id) {
+    audio.dataset.id = c.id;
+    audio.src = file(c.id);
+  }
+  audio.dataset.index = String(i);
+  const v = sourceTime(c, pos - startOf(i, S.music));
+  if (audio.playbackRate !== (c.speed || 1)) audio.playbackRate = c.speed || 1;
+  if (force || changed || Math.abs(audio.currentTime - v) > 0.22) audio.currentTime = Math.max(0, v);
+  if (playing && audio.paused) audio.play().catch(() => {});
+}
+function renderClips(which, len, w) {
+  const isAudio = which === 'audio';
+  return clipsFor(which)
+    .map((s, i) => {
+      const a = A[s.id],
+        on = which === lane && selected === i,
+        px = (w * s.duration) / len;
+      const label = isAudio ? 'Audio' : 'Shot',
+        num = String(i + 1).padStart(2, '0');
+      const badge = [
+        a.reverseOf ? '↤' : '',
+        s.speed && s.speed !== 1 ? s.speed + '×' : '',
+        a.frameOf ? 'Still' : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      const name = esc(a.name),
+        title = `${label} ${num} · ${name} · ${s.duration}s ${badge} · Right-click for actions`;
+      let content = `<b>${num}</b>`;
+      if (isAudio) {
+        const lo = Math.floor((a.peaks.length * s.start) / a.duration);
+        const hi = Math.ceil((a.peaks.length * sourceTime(s, s.duration)) / a.duration);
+        content =
+          waveform(a.peaks.slice(lo, hi), clamp(Math.round(px / 3), 8, 4200)) + `<span>${name}</span>`;
+      }
+      return `<button draggable="true" title="${title}" aria-label="${title}" aria-pressed="${on}" data-${isAudio ? 'music' : 'shot'}="${i}"
+      class="${isAudio ? 'waveBox' : 'shot'} clip ${on ? 'on' : ''} ${px < 38 ? 'narrow' : ''}"
+      style="width:${(100 * s.duration) / len}%;${isAudio ? '' : `background-image:url(${file(s.id, true)})`}">
+      ${content}${badge ? `<em>${badge}</em>` : ''}
+      <i data-edge="left" title="Drag to trim start"></i><i data-edge="right" title="Drag to trim end"></i>
+    </button>`;
+    })
+    .join('');
+}
+function highlightClips() {
+  for (const el of $$('.clip')) {
+    const on =
+      lane === 'video' ? el.dataset.shot === String(selected) : el.dataset.music === String(selected);
+    el.classList.toggle('on', on);
+    el.setAttribute('aria-pressed', String(on));
+  }
+  buttons();
+}
+function cursorTime(e) {
+  const rect = sequence.getBoundingClientRect();
+  return ((e.clientX - rect.left) / rect.width) * span();
+}
+function selectElement(el, e, preserve = false) {
+  lane = el.dataset.music !== undefined ? 'audio' : 'video';
+  selected = Number(el.dataset.music ?? el.dataset.shot);
+  highlightClips();
+  if (preserve && pos >= clipStart() && pos < clipEnd()) return;
+  const target = !e || (!e.detail && !e.clientX) ? clipStart() : cursorTime(e);
+  seek(clamp(target, clipStart(), clipEnd() - 0.001), false);
+}
+function fits(which, extraCount, extraTime) {
+  if (clipsFor(which).length + extraCount > 180 || trackLength(which) + extraTime > 1200.0001) {
+    tell('Each track can hold 180 clips or 20 minutes.');
+    return false;
+  }
+  return true;
+}
+function insertClip(which, clip, at, label) {
+  if (!clip || !fits(which, 1, clip.duration)) return;
+  stop();
+  edit(label, () => {
+    lane = which;
+    selected = at;
+    clipsFor(lane).splice(at, 0, { ...clip });
+    pos = clipStart();
+  });
+}
+function appendMusic(id) {
+  if (A[id].duration < 0.1) return tell('Choose audio at least 0.1 seconds long.');
+  insertClip(
+    'audio',
+    { id, start: 0, duration: Math.min(A[id].duration, 1200) },
+    S.music.length,
+    'Added music clip',
+  );
+}
+function reorder(which, from, to) {
+  const list = clipsFor(which);
+  if (from === to || !Number.isInteger(from) || !Number.isInteger(to) || !list[from] || !list[to]) return;
+  stop();
+  edit(which === 'video' ? 'Reordered shots' : 'Reordered music', () => {
+    list.splice(to, 0, list.splice(from, 1)[0]);
+    lane = which;
+    selected = to;
+    pos = clipStart();
+  });
+}
+function part(s, from, to) {
+  return {
+    ...s,
+    start: A[s.id].kind === 'image' ? 0 : roundTime(sourceTime(s, from)),
+    duration: roundTime(to - from),
+  };
+}
+function splitClip() {
+  stop();
+  const i = findAt(pos, clipsFor(lane)),
+    s = clipsFor(lane)[i];
+  const n = roundTime(pos - clipStart(i));
+  if (!s || n < 0.1 || roundTime(s.duration - n) < 0.1)
+    return tell('Place the playhead at least 0.1 s from either edge.');
+  if (!fits(lane, 1, 0)) return;
+  edit(lane === 'video' ? 'Split shot' : 'Split music', () => {
+    clipsFor(lane).splice(i, 1, part(s, 0, n), part(s, n, s.duration));
+    selected = i + 1;
+  });
+}
+function copyClip() {
+  if (!currentClip()) return;
+  clipCopy = { lane, clip: { ...currentClip() } };
+  buttons();
+  tell((lane === 'audio' ? 'Music clip' : 'Shot') + ' copied. Paste after a clip in this project.');
+}
+function pasteClip() {
+  if (!clipCopy || !A[clipCopy.clip.id]) return;
+  const which = clipCopy.lane;
+  const anchor = lane === which ? selected : findAt(pos, clipsFor(which));
+  const at = anchor >= 0 ? anchor + 1 : clipsFor(which).length;
+  insertClip(which, clipCopy.clip, at, which === 'audio' ? 'Pasted music' : 'Pasted shot');
+}
+function removeClip() {
+  if (!currentClip()) return;
+  stop();
+  edit(lane === 'audio' ? 'Removed music clip' : 'Removed shot', () => {
+    const at = clipStart();
+    clipsFor(lane).splice(selected, 1);
+    selected = -1;
+    pos = Math.min(at, playingLength());
+  });
+}
+function validRange(s, start, duration, speed) {
+  return (
+    Number.isFinite(start) &&
+    Number.isFinite(duration) &&
+    start >= 0 &&
+    duration >= 0.1 &&
+    (A[s.id].kind === 'image' || start + duration * speed <= A[s.id].duration + 0.003) &&
+    fits(lane, 0, duration - s.duration)
+  );
+}
+function changeSpeed(rate) {
+  const s = currentClip();
+  closeClipMenu();
+  if (!s || A[s.id].kind === 'image' || !rates.includes(rate) || rate === (s.speed || 1)) return;
+  const d = roundTime((s.duration * (s.speed || 1)) / rate);
+  if (!validRange(s, s.start, d, rate))
+    return tell('Choose a speed that keeps this clip at least 0.1 s and the track within 20 minutes.');
+  stop();
+  edit('Changed speed to ' + rate + '×', () => {
+    pos = clipStart() + clamp(((pos - clipStart()) * (s.speed || 1)) / rate, 0, d - 0.001);
+    s.speed = rate;
+    s.duration = d;
+  });
+}
+function trimPanel() {
+  stop();
+  const s = currentClip();
+  if (!s) return;
+  const a = A[s.id],
+    image = a.kind === 'image';
+  show(
+    (lane === 'audio' ? 'Music clip ' : 'Shot ') + (selected + 1),
+    `<p>${esc(a.name)} · ${image ? 'Still image' : 'Source ' + timecode(a.duration) + ' · ' + (s.speed || 1) + '×'}</p>
+     <div class="row">${image ? '' : `<label>Source in (s)<input id="trimStart" type="number" value="${s.start}" min="0" step=".001"></label>`}
+     <label>Timeline length (s)<input id="length" type="number" value="${s.duration}" min=".1" step=".001"></label></div>
+     <div class="actions">${action('left', 'Left', 'MoveLeft')}${action('right', 'Right', 'MoveRight')}<div class="spacer"></div>${action('saveTrim', 'Apply', '', 'primary')}</div>`,
+  );
+  $('#body [data-act=left]').disabled = selected === 0;
+  $('#body [data-act=right]').disabled = selected === clipsFor(lane).length - 1;
+}
+function saveTrim() {
+  const s = currentClip(),
+    start = roundTime(Number($('#trimStart')?.value || 0)),
+    duration = roundTime(Number($('#length').value));
+  if (!validRange(s, start, duration, s.speed || 1))
+    return tell('Choose a range inside the source and timeline limits.');
+  hide();
+  edit('Trimmed clip', () => {
+    s.start = start;
+    s.duration = duration;
+    pos = clipStart();
+  });
+}
+
+// Do not mutate the saved state while the pointer moves. A drag is one undo step.
+function beginTrim(e, el, edge) {
+  e.preventDefault();
+  e.stopPropagation();
+  stop();
+  closeClipMenu();
+  document.activeElement?.blur();
+  const before = pos;
+  selectElement(el, e, true);
+  const s = currentClip();
+  trimDrag = {
+    id: e.pointerId,
+    el,
+    edge,
+    orig: s,
+    draft: { ...s },
+    before,
+    x: e.clientX,
+    len: span(),
+    width: sequence.getBoundingClientRect().width,
+  };
+  el.draggable = false;
+  sequence.setPointerCapture(e.pointerId);
+  document.body.classList.add('trimming');
+}
+function moveTrim(e) {
+  const d = trimDrag;
+  if (!d || d.id !== e.pointerId) return;
+  const { orig: s, el, len } = d,
+    left = d.edge === 'left',
+    a = A[s.id],
+    rate = s.speed || 1;
+  const delta = ((e.clientX - d.x) * len) / d.width;
+  const room = 1200 - trackLength(lane) + s.duration;
+  const bound =
+    a.kind === 'image' ? room : left ? s.duration + s.start / rate : (a.duration - s.start) / rate;
+  const duration = roundTime(clamp(s.duration + (left ? -delta : delta), 0.1, Math.min(bound, room)));
+  const start =
+    left && a.kind !== 'image'
+      ? Math.max(0, roundTime(s.start + (s.duration - duration) * rate))
+      : s.start;
+  d.draft = { ...s, start, duration };
+  el.style.width = (100 * duration) / len + '%';
+  if (left) el.style.marginLeft = (100 * (s.duration - duration)) / len + '%';
+  const tip = $('#trimTip');
+  tip.hidden = false;
+  tip.textContent =
+    (a.kind === 'image'
+      ? ''
+      : (left ? 'In ' + start : 'Out ' + roundTime(start + duration * rate)) + 's · ') +
+    duration +
+    's';
+  tip.style.left = clamp(e.clientX - tip.offsetWidth / 2, 6, innerWidth - tip.offsetWidth - 6) + 'px';
+  tip.style.top = Math.max(4, el.getBoundingClientRect().top - tip.offsetHeight - 5) + 'px';
+  const v = left ? start : start + duration * rate - 1 / 48;
+  if (a.kind === 'video' && !movie.hidden) movie.currentTime = clamp(v, 0, a.duration - 0.001);
+  if (a.kind === 'audio') audio.currentTime = clamp(v, 0, a.duration - 0.001);
+}
+function endTrim(commit) {
+  if (!trimDrag) return;
+  const { orig, draft, before, el, id, edge } = trimDrag;
+  trimDrag = null;
+  el.draggable = true;
+  document.body.classList.remove('trimming');
+  $('#trimTip').hidden = true;
+  if (sequence.hasPointerCapture(id)) sequence.releasePointerCapture(id);
+  pos = before;
+  if (
+    commit &&
+    orig === currentClip() &&
+    orig.duration !== draft.duration &&
+    validRange(orig, draft.start, draft.duration, draft.speed || 1)
+  ) {
+    edit('Trimmed ' + (lane === 'audio' ? 'music' : 'shot') + ' · ' + edge, () => {
+      clipsFor(lane)[selected] = draft;
+      pos = edge === 'left' ? clipStart() : clipEnd() - Math.min(0.01, draft.duration / 2);
+    });
+  } else {
+    timeline();
+    sync(true);
+  }
+}
+sequence.addEventListener('pointerdown', (e) => {
+  const handle = e.target.closest('[data-edge]');
+  if (handle && e.button === 0 && e.isPrimary && !trimDrag)
+    beginTrim(e, handle.closest('.clip'), handle.dataset.edge);
+});
+sequence.addEventListener('pointermove', moveTrim);
+sequence.addEventListener('pointerup', (e) => {
+  if (e.pointerId === trimDrag?.id) endTrim(true);
+});
+for (const event of ['pointercancel', 'lostpointercapture'])
+  sequence.addEventListener(event, (e) => {
+    if (e.pointerId === trimDrag?.id) endTrim(false);
+  });
+sequence.onclick = (e) => {
+  const el = e.target.closest('.clip');
+  if (el && !e.target.closest('[data-edge]')) selectElement(el, e);
+  else if (e.target.closest('#ruler')) seek(cursorTime(e));
+};
+sequence.ondblclick = (e) => {
+  if (e.target.closest('.clip') && !e.target.closest('[data-edge]')) trimPanel();
+};
+$('#ruler').onpointerdown = (e) => {
+  if (e.button !== 0) return;
+  e.currentTarget.setPointerCapture(e.pointerId);
+  seek(cursorTime(e));
+};
+$('#ruler').onpointermove = (e) => {
+  if (e.currentTarget.hasPointerCapture(e.pointerId)) seek(cursorTime(e));
+};
+
+// Reuse local, project-owned media. Reversing back points at the original source.
+const playheadSource = (s, i) =>
+  sourceTime(s, clamp(pos - startOf(i), 0, Math.max(0, s.duration - 0.001)));
+const frameIndex = (seconds, duration) =>
+  clamp(Math.floor(seconds * 24 + 1e-5), 0, Math.max(0, Math.round(duration * 24) - 1));
+function frameClock(seconds, duration) {
+  const frame = frameIndex(seconds, duration);
+  return fmt(frame / 24) + '.' + String(frame % 24).padStart(2, '0');
+}
+function frameSpec(id, seconds) {
+  const frame = frameIndex(seconds, A[id].duration);
+  // Round up to a millisecond within the displayed frame, never into the previous one.
+  return { id, operation: 'freeze', start: Math.ceil((frame * 1000) / 24) / 1000 };
+}
+function stepAsset(delta) {
+  const v = $('#body video.previewMedia');
+  if (!v || !v.readyState) return;
+  v.pause();
+  const duration = A[body.dataset.asset].duration;
+  const target = frameIndex(v.currentTime, duration) + delta;
+  v.currentTime = clamp((target + 0.01) / 24, 0, duration - 0.001);
+  $('#assetPosition').textContent = frameClock(v.currentTime, duration);
+}
+async function derivedMedia(p, spec) {
+  const { id, operation, start, duration } = spec,
+    a = A[id],
+    frame = operation === 'freeze';
+  const cached = frame
+    ? p.assets.find((x) => x.frameOf === id && x.frameAt === start)
+    : a.reverseOf
+      ? A[a.reverseOf]
+      : p.assets.find(
+          (x) => x.reverseOf === id && x.reverseStart === start && x.reverseLength === duration,
+        );
+  if (cached) return cached;
+  if (deriving) {
+    tell('Finishing the previous clip first.');
+    return;
+  }
+  deriving = true;
+  const status = $('#localEdit');
+  status.hidden = false;
+  status.innerHTML = icon('LoaderCircle', 'spin') + (frame ? 'Saving frame…' : 'Reversing clip…');
+  try {
+    const asset = await api(endpoint('/extract'), 'POST', spec);
+    if (project !== p) return;
+    if (!A[asset.id]) {
+      A[asset.id] = asset;
+      p.assets.unshift(asset);
+      filter = 'all';
+      mediaBin();
+    }
+    return asset;
+  } finally {
+    status.hidden = true;
+    deriving = false;
+  }
+}
+async function referenceFrame(fromMedia = false) {
+  stop();
+  const p = project;
+  const v = fromMedia ? $('#body video.previewMedia') : null;
+  if (fromMedia && !v) return;
+  if (v) v.pause();
+  const i = indexAt(pos),
+    s = S.shots[i],
+    a = A[v ? body.dataset.asset : s?.id];
+  if (!a) return tell('Move the playhead onto a shot.');
+  if (tags().filter((t) => t.a.kind === 'image').length >= 20)
+    return tell('Remove an image reference first. The limit is 20.');
+  const button = v ? $('#body [data-act=assetFrame]') : $('#frameReference');
+  button.disabled = true;
+  try {
+    const seconds = v ? v.currentTime : a.kind === 'video' ? playheadSource(s, i) : 0;
+    const image = a.kind === 'image' ? a : await derivedMedia(p, frameSpec(a.id, seconds));
+    if (!image || p !== project) return;
+    if (v && !v.isConnected) return tell('Frame saved in Media.');
+    if (v) hide();
+    const already = S.refs.includes(image.id);
+    if (!already && !addRef(image.id, 'Used frame as reference')) return;
+    const tag = tags().find((t) => t.a.id === image.id)?.tag;
+    tell(already ? tag + ' is already attached.' : 'Added ' + tag + ' to References.');
+    $('#refs [data-replace="' + image.id + '"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  } finally {
+    button.disabled = false;
+  }
+}
+async function derive(operation) {
+  stop();
+  const freeze = operation === 'freeze';
+  if (freeze) {
+    const index = indexAt(pos);
+    if (index < 0 || A[S.shots[index].id].kind !== 'video')
+      return tell('Place the playhead on a video to freeze a frame.');
+    lane = 'video';
+    selected = index;
+    highlightClips();
+  }
+  const s = currentClip(),
+    i = selected,
+    p = project;
+  if (!s || A[s.id].kind !== 'video') return tell('Select a video clip.');
+  const a = A[s.id],
+    rate = s.speed || 1;
+  const at = roundTime(pos - clipStart());
+  const left = at >= 0.1,
+    right = roundTime(s.duration - at) >= 0.1;
+  if (freeze && !fits('video', Number(left && right) + 1, 2)) return;
+  const duration = roundTime(s.duration * rate);
+  const spec = freeze
+    ? frameSpec(s.id, playheadSource(s, i))
+    : { id: s.id, operation, start: s.start, duration };
+  const original = JSON.stringify(s);
+  const asset = await derivedMedia(p, spec);
+  if (!asset) return;
+  if (
+    p !== project ||
+    currentClip() !== s ||
+    i !== selected ||
+    original !== JSON.stringify(s) ||
+    trimDrag
+  )
+    return tell('Selection changed. The result is available in Media.');
+  stop();
+  if (freeze) {
+    const split = left && right;
+    const after = split || (!right && left);
+    const still = { id: asset.id, start: 0, duration: 2 };
+    edit('Froze frame', () => {
+      if (split) S.shots.splice(i, 1, part(s, 0, at), still, part(s, at, s.duration));
+      else S.shots.splice(i + Number(after), 0, still);
+      selected = i + Number(after);
+      pos = clipStart();
+    });
+    tell('Inserted a 2 s still. Drag an edge to change the hold.');
+  } else {
+    const offset = a.reverseOf
+      ? roundTime(Math.max(a.reverseStart, a.reverseStart + a.reverseLength - s.start - duration))
+      : 0;
+    const length = Math.min(s.duration, roundTime((asset.duration - offset) / rate));
+    if (length < 0.1) return tell('Trim a slightly longer section before reversing.');
+    edit(a.reverseOf ? 'Restored forward playback' : 'Reversed video', () => {
+      S.shots[i] = { ...s, id: asset.id, start: offset, duration: length };
+      pos = clipStart() + clamp(at, 0, length - 0.001);
+    });
+  }
+}
+
+// Keep prompt references attached to the same assets when numbering changes.
+function updateTags(old, from = null, to = null) {
+  const next = tags();
+  const map = new Map(
+    old.map((t) => {
+      const id = t.a.id === from ? to : t.a.id;
+      const keep = next.find((n) => (t.guide ? n.guide : !n.guide && n.a.id === id));
+      return [t.tag, keep?.tag || ''];
+    }),
+  );
+  S.prompt = S.prompt.replace(/@(Image|Audio|Video)\d+\b/g, (tag) => map.get(tag) ?? tag);
+}
+function removeRef(id) {
+  const old = tags();
+  edit(id === 'all' ? 'Cleared references' : 'Removed reference', () => {
+    if (id === 'all' || id === 'cue') S.guide = false;
+    S.refs = id === 'all' ? [] : S.refs.filter((r) => r !== id);
+    updateTags(old);
+  });
+}
+function replaceRef(from, id) {
+  const index = S.refs.indexOf(from);
+  if (index < 0) return tell('Reference has changed. Select it again.');
+  if (from === id) return;
+  if (S.refs.includes(id) || (S.mode === 'continue' && S.previous === id))
+    return tell('Already selected.');
+  const old = tags(),
+    kind = A[id].kind;
+  if (
+    old.filter((t) => t.a.kind === kind && (t.guide || t.a.id !== from)).length >=
+    (kind === 'image' ? 20 : 5)
+  )
+    return tell('Reference limit reached.');
+  edit('Replaced reference', () => {
+    S.refs[index] = id;
+    updateTags(old, from, id);
+  });
+}
+const modLabel = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
+const menuButton = (act, text, ic, key = '', disabled = false) =>
+  `<button data-act="${act}" ${disabled ? 'disabled' : ''}>${icon(ic)}${text}<kbd>${key}</kbd></button>`;
+function closeClipMenu() {
+  clipMenu.hidden = true;
+  clipMenu.replaceChildren();
+  $('#timeline [data-act=clipMenu]').setAttribute('aria-expanded', 'false');
+}
+function openClipMenu(x, y, focus = false) {
+  stop();
+  const s = currentClip(),
+    a = s ? A[s.id] : null;
+  if (!a && !clipCopy) return;
+  const isMovie = a?.kind === 'video';
+  clipMenu.innerHTML = `<div class="menuLabel">${s ? esc(a.name) + ' · ' + s.duration + ' s' : 'Timeline'}</div>
+    ${s && a.kind !== 'image' ? `<label>${icon('Timer')}Speed<select id="speed" aria-label="Playback speed">${rates.map((r) => `<option value="${r}" ${r === (s.speed || 1) ? 'selected' : ''}>${r}×</option>`).join('')}</select></label>` : ''}
+    ${
+      isMovie
+        ? menuButton('frameRef', 'Use frame as reference', 'ImagePlus', 'Shift F') +
+          menuButton('reverse', a.reverseOf ? 'Play forward' : 'Play backwards', 'RotateCcw', 'R') +
+          menuButton('freeze', 'Freeze at playhead', 'Camera', 'F')
+        : ''
+    }
+    ${s ? menuButton('trim', 'Trim clip…', 'SlidersHorizontal') + menuButton('split', 'Split at playhead', 'Scissors', 'S') + '<hr>' : ''}
+    ${s ? menuButton('duplicate', 'Duplicate', 'Copy', 'Shift D') + menuButton('copy', 'Copy', 'Copy', modLabel + ' C') : ''}
+    ${menuButton('paste', 'Paste', 'FolderPlus', modLabel + ' V', !clipCopy)}
+    ${s ? `<div class="moveRow">${menuButton('moveLeft', 'Left', 'MoveLeft', '', selected === 0)}${menuButton('moveRight', 'Right', 'MoveRight', '', selected === clipsFor(lane).length - 1)}</div><hr>` + menuButton('remove', 'Remove clip', 'Trash2', 'X') : ''}`;
+  if ($('#speed')) $('#speed').onchange = (e) => changeSpeed(+e.target.value);
+  clipMenu.hidden = false;
+  $('#timeline [data-act=clipMenu]').setAttribute('aria-expanded', 'true');
+  clipMenu.style.left = clamp(x, 6, innerWidth - clipMenu.offsetWidth - 6) + 'px';
+  clipMenu.style.top =
+    clamp(y - clipMenu.offsetHeight - 4, 6, innerHeight - clipMenu.offsetHeight - 6) + 'px';
+  if (focus) clipMenu.querySelector('button:enabled,select')?.focus({ preventScroll: true });
+}
+sequence.oncontextmenu = (e) => {
+  const el = e.target.closest('.clip');
+  if (!el) return;
+  e.preventDefault();
+  if (trimDrag) return;
+  document.activeElement?.blur();
+  stop();
+  selectElement(el, e, true);
+  openClipMenu(e.clientX, e.clientY + 10);
+};
+document.addEventListener('pointerdown', (e) => {
+  if (!clipMenu.hidden && !e.target.closest('#clipMenu,[data-act=clipMenu]')) closeClipMenu();
+});
+clipMenu.addEventListener('click', (e) => {
+  if (e.target.closest('button')) closeClipMenu();
+});
+window.addEventListener('resize', closeClipMenu);
+$('#scroll').addEventListener('scroll', closeClipMenu);
+function shortcuts() {
+  const rows = [
+    ['Remove selected clip', 'X / Delete / Backspace'],
+    ['Duplicate', 'Shift D'],
+    ['Copy / paste', modLabel + ' C / ' + modLabel + ' V'],
+    ['Split at playhead', 'S'],
+    ['Play backwards / forward', 'R'],
+    ['Use frame as reference', 'Shift F'],
+    ['Freeze video at playhead', 'F'],
+    ['Play / pause', 'Space'],
+    ['Step one frame', '← / →'],
+    ['Step one second', 'Shift ← / →'],
+    ['Undo / redo', modLabel + ' Z / ' + modLabel + ' Shift Z'],
+    ['Save now', modLabel + ' S'],
+    ['Show shortcuts', '?'],
+  ];
+  show(
+    'Keyboard shortcuts',
+    `<p>Click a video or music clip to select it. Drag either edge to trim. Right-click or open ••• for speed, order and more.</p>
+    <div class="keyRows">${rows.map(([label, key]) => `<div>${label}<kbd>${key}</kbd></div>`).join('')}</div>
+    <p>Shift F also works in a Media video. It attaches a still without changing the cut. F inserts a 2 s hold. Removing a clip leaves its file in Media. Text fields keep their usual shortcuts.</p>`,
+  );
+}
+Object.assign(handlers, {
+  shortcuts,
+  clipMenu: (b) => {
+    if (!clipMenu.hidden) return closeClipMenu();
+    const box = b.getBoundingClientRect();
+    openClipMenu(box.left, box.top, true);
+  },
+  split: splitClip,
+  copy: copyClip,
+  paste: pasteClip,
+  duplicate: () =>
+    insertClip(
+      lane,
+      currentClip(),
+      selected + 1,
+      lane === 'audio' ? 'Duplicated music' : 'Duplicated shot',
+    ),
+  remove: removeClip,
+  trim: trimPanel,
+  saveTrim,
+  left: () => {
+    hide();
+    reorder(lane, selected, selected - 1);
+  },
+  right: () => {
+    hide();
+    reorder(lane, selected, selected + 1);
+  },
+  moveLeft: () => reorder(lane, selected, selected - 1),
+  moveRight: () => reorder(lane, selected, selected + 1),
+  reverse: () => derive('reverse'),
+  freeze: () => derive('freeze'),
+  frameRef: () => referenceFrame(),
+  assetFrame: () => referenceFrame(true),
+  prevFrame: () => stepAsset(-1),
+  nextFrame: () => stepAsset(1),
+});
+document.addEventListener('keydown', (e) => {
+  if (
+    modal.open &&
+    $('#body video.previewMedia') &&
+    !e.altKey &&
+    !e.ctrlKey &&
+    !e.metaKey &&
+    !e.isComposing
+  ) {
+    if (e.shiftKey && e.key.toLowerCase() === 'f') {
+      e.preventDefault();
+      if (!e.repeat) referenceFrame(true).catch(report);
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault();
+      stepAsset(e.key === 'ArrowLeft' ? -1 : 1);
+    }
+    return;
+  }
+  if (!project || modal.open || e.isComposing || e.defaultPrevented || e.altKey || $('#studio').hidden)
+    return;
+  if (trimDrag) {
+    if (e.key === 'Escape') endTrim(false);
+    e.preventDefault();
+    return;
+  }
+  if (e.key === 'Escape' && !clipMenu.hidden) {
+    closeClipMenu();
+    return;
+  }
+  const key = e.key.toLowerCase(),
+    mod = e.metaKey || e.ctrlKey;
+  if (mod && key === 's') {
+    e.preventDefault();
+    if (!e.repeat) flush().catch(report);
+    return;
+  }
+  if (e.target.closest('input,textarea,select,[contenteditable]')) return;
+  if (mod && ['c', 'v'].includes(key) && !window.getSelection()?.isCollapsed) return;
+  let act = null;
+  if (mod) {
+    if (key === 'z') act = e.shiftKey ? 'redo' : 'undo';
+    else if (key === 'c' && !e.shiftKey && currentClip()) act = 'copy';
+    else if (key === 'v' && !e.shiftKey && clipCopy) act = 'paste';
+  } else if (e.code === 'Space' && !e.target.matches('button')) act = 'play';
+  else if (key === '?' || (e.shiftKey && e.code === 'Slash')) act = 'shortcuts';
+  else if (key === 'd' && e.shiftKey) act = 'duplicate';
+  else if (!e.shiftKey && ['backspace', 'delete', 'x'].includes(key)) act = 'remove';
+  else if (!e.shiftKey && key === 's') act = 'split';
+  else if (key === 'f') act = e.shiftKey ? 'frameRef' : 'freeze';
+  else if (!e.shiftKey && key === 'r') act = 'reverse';
+  else if (key === 'arrowright' || key === 'arrowleft') {
+    e.preventDefault();
+    stop();
+    closeClipMenu();
+    seek(pos + (key === 'arrowright' ? 1 : -1) * (e.shiftKey ? 1 : 1 / 24));
+    return;
+  }
+  if (!act) return;
+  e.preventDefault();
+  if (e.repeat) return;
+  closeClipMenu();
+  Promise.resolve(handlers[act]()).catch(report);
+});

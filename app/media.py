@@ -1,0 +1,474 @@
+"""Local media ingest and render. Only raw uploads go through the restricted demuxers."""
+
+import array
+import json
+import math
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+SIZES = {
+    "16:9": (1280, 720),
+    "9:16": (720, 1280),
+    "4:3": (960, 720),
+    "3:4": (720, 960),
+    "1:1": (720, 720),
+    "21:9": (1680, 720),
+}
+FORMATS = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mp3,wav,flac,ogg,aac,aiff,image2,jpeg_pipe,png_pipe,webp_pipe,gif"
+EXT = {
+    "jpg": "image",
+    "jpeg": "image",
+    "png": "image",
+    "webp": "image",
+    "gif": "image",
+    "mov": "video",
+    "mp4": "video",
+    "webm": "video",
+    "m4v": "video",
+    "mkv": "video",
+    "wav": "audio",
+    "mp3": "audio",
+    "m4a": "audio",
+    "ogg": "audio",
+    "flac": "audio",
+    "aac": "audio",
+    "aif": "audio",
+    "aiff": "audio",
+    "oga": "audio",
+}
+LIMITS = {"image": 24, "audio": 128, "video": 250}
+
+
+class MediaError(ValueError):
+    pass
+
+
+def run(args, timeout=240):
+    try:
+        return subprocess.run(
+            [str(x) for x in args], capture_output=True, check=True, timeout=timeout
+        ).stdout
+    except FileNotFoundError as exc:
+        raise MediaError("FFmpeg and ffprobe are required.") from exc
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        raise MediaError(
+            "Could not process this media. Check its format, length and file size."
+        ) from exc
+
+
+def source(path):
+    return ["-protocol_whitelist", "file,pipe", "-format_whitelist", FORMATS, "-i", path]
+
+
+def probe(path):
+    raw = run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=codec_type,width,height,duration,avg_frame_rate:stream_disposition=attached_pic:stream_side_data=rotation:format=duration",
+            "-of",
+            "json",
+            *source(path),
+        ],
+        20,
+    )
+    info = json.loads(raw)
+    streams = [s for s in info.get("streams", []) if not s.get("disposition", {}).get("attached_pic")]
+    v = next((s for s in streams if s.get("codec_type") == "video"), {})
+    a = any(s.get("codec_type") == "audio" for s in streams)
+    try:
+        d = float(v.get("duration") or info.get("format", {}).get("duration") or 0)
+    except ValueError:
+        d = 0
+    if not math.isfinite(d) or v.get("width", 0) * v.get("height", 0) > 36000000:
+        raise MediaError("Media is too large or has an invalid duration.")
+    return v, a, d
+
+
+def ff(*args, timeout=240):
+    return run(
+        [
+            "ffmpeg",
+            "-nostdin",
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-filter_threads",
+            "2",
+            "-threads",
+            "2",
+            *args,
+        ],
+        timeout,
+    )
+
+
+def fit(ratio):
+    w, h = SIZES[ratio]
+    return (
+        f"scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2,"
+        f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=24,format=yuv420p"
+    )
+
+
+CODEC = [
+    "-c:v",
+    "libx264",
+    "-threads",
+    "3",
+    "-preset",
+    "veryfast",
+    "-crf",
+    "18",
+    "-pix_fmt",
+    "yuv420p",
+]
+AAC = ["-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k"]
+CLEAN = ["-map_metadata", "-1", "-map_chapters", "-1", "-sn", "-dn"]
+
+
+def waveform(path):
+    raw = ff("-i", path, "-vn", "-ac", "1", "-ar", "4000", "-f", "s16le", "pipe:1")
+    samples = array.array("h", raw)
+    if sys.byteorder == "big":
+        samples.byteswap()
+    size = max(1, len(samples) // 1000)
+    peaks = [max(map(abs, samples[i : i + size])) for i in range(0, len(samples), size)]
+    peak = max([1, *peaks])
+    return [int(100 * (x / peak) ** 0.64) for x in peaks]
+
+
+def ingest(path, kind, folder, ident, ratio, native=False):
+    """Never serve original untrusted files. Re-encode to browser-friendly formats."""
+    v, a, d = probe(path)
+    if kind == "video" and not v and a:
+        kind = "audio"
+    if (kind == "audio" and not a) or (kind != "audio" and not v):
+        raise MediaError("File contents do not match this media type.")
+    if kind == "video" and not native and d > 300.1:
+        raise MediaError("Trim video uploads to 5 minutes or less.")
+    if kind == "audio" and d > 1200.1:
+        raise MediaError("Audio uploads can be up to 20 minutes.")
+    ext = {"image": "jpg", "video": "mp4", "audio": "mp3"}[kind]
+    if kind == "audio" and path.suffix.lower() == ".wav":
+        ext = "wav"
+    dest = folder / f"{ident}.{ext}"
+    thumb = folder / f"{ident}.thumb.jpg"
+    try:
+        if kind == "image":
+            ff(
+                *source(path),
+                *CLEAN,
+                "-vf",
+                "scale='min(2560,iw)':'min(2560,ih)':force_original_aspect_ratio=decrease",
+                "-frames:v",
+                "1",
+                "-q:v",
+                "2",
+                dest,
+            )
+        elif kind == "video":
+            if native:  # keep the MP4 downloaded from Meta or built by our exporter
+                path.replace(dest)
+            else:
+                w, h = v["width"], v["height"]
+                if any(abs(x.get("rotation", 0)) % 180 == 90 for x in v.get("side_data_list", [])):
+                    w, h = h, w
+                ratio = min(
+                    SIZES, key=lambda key: abs(math.log((w / h) / (SIZES[key][0] / SIZES[key][1])))
+                )
+                ff(
+                    *source(path),
+                    *CLEAN,
+                    "-t",
+                    "300",
+                    "-map",
+                    "0:V:0",
+                    "-map",
+                    "0:a:0?",
+                    "-vf",
+                    fit(ratio),
+                    *CODEC,
+                    *AAC,
+                    "-movflags",
+                    "+faststart",
+                    dest,
+                    timeout=420,
+                )
+        else:
+            if ext == "wav":
+                audio = ["-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2"]
+            elif path.suffix.lower() == ".mp3":
+                audio = ["-c:a", "copy"]
+            else:
+                audio = ["-c:a", "libmp3lame", "-b:a", "256k", "-ar", "48000", "-ac", "2"]
+            ff(*source(path), *CLEAN, "-vn", "-map", "0:a:0", "-t", "1200", *audio, dest)
+        video, sound, duration = probe(dest)
+        if kind != "image" and duration < 0.08:
+            raise MediaError("This recording is empty.")
+        if kind != "audio":
+            ff(
+                "-i",
+                dest,
+                "-vf",
+                "scale=400:300:force_original_aspect_ratio=decrease",
+                "-frames:v",
+                "1",
+                "-q:v",
+                "3",
+                thumb,
+            )
+        return dict(
+            id=ident,
+            kind=kind,
+            file=dest.name,
+            duration=round(duration, 3) if kind != "image" else 0,
+            width=video.get("width", 0),
+            height=video.get("height", 0),
+            sound=sound,
+            peaks=waveform(dest) if kind == "audio" else [],
+            size=dest.stat().st_size,
+        )
+    except Exception:
+        dest.unlink(missing_ok=True)
+        thumb.unlink(missing_ok=True)
+        raise
+
+
+RATES = (0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4)
+
+
+def conform(path, ratio, dest):
+    ff("-i", path, *CLEAN, "-map", "0:V:0", "-map", "0:a:0?", "-vf", fit(ratio), *CODEC, *AAC, dest)
+
+
+
+def prepare_muse_video(path, ratio, dest, seconds):
+    """Build a CFR, frame-exact reference before a paid Muse submission.
+
+    Container/audio timestamps must not imply more frames than the video has.
+    """
+    video, sound, duration = probe(path)
+    if not video or duration < 0.08:
+        raise MediaError("Reference video is missing or empty.")
+    frames = round(min(float(seconds), duration) * 24)
+    if frames < 4 * 24:
+        raise MediaError("Muse reference video must contain at least four seconds.")
+    length = frames / 24
+    # Reset video timestamps, and bound both streams to the same exact duration.
+    args = ["-i", path, *CLEAN, "-map", "0:V:0"]
+    if sound:
+        args += ["-map", "0:a:0?"]
+    args += ["-vf", fit(ratio) + ",setpts=N/(24*TB),tpad=stop_mode=clone:stop_duration=1", 
+             "-frames:v", str(frames), "-r", "24", "-fps_mode", "cfr", "-video_track_timescale", "24000", *CODEC]
+    if sound:
+        args += ["-af", f"aresample=48000:first_pts=0,apad,atrim=duration={length:.6f},asetpts=PTS-STARTPTS", *AAC]
+    else:
+        args += ["-an"]
+    args += ["-movflags", "+faststart", dest]
+    ff(*args, timeout=420)
+    raw = run(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0",
+               "-show_entries", "stream=nb_read_frames,duration,avg_frame_rate:format=duration",
+               "-of", "json", dest], 30)
+    info = json.loads(raw)
+    streams = info.get("streams", [])
+    if not streams or int(streams[0].get("nb_read_frames") or -1) != frames:
+        raise MediaError("Muse reference frame validation failed; request not submitted.")
+    actual = float(info.get("format", {}).get("duration") or 0)
+    if abs(actual - length) > 0.025:
+        raise MediaError("Muse reference duration validation failed; request not submitted.")
+    return dest
+
+
+def soundtrack(state, assets):
+    if "music" in state:
+        return state["music"]
+    ident = state["song"]
+    if not ident:
+        return []
+    start = state["offset"]
+    return [dict(id=ident, start=start, duration=assets[ident]["duration"] - start)]
+
+
+def tempo(speed):
+    # Keep each stage in the pitch-preserving range, including on older FFmpeg builds.
+    if speed < 0.5:
+        return f"atempo=0.5,atempo={speed * 2}"
+    if speed > 2:
+        return f"atempo=2,atempo={speed / 2}"
+    return f"atempo={speed}" if speed != 1 else "anull"
+
+
+def write_audio(clips, assets, folder, dest, start, duration, pad=True):
+    """Assemble one PCM stream. Apply the same timeline offsets to exports and Muse cues."""
+    import wave
+    import shutil
+
+    hz, frame = 48000, 4
+    end = start + duration
+    time = 0
+    with tempfile.TemporaryDirectory(dir=dest.parent) as temp:
+        raw = Path(temp) / "track.pcm"
+        part = Path(temp) / "part.pcm"
+        with raw.open("wb") as track:
+            for clip in clips:
+                t0, t1 = time, time + clip["duration"]
+                time = t1
+                left, right = max(t0, start), min(t1, end)
+                if right <= left:
+                    continue
+                asset = assets[clip["id"]]
+                speed = clip.get("speed", 1)
+                # Place segments by absolute sample number. No AAC delay at cuts.
+                if asset["sound"]:
+                    seek = clip["start"] + (left - t0) * speed
+                    ff(
+                        "-ss",
+                        f"{seek:.6f}",
+                        "-t",
+                        f"{(right-left)*speed:.6f}",
+                        "-i",
+                        folder / asset["file"],
+                        "-vn",
+                        "-map",
+                        "0:a:0",
+                        "-af",
+                        tempo(speed),
+                        "-ar",
+                        hz,
+                        "-ac",
+                        "2",
+                        "-f",
+                        "s16le",
+                        part,
+                    )
+                    track.seek(round((left - start) * hz) * frame)
+                    with part.open("rb") as data:
+                        shutil.copyfileobj(data, track)
+                track.truncate(round((right - start) * hz) * frame)
+                if right >= end:
+                    break
+            if pad:
+                track.truncate(round(duration * hz) * frame)
+        with wave.open(str(dest), "wb") as out, raw.open("rb") as stream:
+            out.setparams((2, 2, hz, raw.stat().st_size // frame, "NONE", "not compressed"))
+            while block := stream.read(256 * 1024):
+                out.writeframesraw(block)
+
+
+def reverse_video(path, start, duration, sound, dest):
+    """Reverse only the marked range, buffering up to two seconds of frames per pass."""
+    frames = max(2, math.ceil((duration - 0.00051) * 24))
+    first = int(start * 24 + 0.00001)
+    length = frames / 24
+    with tempfile.TemporaryDirectory(dir=dest.parent) as temp:
+        tmp = Path(temp)
+        pieces = []
+        for n in range(0, frames, 48):
+            count = min(frames - n, 48)
+            name = f"{n}.mp4"
+            ff(
+                "-ss",
+                f"{max(0,(first+n)/24-0.00001):.6f}",
+                "-t",
+                f"{count/24:.6f}",
+                "-i",
+                path,
+                "-map",
+                "0:v:0",
+                "-an",
+                "-vf",
+                f"fps=24,tpad=stop_mode=clone:stop_duration=1,trim=end_frame={count},reverse,setpts=N",
+                *CODEC,
+                "-r",
+                "24",
+                tmp / name,
+            )
+            pieces.append(name)
+        playlist = tmp / "list.txt"
+        playlist.write_text("".join(f"file '{p}'\n" for p in reversed(pieces)))
+        args = ["-f", "concat", "-safe", "1", "-i", playlist]
+        if sound:
+            args += [
+                "-ss",
+                start,
+                "-t",
+                duration,
+                "-i",
+                path,
+                "-map",
+                "0:v:0",
+                "-map",
+                "1:a:0",
+                "-af",
+                f"aresample=48000,aformat=channel_layouts=stereo,apad,atrim=duration={length:.6f},areverse,asetpts=PTS-STARTPTS",
+                *AAC,
+            ]
+        ff(*args, "-c:v", "copy", "-t", f"{length:.6f}", "-movflags", "+faststart", dest)
+
+
+def render(state, assets, folder, dest, progress):
+    """Cut at cumulative frame boundaries and encode audio once for the complete timeline."""
+    score = soundtrack(state, assets)
+    elapsed = frames = 0
+    with tempfile.TemporaryDirectory(dir=dest.parent) as t:
+        tmp = Path(t)
+        for i, shot in enumerate(state["shots"]):
+            item = assets[shot["id"]]
+            elapsed += shot["duration"]
+            count = round(elapsed * 24) - frames
+            frames += count
+            picture = item["kind"] == "image"
+            speed = shot.get("speed", 1)
+            # Use the frame under the in point. A raw -ss between frames seeks forward.
+            frame_time = max(0, int(shot["start"] * 24 + 0.00001) / 24 - 0.00001)
+            seek = ["-loop", "1", "-framerate", "24"] if picture else ["-ss", f"{frame_time:.6f}"]
+            effects = f"settb=AVTB,setpts=(PTS-STARTPTS)/{speed},tpad=stop_mode=clone:stop_duration=1,"
+            ff(
+                *seek,
+                "-i",
+                folder / item["file"],
+                "-map",
+                "0:v:0",
+                "-an",
+                "-vf",
+                effects + fit(state["ratio"]),
+                *CODEC,
+                "-r",
+                "24",
+                "-frames:v",
+                count,
+                tmp / f"{i}.mp4",
+            )
+            progress(i + 1, len(state["shots"]))
+        index = tmp / "parts.txt"
+        index.write_text("".join(f"file '{i}.mp4'\n" for i in range(len(state["shots"]))))
+        music = tmp / "mix.wav"
+        write_audio(score or state["shots"], assets, folder, music, 0, frames / 24)
+        ff(
+            "-f",
+            "concat",
+            "-safe",
+            "1",
+            "-i",
+            index,
+            "-i",
+            music,
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+            *AAC,
+            "-c:v",
+            "copy",
+            "-t",
+            f"{frames/24:.6f}",
+            "-movflags",
+            "+faststart",
+            dest,
+        )

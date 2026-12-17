@@ -1,0 +1,145 @@
+# qbriq.click · v0.1.2
+
+A single-page music video studio for macOS and Ubuntu. Flask serves the editor and private media. SQLite keeps accounts, edits, prompts, references and render jobs. A separate worker talks to Meta and renders local MP4s with FFmpeg. Frontend libraries, fonts and the sample project ship with the release.
+
+## Updating from v0.1.0 or v0.1.1
+
+Wait for any current render to finish and check that the project says **Saved**. Place the intact `QBRIQ_CLICK_RELEASE_v0.1.2.zip` in `updates/`. Keep the current watcher running. Once the log shows `Installed local release v0.1.2` and the local server has restarted, hard-refresh the studio with Cmd+Shift+R. The watcher itself stays at v0.1.0. This full release includes the macOS temporary folder fix. Projects, earlier saved edits, media and keys stay in the data directory.
+
+### Use one frame as a reference
+
+- **Timeline** — Move the playhead to the image you want. Use the left and right arrows for precise steps. Click **Use frame** above the preview or press **Shift+F**. The right-click menu offers the same action.
+- **Media** — Open a video, scrub to the moment and step with the arrows below it. The last two digits on this counter show the frame within a second, from 00 to 23. Click **Use frame as reference** or press **Shift+F**. This also works on short clips and new renders.
+- The studio saves the still in Media and attaches it as an `@Image` reference. The cut stays in place. The same source frame can be reused. Select **@** to insert its tag in a prompt. Only a confirmed generation sends your chosen references to Meta.
+- Click a reference thumbnail to replace it or its **×** to detach it. Use **Clear all** to empty the reference row. **+ → Import** accepts your own files. The previous video for Continue has a separate remove control.
+
+### Timeline shortcuts
+
+Select a picture or music clip to see its green outline. Drag its left or right edge to trim, drag the centre to reorder, or double-click to enter exact values. The tracks close gaps independently. Right-click a clip or use **•••** for clip actions and speed from 0.25× to 4×. Changes to speed keep the chosen source range and adjust the clip length. **Music → Append audio clip** adds another file to the score. The song reference follows the edited music track, including cuts and rate changes.
+
+| Action | Keys |
+| --- | --- |
+| Play or pause | Space |
+| Step one frame or one second | Left or Right, hold Shift for seconds |
+| Use the current frame as an image reference | Shift+F |
+| Insert a two-second hold on the current video frame | F |
+| Play a selected video backwards or restore forward playback | R |
+| Split at the playhead on the selected track | S |
+| Duplicate the selected clip | Shift+D |
+| Copy or paste within the current project | Cmd/Ctrl+C or Cmd/Ctrl+V |
+| Remove the selected clip from the timeline | X, Backspace or Delete |
+| Undo or redo | Cmd/Ctrl+Z or Cmd/Ctrl+Shift+Z |
+| Save now | Cmd/Ctrl+S |
+| Open the shortcut guide | ? |
+
+A freeze inserts a still you can resize. A reversed range is rendered locally, including its original audio when available. Its first use can take time. Both operations keep the original media. Paste places a copy on its original track after the selected clip or the clip at the playhead. Shortcut letters typed into a prompt or form remain text.
+
+Prompt edits save after 2.2 seconds without typing, on blur, when the page is hidden or on explicit save. The editor embeds its icons in the page. It checks the status of active jobs only, about every 10 seconds for Muse and 2.2 seconds for local exports. The worker checks Meta separately.
+
+## First run on a Mac
+
+Use Python 3.10 or newer, FFmpeg with libx264, and a recent browser. Homebrew can install both dependencies.
+
+```bash
+brew install python@3.12 ffmpeg
+```
+
+Start in the root of the existing `qbriq-click` clone. Save the original ZIP in `updates/`. Keep its exact filename. Some browsers unpack downloads automatically. If that happens, save the intact ZIP again. The first release includes the watcher.
+
+```bash
+unzip -p updates/QBRIQ_CLICK_RELEASE_v0.1.2.zip watch-updates.sh > watch-updates.sh
+chmod +x watch-updates.sh
+./watch-updates.sh --serve
+```
+
+If you downloaded the separate watcher, place it at the repository root and skip the unzip command. Open [the local studio](http://127.0.0.1:5178). The first launch installs Python packages inside `.qbriq/venv` and runs tests. Keep that terminal open. Stop with Ctrl+C. After installation `bash app/run.sh` runs just the local app, and `bash app/run.sh --test` runs the offline tests.
+
+The local app binds to loopback. It opens a private-on-this-Mac workspace named `local` for convenience. Anyone with access to that local port can use it. Never proxy the local launcher to the internet. The hosted service requires sign-in and has open registration. Local and hosted workspaces have separate databases. Deploying code never publishes your local media, keys or accounts.
+
+## Make a music video
+
+1. Play **Red Signal** to try the controls without an API key. The editable sample uses four original AI-generated stills and a synthesized 96 BPM instrumental. It illustrates a storyboard with hard cuts. It is independent of Suno and Muse.
+2. Choose **Projects → New project**, give the video a name, then import your downloaded Suno MP3 or WAV. The first imported audio file becomes the score. Click **Music** to replace it or change its starting offset. There is no Suno login or scraping.
+3. Import images and footage, or use **Draw**, **3D Stage** or **Capture**. The camera and screen tools support snapshots and recordings. Choose the screen or browser tab containing a live stream. Recording requires permission in a compatible browser on localhost or HTTPS. The stage uses WebGL 2. Drawing and stage captures become media assets. The underlying drawing strokes and 3D scene are temporary.
+4. Choose **Create**, **Continue** or **Edit**. Attach references with **+**. Use the **@** button to insert numbered prompt tags. Recheck tags after removing references. Describe a continuation as the next shot after “the previous video”. The previous video is separate from `@Video1`.
+5. To guide a generation with the song, click the cue time beside **Song reference**, position the playhead and select **Use playhead** and **Use excerpt**. The highlighted region follows the requested shot length. The cue becomes the last audio tag. The main score stays on the studio server unless you enable this option or attach audio yourself.
+6. Choose **Settings** and enter your own [Meta Model API key](https://dev.meta.ai/). Generate shows a cost confirmation before transmitting anything. A new request can incur a charge even if you have promotional credits. The estimate uses $0.08 per input and output video second. Check your account and [current pricing](https://dev.meta.ai/docs/pricing-rate-limits).
+7. Muse returns a new shot. Preview each result, download it or add it to the timeline. Open **History → Jobs** to revisit renders. The worker polls every 15 seconds and downloads successful MP4s. It can resume polling by video ID after restart. If submission was interrupted before an ID was saved, check Meta activity before resubmitting.
+8. Drag clips onto the timeline and reorder them. Double-click a shot or use the sliders button to change its in point, duration or order. Split at the playhead, duplicate or remove a shot. Press Space to play and arrow keys to step. Use Cmd/Ctrl+Z to undo. **History** can restore an older saved edit or reuse just the prompt. The project title opens rename and deletion.
+9. **Export** renders an MP4 at 24 fps, H.264 with AAC audio. It joins the shots in order, fits them inside the chosen aspect ratio and lays the edited music track over them. With no score it keeps clip audio. The last picture sets the export length. A short score is padded with silence. Exports are saved in Media. This step runs on the machine hosting the app and makes no Meta request.
+
+### Media limits
+
+| Input | Limits |
+| --- | --- |
+| Images | JPG, PNG, WebP, GIF first frame. Up to 24 MiB per upload and 20 references. |
+| Video | MP4, MOV, WebM, M4V or MKV. Up to 250 MiB and 5 minutes per upload. Select a video and choose Extract clip for shorter input. |
+| Audio | MP3, WAV, M4A, AAC, FLAC, OGG or AIFF. Up to 128 MiB per upload and 20 minutes. Up to 5 audio references, 128 MiB combined. |
+| Timeline | 180 clips per track, 20 minutes per track, 2 GiB of media per account by default. |
+| Muse Video 2 | 4–30 whole seconds, 720p. Ratios 16:9, 9:16, 4:3, 3:4, 1:1 and 21:9. Each video input must be at least 4 seconds. Up to 5 reference videos and 30 seconds combined including the previous clip. |
+
+The importer normalizes footage to a supported frame size and 24 fps. An export uses letterboxing where needed. Render as many separate shots as needed for a long song. In **Continue**, Muse supplies only the new footage. Audio copying in a continuation is unsupported. Use the local soundtrack for a continuous score.
+
+## Deploy to the existing Hetzner host
+
+Run the watcher on your Mac with the same trusted SSH setup as Paint Lab. The server uses Ubuntu 22.04 or newer with Python 3.10+, systemd, apt, ports 80/443 reachable and an SSH key already authorized for root on port 333. The A record for `qbriq.click` should resolve directly to `46.62.232.64`. If AAAA is present it must also reach that server. The installer checks DNS and never edits it.
+
+```bash
+dig +short qbriq.click A
+dig +short qbriq.click AAAA
+ssh -p 333 root@46.62.232.64 'hostname; python3 --version'
+git remote get-url origin
+git branch --show-current
+```
+
+Verify any new SSH host fingerprint with your existing server records. Use the `main` branch and `git@github.com:sylwesterdigital/qbriq-click.git` origin with working push access. Review any local commits before publishing. Stop any earlier watcher and start the combined pipeline.
+
+```bash
+./watch-updates.sh --serve --deploy
+```
+
+Use `./watch-updates.sh --deploy` to omit the Mac web server. The watcher can promote an already installed local release. The first server run checks for conflicting services and unmanaged nginx configuration, installs missing packages, creates a separate service account, tests the staged code, obtains a certificate, checks local and public health, then commits the release files and pushes to GitHub main. Existing root README and unrelated files are left alone. Git deployment includes the application, manifest, watcher and sample media. No Paint Lab services or files are replaced.
+
+The installer reuses an existing Certbot account. If there are several accounts, set `QBRIQ_CERTBOT_ACCOUNT`. On a new server only, read the [Let's Encrypt agreements](https://letsencrypt.org/repository/) first. If accepted, set `QBRIQ_CERTBOT_EMAIL` and `QBRIQ_AGREE_TOS=1` for first registration. A certificate renewal hook reloads nginx.
+
+| Component | Location |
+| --- | --- |
+| Site and health | [qbriq.click](https://qbriq.click/) and [health](https://qbriq.click/api/health) |
+| App and worker | `qbriq-click.service` and `qbriq-click-worker.service` |
+| Gunicorn | `127.0.0.1:18767` with nginx proxy |
+| Ubuntu releases | `/var/www/qbriq.click/releases/vX.Y.Z` with `current` and `previous` links |
+| Private data | `/var/lib/qbriq-click` on Ubuntu and `.qbriq/data` on macOS |
+| Site configuration | `/etc/nginx/sites-available/qbriq.click` |
+| Backups made at activation | `/var/www/qbriq.click/backups` for SQLite only |
+
+### Watcher commands and recovery
+
+Keep the watcher in the repository root. For subsequent updates, drop only the new full ZIP into `updates/`. The highest newer version wins. A newer watcher replaces the running copy and restarts with the same arguments. The local process restarts when launched with `--serve`. Refresh the browser after an upgrade.
+
+```bash
+./watch-updates.sh --dry-run
+./watch-updates.sh --once
+./watch-updates.sh --status
+./watch-updates.sh --tail
+./watch-updates.sh --diagnose
+./watch-updates.sh --rollback
+```
+
+These are separate commands. Dry run checks archive content, digests, version and syntax. Once installs the local update and exits. Status and tail inspect local state. Diagnose connects over SSH. Rollback switches the server to its previous code release and leaves SQLite, media and Git history in place. Stop an active watcher before rollback. When a deployment fails, inspect logs and restart with `--deploy` after fixing the cause. If Git publishing failed after activation, check the site and Git status before retrying. Keep the release installed locally. The local processed folder records installation, while `--status` tracks the last verified publication.
+
+The watcher refuses to overwrite changed application files. It keeps older sources in `.qbriq/previous`, local logs in `.qbriq/watch.log` and ZIPs under `updates/processed`, `updates/rejected` or `updates/superseded`. Keep only trusted releases in this directory. SHA-256 entries check integrity, and anyone able to replace the ZIP can replace its manifest. The watcher runs installed code and the deployment installer uses root access. Limit write access to the repository accordingly.
+
+### Data and operations
+
+- The server accepts username/password sign-up. Each account has its own media, projects, render queue and API key. Passwords are hashed. API keys are encrypted with a host-side Fernet key. The server operator controls the decryption key. This version has no e-mail verification or self-service password recovery.
+- The prompt, selected references and a stable pseudonymous identifier go to Meta only after generation confirmation. File uploads to Meta request a 24-hour expiry. Meta keeps finished jobs for up to 30 days. Deleting a studio project removes its local files and history. Meta retention is separate.
+- Keep private copies of the entire data directory, including `vault.key`, `session.key`, `studio.sqlite`, its WAL files and `media/`. Stop both services for a consistent filesystem copy and preserve owner-only permissions. Restore the same directory and keys together. Store backups off the web host. Rotate old backups and releases based on available disk space.
+- The service runs one render worker. Each account gets one active job at a time. For a public launch, monitor disk use and abuse, maintain OS security updates and configure your operator contact and privacy policy. The app has basic per-IP throttling. The media quota is set by `QBRIQ_QUOTA_MB` for both services. No third-party analytics are included.
+- For an alternate server the watcher reads `QBRIQ_SSH_HOST`, `QBRIQ_SSH_PORT` and `QBRIQ_EXPECTED_IP`. For a different local port use `QBRIQ_PORT`. Avoid putting API keys in the repository.
+
+### Development
+
+Edit a separate working copy for new releases. Bump `app/version.json`. For watcher changes bump the embedded `VERSION` too. Run `bash app/run.sh --test` and `python3 app/tools/build_release.py`. The builder writes a full ZIP under `dist/`. Inspect its contents and copy it to the clean watcher checkout. The integration tests use fake Meta responses and temporary SQLite data.
+
+[Video guide](https://dev.meta.ai/docs/muse-video) · [File uploads](https://dev.meta.ai/docs/file-handling) · [Prices](https://dev.meta.ai/docs/pricing-rate-limits). The app bundles Three.js, Lucide icons and Inter subsets. License notices are in `app/static/`.
+

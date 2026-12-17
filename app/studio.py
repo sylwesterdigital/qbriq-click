@@ -1,0 +1,584 @@
+"""qbriq.click • HTTP endpoints. Run with run.sh or the production service."""
+
+from collections import defaultdict, deque
+import hmac
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sqlite3
+import tempfile
+import threading
+import time
+
+from flask import Flask, request, session, g, send_file, send_from_directory
+from werkzeug.exceptions import HTTPException
+from werkzeug.security import generate_password_hash, check_password_hash
+from werkzeug.middleware.proxy_fix import ProxyFix
+import media
+from model import (
+    Store,
+    BASE,
+    VERSION,
+    LIMIT,
+    ACTIVE,
+    Problem,
+    check,
+    uid,
+    normalize,
+    quote,
+    record,
+    mapping,
+    media_add,
+    dumps,
+    number,
+)
+
+
+def data():
+    x = request.get_json(silent=True)
+    check(isinstance(x, dict), "Expected a JSON object.")
+    return x
+
+
+def title(text):
+    check(isinstance(text, str) and 0 < len(text.strip()) <= 90, "Enter a name up to 90 characters.")
+    return text.strip()
+
+
+def create_app(root=None, public=None):
+    public = (os.getenv("QBRIQ_PUBLIC") == "1") if public is None else public
+    store = Store(root or os.getenv("QBRIQ_DATA", BASE.parent / ".qbriq/data"))
+    app = Flask(__name__)
+    app.store = store
+    app.config.update(
+        SECRET_KEY=store.cookie,
+        SESSION_COOKIE_SECURE=public,
+        SESSION_COOKIE_SAMESITE="Lax",
+        SESSION_COOKIE_HTTPONLY=True,
+        MAX_CONTENT_LENGTH=251 * 1024**2,
+        PERMANENT_SESSION_LIFETIME=86400 * 14,
+        TRUSTED_HOSTS=["qbriq.click"] if public else ["localhost", "127.0.0.1", "[::1]"],
+    )
+    if public:
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
+    busy = threading.BoundedSemaphore(2)
+    limits = defaultdict(deque)
+    mutex = threading.Lock()
+
+    def rate(name, maximum, window):
+        with mutex:
+            now = time.monotonic()
+            key = (name, request.remote_addr)
+            queue = limits[key]
+            while queue and now - queue[0] > window:
+                queue.popleft()
+            check(len(queue) < maximum, "Please wait before trying again.", 429)
+            queue.append(now)
+            if len(limits) > 5000:
+                for k in list(limits):
+                    if now - limits[k][-1] > 3600:
+                        del limits[k]
+
+    def user(db):
+        u = db.execute("SELECT * FROM users WHERE id=?", (session.get("user"),)).fetchone()
+        if not u and not public and "signed_out" not in session:
+            check(request.remote_addr in ("127.0.0.1", "::1"), "Local access only.", 403)
+            u = db.execute("SELECT * FROM users WHERE login='local'").fetchone()
+            if not u:
+                ident = uid()
+                db.execute(
+                    "INSERT OR IGNORE INTO users VALUES(?,?,NULL,NULL,?)",
+                    (ident, "local", time.time()),
+                )
+                u = db.execute("SELECT * FROM users WHERE login='local'").fetchone()
+                if u["id"] == ident:
+                    store.new_project(db, u["id"], "Red Signal", True)
+            session["user"] = u["id"]
+        return u
+
+    @app.before_request
+    def authorize():
+        if request.method not in ("HEAD", "GET", "OPTIONS"):
+            check(
+                request.headers.get("X-Qbriq") == "studio"
+                and request.headers.get("Sec-Fetch-Site", "same-origin") in ("same-origin", "none"),
+                "Refresh the studio and try again.",
+                403,
+            )
+            origin = request.headers.get("Origin")
+            check(
+                not origin or hmac.compare_digest(origin, request.host_url.rstrip("/")),
+                "Origin rejected.",
+                403,
+            )
+        if request.endpoint in ("index", "health", "static", "auth", "logout", "artwork", None):
+            return
+        with store.db() as db:
+            g.user = user(db)
+        if request.endpoint != "me":
+            check(g.user is not None, "Sign in to your workspace.", 401)
+
+    @app.after_request
+    def policy(r):
+        r.headers["X-Content-Type-Options"] = "nosniff"
+        r.headers["Referrer-Policy"] = "no-referrer"
+        r.headers["Content-Security-Policy"] = (
+            "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; "
+            "style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        )
+        r.headers["Permissions-Policy"] = "camera=(self), microphone=(self), display-capture=(self)"
+        r.headers["Cache-Control"] = (
+            "no-cache" if request.endpoint == "static" else "private, no-store"
+        )
+        return r
+
+    @app.errorhandler(Problem)
+    def invalid(e):
+        return {"error": str(e)}, e.status
+
+    @app.errorhandler(HTTPException)
+    def http(e):
+        return {"error": e.description}, e.code
+
+    @app.errorhandler(media.MediaError)
+    def media_error(e):
+        return {"error": str(e)}, 422
+
+    # One trusted, local sprite. Rebuilding an indicator never revalidates an external SVG.
+    static = BASE / "static"
+    page = (
+        (static / "index.html")
+        .read_text(encoding="utf-8")
+        .replace("<!-- icon-sprite -->", (static / "icons.svg").read_text(encoding="utf-8"))
+    )
+
+    @app.get("/")
+    def index():
+        return page
+
+    @app.get("/sample.jpg")
+    def artwork():
+        return send_from_directory(BASE / "demo", "0.jpg")
+
+    @app.get("/api/health")
+    def health():
+        with store.db() as db:
+            db.execute("SELECT count(*) FROM users").fetchone()
+        beat = store.root / "worker.beat"
+        active = beat.exists() and time.time() - beat.stat().st_mtime < 30
+        return {"ok": True, "worker": active, "version": VERSION, "project": "qbriq-click"}
+
+    @app.get("/api/me")
+    def me():
+        if g.user is None:
+            return {"user": None, "local": not public, "version": VERSION}
+        with store.db() as db:
+            used = store.used(db, g.user["id"])
+        return {
+            "user": g.user["login"],
+            "local": not public,
+            "hasKey": bool(g.user["token"]),
+            "used": used,
+            "limit": LIMIT,
+            "version": VERSION,
+        }
+
+    @app.post("/api/auth/<action>")
+    def auth(action):
+        rate("auth", 25, 300)
+        if action == "local" and not public:
+            session.clear()
+            return {"ok": True}
+        obj = data()
+        login = str(obj.get("login", "")).lower().strip()
+        password = obj.get("password")
+        check(
+            re.fullmatch(r"[a-z0-9][a-z0-9_.-]{2,31}", login) and login != "local",
+            "Use 3–32 letters, digits, dots, hyphens or underscores.",
+        )
+        check(
+            isinstance(password, str) and 10 <= len(password) <= 256,
+            "Use at least 10 characters for the password.",
+        )
+        if action == "register":
+            rate("signup", 8, 3600)
+            secret = generate_password_hash(password)
+            ident = uid()
+            with store.db(True) as db:
+                try:
+                    db.execute(
+                        "INSERT INTO users VALUES(?,?,?,NULL,?)", (ident, login, secret, time.time())
+                    )
+                except sqlite3.IntegrityError:
+                    raise Problem("That name is already taken.", 409)
+                store.new_project(db, ident, "Red Signal", True)
+        else:
+            check(action == "login", "Invalid action.")
+            with store.db() as db:
+                row = db.execute("SELECT * FROM users WHERE login=?", (login,)).fetchone()
+            check(
+                row and row["password"] and check_password_hash(row["password"], password),
+                "Check your username and password.",
+                401,
+            )
+            ident = row["id"]
+        session.clear()
+        session["user"] = ident
+        session.permanent = True
+        return {"ok": True}
+
+    @app.post("/api/logout")
+    def logout():
+        session.clear()
+        session["signed_out"] = True
+        return {"ok": True}
+
+    @app.put("/api/key")
+    def key():
+        token = data().get("token")
+        check(
+            isinstance(token, str) and (token == "" or re.fullmatch(r"[!-~]{8,4096}", token)),
+            "Enter your Meta API key without spaces.",
+        )
+        with store.db(True) as db:
+            check(
+                not db.execute(
+                    f"""SELECT 1 FROM jobs j JOIN projects p ON j.project=p.id
+                  WHERE p.owner=? AND j.kind='muse' AND j.status IN {ACTIVE}""",
+                    (g.user["id"],),
+                ).fetchone(),
+                "Wait until your active Muse job finishes.",
+                409,
+            )
+            db.execute(
+                "UPDATE users SET token=? WHERE id=?",
+                (store.vault.encrypt(token.encode()) if token else None, g.user["id"]),
+            )
+        return {"hasKey": bool(token)}
+
+    def project(db, pid):
+        row = db.execute(
+            "SELECT * FROM projects WHERE id=? AND owner=?", (pid, g.user["id"])
+        ).fetchone()
+        check(row, "Project unavailable.", 404)
+        return row
+
+    @app.get("/api/projects")
+    def projects():
+        with store.db() as db:
+            rows = db.execute(
+                """SELECT id,name,updated,coalesce(json_extract(state,'$.shots[0].id'),
+                (SELECT m.id FROM media m WHERE m.project=projects.id AND json_extract(m.info,'$.kind')!='audio'
+                 ORDER BY m.created DESC LIMIT 1)) AS cover, json_array_length(state,'$.shots') AS count
+                FROM projects WHERE owner=? ORDER BY updated DESC""",
+                (g.user["id"],),
+            ).fetchall()
+        return {"items": [dict(row) for row in rows]}
+
+    @app.post("/api/projects")
+    def create():
+        rate("create", 60, 600)
+        obj = data()
+        with store.db(True) as db:
+            check(
+                db.execute("SELECT count(*) FROM projects WHERE owner=?", (g.user["id"],)).fetchone()[
+                    0
+                ]
+                < 150,
+                "Project limit reached. Remove a project first.",
+            )
+            pid = store.new_project(db, g.user["id"], title(obj.get("name")), obj.get("demo") is True)
+        return {"id": pid}, 201
+
+    def jobs(db, pid):
+        return [
+            dict(row)
+            for row in db.execute(
+                """SELECT id,kind,status,output,message,price,created,updated,remote,
+            json_extract(state,'$.prompt') AS prompt FROM jobs WHERE project=? ORDER BY created DESC LIMIT 100""",
+                (pid,),
+            )
+        ]
+
+    @app.get("/api/projects/<pid>")
+    def detail(pid):
+        with store.db() as db:
+            row = project(db, pid)
+            return dict(
+                id=pid,
+                name=row["name"],
+                revision=row["revision"],
+                state=json.loads(row["state"]),
+                assets=list(mapping(db, pid).values()),
+                jobs=jobs(db, pid),
+            )
+
+    @app.put("/api/projects/<pid>")
+    def save(pid):
+        obj = data()
+        with store.db(True) as db:
+            row = project(db, pid)
+            check(
+                row["revision"] == obj.get("revision"),
+                "Project changed in another tab. Reload before editing.",
+                409,
+            )
+            state = normalize(obj.get("state"), mapping(db, pid))
+            name = title(obj.get("name", row["name"]))
+            rev = row["revision"] + 1
+            db.execute(
+                "UPDATE projects SET state=?,revision=?,name=? WHERE id=?",
+                (dumps(state), rev, name, pid),
+            )
+            record(db, pid, title(obj.get("action", "Saved changes")), state)
+        return {"revision": rev}
+
+    @app.delete("/api/projects/<pid>")
+    def delete(pid):
+        with store.db(True) as db:
+            row = project(db, pid)
+            check(data().get("name") == row["name"], "Confirm the project name.")
+            check(
+                not db.execute(
+                    f"SELECT 1 FROM jobs WHERE project=? AND status IN {ACTIVE}", (pid,)
+                ).fetchone(),
+                "Wait for active jobs to finish first.",
+            )
+            files = mapping(db, pid).values()
+            db.execute("DELETE FROM projects WHERE id=?", (pid,))
+        for item in files:
+            (store.files / item["file"]).unlink(missing_ok=True)
+            (store.files / (item["id"] + ".thumb.jpg")).unlink(missing_ok=True)
+        return {"ok": True}
+
+    @app.get("/api/projects/<pid>/history")
+    def history(pid):
+        with store.db() as db:
+            project(db, pid)
+            before = request.args.get("before", 2**62, type=int)
+            events = db.execute(
+                """SELECT id,label,created,json_extract(state,'$.prompt') AS prompt,
+                      state IS NOT NULL AS restorable FROM history WHERE project=? AND id<? ORDER BY id DESC LIMIT 60""",
+                (pid, min(before, 2**62)),
+            ).fetchall()
+        return {"items": [dict(r) for r in events]}
+
+    @app.get("/api/projects/<pid>/history/<int:n>")
+    def recall(pid, n):
+        with store.db() as db:
+            project(db, pid)
+            event = db.execute(
+                "SELECT state FROM history WHERE id=? AND project=?", (n, pid)
+            ).fetchone()
+            check(event and event[0], "Snapshot unavailable.", 404)
+            return {"state": json.loads(event[0])}
+
+    @app.get("/api/media/<ident>")
+    def serve(ident):
+        with store.db() as db:
+            row = db.execute(
+                "SELECT info FROM media m JOIN projects p ON m.project=p.id WHERE m.id=? AND p.owner=?",
+                (ident, g.user["id"]),
+            ).fetchone()
+        check(row, "Media unavailable.", 404)
+        item = json.loads(row[0])
+        thumb = "thumb" in request.args and item["kind"] != "audio"
+        name = ident + ".thumb.jpg" if thumb else item["file"]
+        return send_file(
+            store.files / name,
+            conditional=True,
+            as_attachment="download" in request.args,
+            download_name=re.sub(r"[^A-Za-z0-9 ._-]", "_", item["name"])[:90] + Path(name).suffix,
+        )
+
+    @app.post("/api/projects/<pid>/media")
+    def upload(pid):
+        rate("upload", 80, 600)
+        with store.db() as db:
+            row = project(db, pid)
+            ratio = json.loads(row["state"])["ratio"]
+            check(store.used(db, g.user["id"]) < LIMIT, "Storage is full.", 413)
+        check(busy.acquire(blocking=False), "Media processing is busy. Please retry shortly.", 429)
+        try:
+            file = request.files.get("file")
+            check(file and file.filename, "Choose a media file.")
+            ext = Path(file.filename).suffix.lower().lstrip(".")
+            kind = media.EXT.get(ext)
+            check(kind, "Use JPG, PNG, WebP, GIF, MP4, MOV, WebM or an audio file.")
+            with tempfile.TemporaryDirectory(dir=store.root) as tmp:
+                path = Path(tmp) / ("in." + ext)
+                file.save(path)
+                check(
+                    0 < path.stat().st_size <= media.LIMITS[kind] * 1024**2,
+                    f"Empty file or over {media.LIMITS[kind]} MiB.",
+                    413,
+                )
+                info = media.ingest(path, kind, store.files, uid(), ratio)
+            info.update(name=Path(file.filename).stem.strip()[:85] or "Untitled", origin="upload")
+            try:
+                with store.db(True) as db:
+                    project(db, pid)
+                    check(
+                        store.used(db, g.user["id"]) + info["size"] <= LIMIT, "Storage is full.", 413
+                    )
+                    media_add(db, pid, info)
+                    record(db, pid, "Added " + info["name"])
+            except Exception:
+                (store.files / info["file"]).unlink(missing_ok=True)
+                (store.files / (info["id"] + ".thumb.jpg")).unlink(missing_ok=True)
+                raise
+            return info, 201
+        finally:
+            busy.release()
+
+    @app.post("/api/projects/<pid>/extract")
+    def extract(pid):
+        rate("extract", 30, 600)
+        obj = data()
+        with store.db() as db:
+            project(db, pid)
+            item = mapping(db, pid).get(str(obj.get("id")))
+            check(item and item["kind"] == "video", "Select a video from the current project.")
+            check(store.used(db, g.user["id"]) < LIMIT, "Storage is full.", 413)
+        op = obj.get("operation", "extract")
+        check(op in ("extract", "freeze", "reverse"), "Unknown clip operation.")
+        start = number(obj.get("start"), 0, item["duration"])
+        length = obj.get("duration")
+        if op == "extract":
+            check(
+                type(length) is int
+                and 4 <= length <= 30
+                and start + length <= item["duration"] + 0.001,
+                "Choose 4–30 whole seconds within the source video.",
+            )
+        elif op == "reverse":
+            length = number(length, 0.024, 1200)
+            check(start + length <= item["duration"] + 0.003, "Choose a range within the video.")
+        else:
+            check(start < item["duration"], "Place the playhead inside the video.")
+        check(busy.acquire(blocking=False), "Media processing is busy.", 429)
+        try:
+            with tempfile.TemporaryDirectory(dir=store.root) as tmp:
+                src = store.files / item["file"]
+                path = Path(tmp) / "clip.mp4"
+                detail = {}
+                if op == "freeze":
+                    path = path.with_suffix(".png")
+                    # Seek to the start of the 24 fps frame, avoiding upward seek rounding.
+                    frame = max(0, int(start * 24 + 0.0001) / 24 - 0.0001)
+                    media.ff("-ss", f"{frame:.6f}", "-i", src, "-map", "0:v:0", "-frames:v", 1, path)
+                    label = f"Still · {start:g}s"
+                    detail = dict(frameOf=item["id"], frameAt=start)
+                elif op == "reverse":
+                    media.reverse_video(src, start, length, item["sound"], path)
+                    label = "Reverse"
+                    detail = dict(reverseOf=item["id"], reverseStart=start, reverseLength=length)
+                else:
+                    media.ff(
+                        "-ss",
+                        start,
+                        "-i",
+                        src,
+                        "-t",
+                        length,
+                        "-map",
+                        "0:v:0",
+                        "-map",
+                        "0:a:0?",
+                        "-vf",
+                        "fps=24",
+                        *media.CODEC,
+                        *media.AAC,
+                        "-movflags",
+                        "+faststart",
+                        path,
+                    )
+                    label = f"{start:g}s–{start+length:g}s"
+                kind = "image" if op == "freeze" else "video"
+                info = media.ingest(path, kind, store.files, uid(), "16:9", native=True)
+            info.update(
+                name=item["name"][:55] + " · " + label,
+                origin="clip" if op == "extract" else op,
+                **detail,
+            )
+            try:
+                with store.db(True) as db:
+                    project(db, pid)
+                    check(
+                        store.used(db, g.user["id"]) + info["size"] <= LIMIT, "Storage is full.", 413
+                    )
+                    media_add(db, pid, info)
+                    record(db, pid, "Extracted " + info["name"])
+            except Exception:
+                (store.files / info["file"]).unlink(missing_ok=True)
+                (store.files / (info["id"] + ".thumb.jpg")).unlink(missing_ok=True)
+                raise
+            return info, 201
+        finally:
+            busy.release()
+
+    @app.get("/api/projects/<pid>/jobs")
+    def listing(pid):
+        with store.db() as db:
+            project(db, pid)
+            return {"items": jobs(db, pid)}
+
+    @app.post("/api/projects/<pid>/jobs")
+    def enqueue(pid):
+        rate("jobs", 40, 600)
+        obj = data()
+        kind = obj.get("kind")
+        check(kind in ("muse", "export"), "Unsupported job.")
+        check(shutil.disk_usage(store.root).free > 512 * 1024**2, "Server storage is low.", 503)
+        with store.db(True) as db:
+            row = project(db, pid)
+            check(
+                row["revision"] == obj.get("revision"), "Reload this project before generating.", 409
+            )
+            existing = db.execute(
+                "SELECT id FROM jobs WHERE project=? AND id=?", (pid, obj.get("id"))
+            ).fetchone()
+            if existing:
+                return {"id": existing[0]}
+            check(
+                not db.execute(
+                    f"""SELECT 1 FROM jobs j JOIN projects p ON j.project=p.id
+                       WHERE p.owner=? AND j.status IN {ACTIVE}""",
+                    (g.user["id"],),
+                ).fetchone(),
+                "One job is already running in your workspace.",
+                409,
+            )
+            check(store.used(db, g.user["id"]) < LIMIT, "Storage is full.", 413)
+            assets = mapping(db, pid)
+            state = normalize(json.loads(row["state"]), assets)
+            price = 0
+            if kind == "muse":
+                check(
+                    db.execute("SELECT token FROM users WHERE id=?", (g.user["id"],)).fetchone()[0],
+                    "Add your own Meta API key in Settings.",
+                    400,
+                )
+                price = quote(state, assets)
+                check(
+                    type(obj.get("cents")) is int and obj["cents"] == price,
+                    "Review the estimated price before sending.",
+                )
+            else:
+                check(state["shots"], "Add a shot to the timeline first.")
+            ident = obj.get("id")
+            check(
+                isinstance(ident, str) and re.fullmatch("[a-f0-9]{32}", ident), "Invalid request ID."
+            )
+            now = time.time()
+            db.execute(
+                """INSERT INTO jobs(id,project,kind,status,state,price,created,updated,due)
+                       VALUES(?,?,?,'waiting',?,?,?,?,?)""",
+                (ident, pid, kind, dumps(state), price, now, now, now),
+            )
+            record(db, pid, "Requested Muse video" if kind == "muse" else "Started MP4 export", state)
+        return {"id": ident}, 202
+
+    return app
