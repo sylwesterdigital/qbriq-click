@@ -433,6 +433,39 @@ def create_app(root=None, public=None):
         finally:
             busy.release()
 
+    @app.post("/api/projects/<pid>/extract-audio")
+    def extract_audio(pid):
+        """Create a reusable soundtrack from the audio stream of a project video."""
+        rate("extract", 30, 600)
+        obj = data()
+        with store.db() as db:
+            project(db, pid)
+            item = mapping(db, pid).get(str(obj.get("id")))
+            check(item and item["kind"] == "video", "Choose a video from this project.")
+            check(item.get("sound"), "This video has no audio track.")
+            check(store.used(db, g.user["id"]) < LIMIT, "Storage is full.", 413)
+        check(busy.acquire(blocking=False), "Media processing is busy.", 429)
+        try:
+            with tempfile.TemporaryDirectory(dir=store.root) as tmp:
+                path = Path(tmp) / "soundtrack.mp3"
+                media.ff("-i", store.files / item["file"], "-vn", "-map", "0:a:0",
+                         "-t", "1200", "-c:a", "libmp3lame", "-b:a", "256k", path)
+                info = media.ingest(path, "audio", store.files, uid(), "16:9")
+            info.update(name=("Audio · " + item["name"])[:85], origin="extracted", audioOf=item["id"])
+            try:
+                with store.db(True) as db:
+                    project(db, pid)
+                    check(store.used(db, g.user["id"]) + info["size"] <= LIMIT,
+                          "Storage is full.", 413)
+                    media_add(db, pid, info)
+                    record(db, pid, "Extracted audio from " + item["name"])
+            except Exception:
+                (store.files / info["file"]).unlink(missing_ok=True)
+                raise
+            return info, 201
+        finally:
+            busy.release()
+
     @app.post("/api/projects/<pid>/extract")
     def extract(pid):
         rate("extract", 30, 600)

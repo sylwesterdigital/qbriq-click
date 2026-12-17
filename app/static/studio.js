@@ -524,6 +524,23 @@ function appendShot(id) {
     S.shots.push({ id, start: 0, duration });
   });
 }
+async function soundtrackFromVideo(id, append = false) {
+  const video = A[id];
+  if (!video || video.kind !== 'video') return;
+  if (!video.sound) return tell('This video has no audio track to extract.');
+  const pid = project.id;
+  await flush();
+  tell('Extracting soundtrack from ' + video.name + '…');
+  const item = await api('/api/projects/' + pid + '/extract-audio', 'POST', { id });
+  if (!project || project.id !== pid) return;
+  A[item.id] = item;
+  project.assets.unshift(item);
+  filter = 'all';
+  mediaBin();
+  if (append) appendMusic(item.id);
+  else setSong(item.id);
+  tell('Soundtrack extracted from ' + video.name);
+}
 function setSong(id) {
   stop();
   if (id && A[id].duration < 0.1) return tell('Choose audio at least 0.1 seconds long.');
@@ -615,7 +632,7 @@ function picker(mode, replaceId = null) {
   stop();
   const list = project.assets.filter((a) =>
     ['song', 'addMusic'].includes(mode)
-      ? a.kind === 'audio'
+      ? a.kind === 'audio' || (a.kind === 'video' && a.sound)
       : mode === 'previous'
         ? a.kind === 'video'
         : mode === 'shot'
@@ -632,7 +649,7 @@ function picker(mode, replaceId = null) {
   }[mode];
   show(
     title,
-    `<div class="row"><p>${mode === 'ref' ? 'Select media or import your own images, video or audio.' : mode === 'replace' ? 'Choose a replacement or import a file.' : mode === 'song' ? 'Select a file to replace the soundtrack or add another clip.' : 'Select media or import a file.'}</p><div class="spacer"></div>${action('pickImport', 'Import', 'Upload')}</div>
+    `<div class="row"><p>${mode === 'ref' ? 'Select media or import your own images, video or audio.' : mode === 'replace' ? 'Choose a replacement or import a file.' : mode === 'song' ? 'Select an audio file or a video with sound. Video audio will be extracted automatically.' : 'Select media or import a file.'}</p><div class="spacer"></div>${action('pickImport', 'Import', 'Upload')}</div>
  ${mode === 'song' && S.song ? `<div class="actions">${action('moreMusic', 'Append audio clip', 'Plus')}${action('noSong', 'Remove track', '', 'subtle danger')}</div>` : ''}
  ${mode === 'song' && S.music.length === 1 ? `<audio controls src="${file(S.song)}"></audio><div class="row"><label>Start in song (seconds)<input id="offset" type="number" min="0" step="0.01" value="${S.offset}"></label>${action('offset', 'Apply')}</div>` : ''}
  <div class="choices">${list.map((a) => `<button class="pick ${(mode === 'ref' ? S.refs.includes(a.id) : S[mode] === a.id) ? 'on' : ''}" data-pick="${a.id}">${tile(a)}</button>`).join('')}</div>
@@ -649,7 +666,7 @@ function pick(id, mode) {
   }
   if (mode === 'addMusic') {
     hide();
-    return appendMusic(id);
+    return A[id].kind === 'video' ? soundtrackFromVideo(id, true).catch(report) : appendMusic(id);
   }
   if (mode === 'ref') {
     if (S.refs.includes(id)) removeRef(id);
@@ -660,7 +677,10 @@ function pick(id, mode) {
   }
   hide();
   if (mode === 'shot') appendShot(id);
-  if (mode === 'song') setSong(id);
+  if (mode === 'song') {
+    if (A[id].kind === 'video') soundtrackFromVideo(id).catch(report);
+    else setSong(id);
+  }
   if (mode === 'previous')
     edit('Selected previous video', () => {
       const old = tags();
@@ -713,7 +733,7 @@ function browse(mode) {
   uploadFor = mode;
   const input = $('#upload');
   input.accept = ['song', 'addMusic'].includes(mode)
-    ? 'audio/*'
+    ? 'audio/*,video/*'
     : mode === 'previous'
       ? 'video/*'
       : mode === 'shot'
@@ -746,8 +766,10 @@ async function uploadFiles(files, mode = null) {
       if (mode === 'ref') addRef(item.id);
       else if (mode === 'replace') replaceRef(oldRef, item.id);
       else if (mode === 'addMusic' && item.kind === 'audio') appendMusic(item.id);
+      else if (mode === 'addMusic' && item.kind === 'video') await soundtrackFromVideo(item.id, true);
       else if (mode === 'shot' && item.kind !== 'audio') appendShot(item.id);
       else if (mode === 'song' && item.kind === 'audio') setSong(item.id);
+      else if (mode === 'song' && item.kind === 'video') await soundtrackFromVideo(item.id);
       else if (mode === 'previous' && item.kind === 'video') pick(item.id, mode);
       else if (mode == null && item.kind === 'audio' && !S.song) setSong(item.id);
     }
@@ -1225,6 +1247,7 @@ document.addEventListener('drop', (e) => {
   if (!d || typeof d !== 'object') return;
   if (d.item && A[d.item]) {
     if (to === 'ref') addRef(d.item);
+    else if (to === 'song' && A[d.item].kind === 'video') soundtrackFromVideo(d.item, !!S.song).catch(report);
     else if (A[d.item].kind === 'audio') setSong(d.item);
     else if (to === 'shot' || e.target.closest('#view')) appendShot(d.item);
   } else if (dest && d.shot !== undefined && dest.shot !== undefined)
