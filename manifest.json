@@ -22,7 +22,7 @@
     "app/static/OFL.txt": "5b9321a4298cfeb6b34354164a1c3afc3db114569984c502b9b35d988fd58c57",
     "app/static/Three.txt": "8b378ebe60e2fe500158cb0ac71cb5e8b7d92953c2abcc63a0eb90499653b5bc",
     "app/static/icons.svg": "7305bc6b46ab61a4fe1545321e16f10499a17f12ff4b245921e169e35c06e7e3",
-    "app/static/index.html": "1d0077cde63a77f1a979fcf594024bec1dae2616ca0c12d64a262c42ffa5b386",
+    "app/static/index.html": "feffb2da3a7f4851dd81716a45c8ca48546461a7edcf314bc591634a5f63ec90",
     "app/static/mark.svg": "da49551824ccc6ed02baeab040d4f89a91a950b18a4b2756966ef8e47fd5dec7",
     "app/static/studio.js": "64bfd8fb9d7a72497a09a7ee146b4cb09b36313e8bd4c952fcb03c5a9b873bda",
     "app/static/style.css": "4a9ac69384b4ad0d2413d85141788f43cbc5becf06d2a82087c373b63685f34d",
@@ -34,10 +34,10 @@
     "app/tests/test_deploy.py": "b302ea85b5e1cd56cc2a7c4943c88538da9da0dcceb0c19be10f1602bb3493f9",
     "app/tests/test_studio.py": "24e3ed6e6c601ca96366db3fb9b16c06159f08029d3179ab59f8ed5e300e7faa",
     "app/tools/build_release.py": "432f850967bded2d4c78b904003926908c5b2294c720793789981956b46c16d4",
-    "app/version.json": "a7759424288eb60090928902f089aa73fdb66b211e9ce5b6eff4c7c49d068a7d",
-    "app/worker.py": "de43e91937d165bd8af3e1b137db50cad2f664918b298e6f2f5419ddff56806f",
+    "app/version.json": "a53231f9ffbfb6c7b04c3e6ad0dab2f1c9de5ad9de452043b6c286b8f228ea11",
+    "app/worker.py": "90f1990424da65f71d6ababce3e7e7ec1e413029aad2c7dad81d9e7e86bedc05",
     "watch-updates.sh": "a0480e89d2eff40fe793ed9b027d30cf5f6ea5e99df59174f5df8e265142bfb8"
   },
-  "version": "0.2.2",
+  "version": "0.2.3",
   "watcher": "0.1.6"
 }

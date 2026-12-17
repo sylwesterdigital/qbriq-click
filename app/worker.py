@@ -10,6 +10,7 @@ from urllib.parse import quote as escape
 import tempfile
 import threading
 import time
+from datetime import datetime, timezone
 
 import requests
 from cryptography.fernet import InvalidToken
@@ -122,6 +123,18 @@ class Worker:
     def __init__(self, store, client=Meta):
         self.store = store
         self.client = client
+        self._last_progress = {}
+
+    def event(self, ident, stage, detail="", *, periodic=False):
+        """Safe, unbuffered operator progress; never print prompts, tokens or payloads."""
+        now = time.monotonic()
+        key = (ident, stage)
+        if periodic and now - self._last_progress.get(key, -1e12) < 60:
+            return
+        self._last_progress[key] = now
+        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S%z")
+        suffix = " · " + detail if detail else ""
+        print(f"{stamp}  [META ] job {ident[:8]} · {stage}{suffix}", flush=True)
 
     def change(self, ident, **values):
         with self.store.db(True) as db:
@@ -154,6 +167,7 @@ class Worker:
                     def progress(i, count):
                         self.change(ident, status="rendering", message=f"Shot {i} of {count}")
 
+                    self.event(ident, "Local export started", f"{len(state['shots'])} shots")
                     progress(0, len(state["shots"]))
                     media.render(state, assets, self.store.files, dest, progress)
                     name = job["name"] + " • full cut"
@@ -165,11 +179,14 @@ class Worker:
                             job["status"] != "submitting",
                             "Submission interrupted. Check the Meta dashboard before retrying to avoid a second charge.",
                         )
+                        self.event(ident, "Preparing reference media")
                         self.change(ident, status="preparing", message="Preparing references")
                         uploaded = []
 
                         def upload(path):
+                            self.event(ident, "Uploading reference", f"{len(uploaded) + 1} · {path.suffix.lstrip('.').upper()}")
                             fid = client.upload(path)
+                            self.event(ident, "Reference uploaded", f"{len(uploaded) + 1}")
                             uploaded.append(fid)
                             self.change(
                                 ident,
@@ -179,6 +196,7 @@ class Worker:
                             return fid
 
                         obj = payload(state, assets, self.store.files, job["owner"], upload, tmp)
+                        self.event(ident, "Submitting to Meta Muse Video 2")
                         self.change(ident, status="submitting", message="Sending to Muse")
                         response = client.submit(obj)
                         remote = response["id"]
@@ -186,6 +204,7 @@ class Worker:
                             isinstance(remote, str) and remote,
                             "No video ID returned. Check Meta before retrying.",
                         )
+                        self.event(ident, "Meta accepted generation", "Queued for processing")
                         self.change(
                             ident,
                             remote=remote,
@@ -195,6 +214,7 @@ class Worker:
                         )
                     else:
                         remote = job["remote"]
+                        self.event(ident, "Checking Meta render status", periodic=True)
                         response = client.poll(remote)
                     status = response.get("status")
                     if status == "failed":
@@ -205,18 +225,24 @@ class Worker:
                             + str(err.get("message") or "Generation failed.")
                         )
                     if status in ("queued", "in_progress"):
+                        elapsed = max(0, int(time.time() - job["created"]))
+                        elapsed_text = f"{elapsed // 60}m {elapsed % 60:02d}s elapsed"
+                        self.event(ident, "Meta queued" if status == "queued" else "Meta rendering", elapsed_text, periodic=True)
                         self.change(
                             ident,
                             status=status,
                             due=time.time() + POLL,
-                            message="Queued by Meta" if status == "queued" else "Rendering at Meta",
+                            message=("Queued by Meta" if status == "queued" else "Rendering at Meta") + " · " + elapsed_text,
                             attempts=0,
                         )
                         return True
                     check(status == "completed", "Unexpected status from Meta. Check your dashboard.")
+                    self.event(ident, "Meta rendering completed", "Downloading result")
                     self.change(ident, status="downloading", message="Saving video")
                     client.download(remote, dest)
+                    self.event(ident, "Result downloaded", f"{dest.stat().st_size / 1048576:.1f} MiB")
                     name = "Muse • " + state["prompt"].strip()[:48]
+                self.event(ident, "Importing rendered video")
                 info = media.ingest(
                     dest, "video", self.store.files, uid(), state["ratio"], native=True
                 )
@@ -242,10 +268,12 @@ class Worker:
                     (self.store.files / info["file"]).unlink(missing_ok=True)
                     (self.store.files / (info["id"] + ".thumb.jpg")).unlink(missing_ok=True)
                     raise
+            self.event(ident, "Completed", "Result saved to project")
             return True
         except (requests.RequestException, Transient) as e:
             if job["remote"] and job["attempts"] < 8:
                 count = job["attempts"] + 1
+                self.event(ident, "Meta status check interrupted", f"Retry {count}/8; submission will not repeat")
                 self.change(
                     ident,
                     attempts=count,
@@ -263,6 +291,7 @@ class Worker:
             error = "Could not complete this job. Check available storage and Meta activity before retrying."
         if secret:
             error = error.replace(secret, "[redacted]")
+        self.event(ident, "FAILED", error[:200])
         self.change(ident, status="failed", message=error[:420])
         with self.store.db(True) as db:
             record(
