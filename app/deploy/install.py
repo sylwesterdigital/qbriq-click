@@ -11,6 +11,7 @@ from pathlib import Path
 import pwd
 import re
 import shutil
+import ssl
 import socket
 import sqlite3
 import subprocess
@@ -316,6 +317,7 @@ def packages():
     if run("python3", "-c", "import venv,ensurepip", check=False).returncode:
         needed.append("python3-venv")
     if needed:
+        progress("Installing missing OS packages: " + ", ".join(needed))
         run("apt-get", "update", timeout=420)
         run(
             "apt-get",
@@ -326,9 +328,8 @@ def packages():
             env={**os.environ, "DEBIAN_FRONTEND": "noninteractive"},
             timeout=480,
         )
-    run("systemctl", "enable", "--now", "nginx")
-    if not run("systemctl", "cat", "certbot.timer", check=False).returncode:
-        run("systemctl", "enable", "--now", "certbot.timer")
+    require(run("systemctl", "is-active", "--quiet", "nginx", check=False).returncode == 0,
+            "Shared Nginx service is not running; refusing to start it automatically")
 
 
 def prepare_paths():
@@ -358,23 +359,65 @@ def prepare_paths():
     DATA.chmod(0o700)
 
 
+def certificate_valid():
+    """Validate the existing lineage against the OS trust store, hostname and expiry."""
+    leaf, chain, key = (CERT / name for name in ("cert.pem", "fullchain.pem", "privkey.pem"))
+    if not all(p.is_file() for p in (leaf, chain, key)):
+        return False, "Certificate, chain or private key is missing"
+    try:
+        result = run("openssl", "verify", "-purpose", "sslserver", "-verify_hostname",
+                     DOMAIN, "-CApath", "/etc/ssl/certs", "-untrusted", chain, leaf,
+                     check=False)
+        if result.returncode:
+            return False, (result.stdout + result.stderr).strip()[-600:]
+        result = run("openssl", "x509", "-in", leaf, "-checkend", "2592000", "-noout",
+                     check=False)
+        if result.returncode:
+            return False, "Certificate expires within 30 days"
+        result = run("openssl", "x509", "-in", leaf, "-noout", "-checkhost", DOMAIN,
+                     check=False)
+        if result.returncode:
+            return False, "Certificate does not match " + DOMAIN
+        result = run("openssl", "x509", "-in", leaf, "-pubkey", "-noout", check=False)
+        key_result = run("openssl", "pkey", "-in", key, "-pubout", check=False)
+        if result.returncode or key_result.returncode or result.stdout.strip() != key_result.stdout.strip():
+            return False, "Certificate and private key do not match"
+        return True, "Trusted certificate, hostname, key and expiry verified"
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, "Cannot validate certificate: " + str(exc)
+
+
+def check_tls_listener():
+    """Verify what the local nginx TLS listener actually serves for this SNI."""
+    context = ssl.create_default_context()
+    with socket.create_connection(("127.0.0.1", 443), timeout=8) as raw:
+        with context.wrap_socket(raw, server_hostname=DOMAIN) as tls:
+            require(tls.version() in ("TLSv1.2", "TLSv1.3"), "Unexpected TLS version")
+            progress("Local HTTPS listener presents a trusted " + DOMAIN + " certificate", "OK")
+
+
 def certificate():
-    if (CERT / "fullchain.pem").exists() and (CERT / "privkey.pem").exists():
+    valid, reason = certificate_valid()
+    if valid:
+        progress(reason, "OK")
         return
+    progress("Certificate needs issuance/renewal: " + reason, "WARN")
+    require(shutil.which("certbot"), "certbot is missing")
+    require(shutil.which("openssl"), "openssl is missing")
+    # A named lineage must belong to QBRIQ; never renew a foreign certificate.
+    renewal = Path("/etc/letsencrypt/renewal") / (DOMAIN + ".conf")
+    if renewal.exists():
+        require(not renewal.is_symlink(), "Refusing symlinked renewal configuration")
+        config = renewal.read_text()
+        require(re.search(r"(?m)^\s*domains\s*=\s*" + re.escape(DOMAIN) + r"\s*$", config),
+                "Existing certbot lineage has other domains; refusing to modify it")
     args = [
-        "certbot",
-        "certonly",
-        "--webroot",
-        "-w",
-        BASE / "acme",
-        "--non-interactive",
-        "--cert-name",
-        DOMAIN,
-        "-d",
-        DOMAIN,
-        "--deploy-hook",
-        "systemctl reload nginx",
+        "certbot", "certonly", "--webroot", "-w", BASE / "acme",
+        "--non-interactive", "--cert-name", DOMAIN, "-d", DOMAIN,
+        "--deploy-hook", "systemctl reload nginx",
     ]
+    if renewal.exists():
+        args.append("--force-renewal")
     accounts = sorted(
         p.name
         for p in Path("/etc/letsencrypt/accounts/acme-v02.api.letsencrypt.org/directory").glob("*")
@@ -383,23 +426,49 @@ def certificate():
     specific = os.getenv("QBRIQ_CERTBOT_ACCOUNT")
     email = os.getenv("QBRIQ_CERTBOT_EMAIL")
     if specific or accounts:
-        require(
-            specific in accounts if specific else len(accounts) == 1,
-            "Select the existing QBRIQ_CERTBOT_ACCOUNT",
-        )
+        require(specific in accounts if specific else len(accounts) == 1,
+                "Select existing QBRIQ_CERTBOT_ACCOUNT")
         args += ["--account", specific or accounts[0]]
     else:
-        require(
-            email and "@" in email and os.getenv("QBRIQ_AGREE_TOS") == "1",
-            "First Certbot registration needs QBRIQ_CERTBOT_EMAIL and QBRIQ_AGREE_TOS=1",
-        )
+        require(email and "@" in email and os.getenv("QBRIQ_AGREE_TOS") == "1",
+                "First Certbot registration needs QBRIQ_CERTBOT_EMAIL and QBRIQ_AGREE_TOS=1")
         args += ["--email", email, "--agree-tos"]
+    progress("Preparing QBRIQ-only HTTP ACME challenge")
     write(SITE, HTTP)
     if not ENABLED.is_symlink():
         ENABLED.symlink_to(SITE)
     reload_nginx()
+    progress("Requesting trusted certificate for " + DOMAIN)
     run(*args, timeout=250)
+    valid, reason = certificate_valid()
+    require(valid, "Certbot completed but certificate is not trusted: " + reason)
+    progress("Trusted certificate issued/renewed and verified", "OK")
 
+
+def dry_run(stage=None, ver=None):
+    """Read-only preflight: no apt, certbot, service changes, files or reloads."""
+    progress("DRY RUN: no server configuration will be modified")
+    if stage is not None:
+        verify(stage, ver)
+        progress("Staged release checksums and version verified", "OK")
+    dns()
+    select_backend_port()
+    check_managed()
+    progress("QBRIQ resource ownership and backend port verified", "OK")
+    for tool in ("nginx", "openssl", "certbot", "systemctl", "python3"):
+        progress(tool + (" available" if shutil.which(tool) else " missing (installer may install it)"),
+                 "OK" if shutil.which(tool) else "WARN")
+    if shutil.which("nginx"):
+        run("nginx", "-t")
+        progress("Existing Nginx configuration syntax valid", "OK")
+    valid, reason = certificate_valid()
+    progress("Certificate: " + reason, "OK" if valid else "WARN")
+    if valid:
+        try:
+            check_tls_listener()
+        except (OSError, ssl.SSLError, RuntimeError) as exc:
+            progress("Active TLS listener needs repair: " + str(exc), "WARN")
+    progress("DRY RUN complete; no changes applied", "OK")
 
 def reload_nginx():
     run("nginx", "-t")
@@ -464,8 +533,10 @@ def prepare_release(stage, ver):
         for p in [dest, *dest.rglob("*")]:
             p.chmod(0o755 if p.is_dir() or p.suffix == ".sh" else 0o644)
         env = dest / ".venv"
+        progress("Creating isolated Python environment for " + dest.name)
         run("python3", "-m", "venv", env)
         py = env / "bin/python"
+        progress("Installing QBRIQ Python requirements into isolated virtualenv")
         run(
             py,
             "-m",
@@ -476,6 +547,7 @@ def prepare_release(stage, ver):
             dest / "requirements.txt",
             timeout=400,
         )
+        progress("Running deployment regression tests as QBRIQ service account")
         account = pwd.getpwnam(APP)
         run(
             py,
@@ -493,6 +565,7 @@ def prepare_release(stage, ver):
             timeout=240,
         )
         write(marker, digest)
+        progress("QBRIQ Python dependencies and regression tests passed", "OK")
         return dest
     except Exception:
         shutil.rmtree(dest)
@@ -540,7 +613,8 @@ def activate(dest):
             ENABLED.symlink_to(SITE)
         progress("Validating and reloading Nginx site configuration")
         reload_nginx()
-        progress("Checking public HTTPS health and deployed version")
+        progress("Checking active TLS certificate and public HTTPS health")
+        check_tls_listener()
         health(version_of(dest), True)
         persist_backend_port()
         if old and old != dest:
@@ -575,6 +649,7 @@ def main():
     ap.add_argument("--stage", type=Path)
     ap.add_argument("--version")
     ap.add_argument("--rollback", action="store_true")
+    ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
     require(
         os.geteuid() == 0 and sys.version_info >= (3, 10), "Run on Ubuntu as root with Python 3.10+"
@@ -582,6 +657,10 @@ def main():
     os.umask(0o022)
     with open("/run/lock/qbriq-click.lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if args.dry_run:
+            require(not args.stage or (args.version and re.fullmatch(r"\d+\.\d+\.\d+", args.version)), "Invalid dry-run version")
+            dry_run(args.stage, args.version)
+            return
         if args.rollback:
             require(PREV.is_symlink(), "No previous release")
             select_backend_port()

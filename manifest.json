@@ -10,7 +10,7 @@
     "app/demo/3.jpg": "6d35289bd836f658ebefb2a9b4fb771ade6f9836b15539333ae62c413885a3f0",
     "app/demo/Signal.mp3": "b8f5371895d5cba16f2fa24f781912d487d8325264c333c1c4e75728f2c24ef4",
     "app/demo/peaks.json": "ebfcc2da378e918d012202ccaffef107347b3b26b777b7038e4c1c1c79d405d0",
-    "app/deploy/install.py": "5eaa7d25b8eb0ba1a24b0c7c53348e937d80b7e66ac8d86ed030716dd4b1bb5b",
+    "app/deploy/install.py": "123dd826051186aaaf25d418a239f807e1bb91f69cedaade8dbcf1f4160378c3",
     "app/local.py": "ba914a0e9eee83075646ab797393b07751e9204da4af9783d9eb08825e2328ed",
     "app/media.py": "1188f142e60d1e61ad09bb6d1680a8a6fafd5be4cf58f2926b92ed0b81d7ffcc",
     "app/model.py": "d1ff9b3ffe534db4d60a019b3dc31ebfe687caa8c499060b43a9cf23c7dd8066",
@@ -31,13 +31,13 @@
     "app/static/timeline.js": "1498d4d85f64dcfce9e483451faeb9f9b7c7d1779c9e840f555b1761dc242ab4",
     "app/static/tools.js": "d5e42056a29080ba950ec7989206fc0b30a879f839b20296e3ede3a4bf0cb896",
     "app/studio.py": "9b018a58dc15b4acd841837329b2df8aa6bd54636640420729533d4e1a529b2e",
-    "app/tests/test_deploy.py": "991db20e3db9bd8e54ebad3064039d8e171299b69c2060e4094bbc46ab330aa6",
+    "app/tests/test_deploy.py": "b302ea85b5e1cd56cc2a7c4943c88538da9da0dcceb0c19be10f1602bb3493f9",
     "app/tests/test_studio.py": "24e3ed6e6c601ca96366db3fb9b16c06159f08029d3179ab59f8ed5e300e7faa",
     "app/tools/build_release.py": "432f850967bded2d4c78b904003926908c5b2294c720793789981956b46c16d4",
-    "app/version.json": "2d778a49b1c61f4f6bc6288a9a616751af867981f3c10f09b6c7db7f0fee78f6",
+    "app/version.json": "ba4b1c8fa66e5f386d89fa453a984326631a63cc9040abc3f42ed78e8c4dc180",
     "app/worker.py": "de43e91937d165bd8af3e1b137db50cad2f664918b298e6f2f5419ddff56806f",
-    "watch-updates.sh": "fb7552aa14e8374dcea01e49fe91f63a2bfd7690bf4ad354c6cc4177e39762d9"
+    "watch-updates.sh": "4aca0b8413dde6aed35099adfa4b8afb2a88c51954ddb2f8d9edce29d69259b8"
   },
-  "version": "0.1.8",
-  "watcher": "0.1.3"
+  "version": "0.2.0",
+  "watcher": "0.1.5"
 }

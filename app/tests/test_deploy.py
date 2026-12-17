@@ -32,7 +32,7 @@ class DeployTests(unittest.TestCase):
             mocked = patch.object(module, name, value)
             mocked.start()
             self.addCleanup(mocked.stop)
-        for name in ["run", "certificate", "health", "reload_nginx"]:
+        for name in ["run", "certificate", "health", "reload_nginx", "check_tls_listener"]:
             mocked = patch.object(install, name)
             mocked.start()
             self.addCleanup(mocked.stop)
@@ -182,3 +182,29 @@ class DeployTests(unittest.TestCase):
         f.write_text('{"version": "0.1.0"}')
         with self.assertRaises(RuntimeError):
             install.verify(self.base, "0.1.0")
+
+
+
+class TLSPreflightTests(unittest.TestCase):
+    def test_missing_certificate_requires_repair(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(install, 'CERT', Path(folder)):
+            valid, reason = install.certificate_valid()
+            self.assertFalse(valid)
+            self.assertIn('missing', reason)
+
+    def test_dry_run_never_activates_or_installs(self):
+        with patch.object(install, 'dns'), patch.object(install, 'select_backend_port'), \
+             patch.object(install, 'check_managed'), patch.object(install, 'certificate_valid', return_value=(False, 'expired')), \
+             patch.object(install, 'run'), patch.object(install, 'activate') as activate, \
+             patch.object(install, 'packages') as packages, patch.object(install, 'certificate') as certificate:
+            install.dry_run()
+            activate.assert_not_called()
+            packages.assert_not_called()
+            certificate.assert_not_called()
+
+    def test_dry_run_detects_invalid_nginx_configuration(self):
+        with patch.object(install, 'dns'), patch.object(install, 'select_backend_port'), \
+             patch.object(install, 'check_managed'), patch.object(install.shutil, 'which', return_value='/usr/sbin/nginx'), \
+             patch.object(install, 'run', side_effect=RuntimeError('nginx -t failed')):
+            with self.assertRaisesRegex(RuntimeError, 'nginx -t failed'):
+                install.dry_run()

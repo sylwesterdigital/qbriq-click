@@ -7,9 +7,9 @@ for python in python3.12 python3.13 python3.14 python3.11 python3.10 python3; do
   if command -v "$python" >/dev/null && "$python" -c 'import sys; assert sys.version_info >= (3,10)' 2>/dev/null; then
     exec "$python" -B - "$ROOT" "$@" <<'QBRIQ_PY'
 from __future__ import annotations
-import argparse, datetime, fcntl, hashlib, json, os, re, secrets, shlex, shutil, signal, stat, subprocess, sys, tempfile, time, urllib.request, zipfile
+import argparse, codecs, datetime, fcntl, hashlib, json, os, re, secrets, selectors, shlex, shutil, signal, stat, subprocess, sys, tempfile, time, urllib.request, zipfile
 from pathlib import Path
-VERSION='0.1.3'
+VERSION='0.1.5'
 ROOT=Path(sys.argv[1]).resolve()
 ARGS=sys.argv[2:]
 os.chdir(ROOT)
@@ -183,6 +183,59 @@ def ssh(cmd,timeout=120):
           'Invalid QBRIQ_SSH_HOST or QBRIQ_SSH_PORT')
     return call(['ssh','-p',PORT,*OPTIONS,HOST,'bash','-se'],'set -euo pipefail\n'+cmd+'\n',timeout=timeout)
 
+def ssh_live(cmd,timeout=1800):
+    """Stream remote deployment progress immediately; never allocate a remote TTY."""
+    check(re.fullmatch(r'[A-Za-z0-9_.-]+@[a-zA-Z0-9_.-]+',HOST) and PORT.isdigit() and 0<int(PORT)<65536,
+          'Invalid QBRIQ_SSH_HOST or QBRIQ_SSH_PORT')
+    argv=['ssh','-p',PORT,*OPTIONS,HOST,'bash','-se']
+    proc=subprocess.Popen(argv,cwd=ROOT,stdin=subprocess.PIPE,stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT,bufsize=0,env={**os.environ,'GIT_TERMINAL_PROMPT':'0'})
+    payload=('set -euo pipefail\n'+cmd+'\n').encode()
+    # The deployment script is short and contains no secrets; SSH receives it via stdin.
+    try:
+        proc.stdin.write(payload)
+        proc.stdin.close()
+        selector=selectors.DefaultSelector()
+        selector.register(proc.stdout,selectors.EVENT_READ)
+        decoder=codecs.getincrementaldecoder('utf-8')('replace')
+        pending=''
+        recent=[]
+        deadline=time.monotonic()+timeout
+        def emit(line):
+            line=line.rstrip('\r')
+            if not line:return
+            recent.append(line)
+            if len(recent)>30:recent.pop(0)
+            match=re.search(r'\[(OK|WARN|FAIL|STEP|INFO|CYCLE)\s*\]',line)
+            level=match.group(1) if match else 'INFO'
+            prefix=PALETTE.get(level,'')
+            print(prefix+line+RESET if COLOUR and prefix else line,flush=True)
+            with (STATE/'watch.log').open('a') as log:log.write(line+'\n')
+        while selector.get_map():
+            remaining=deadline-time.monotonic()
+            if remaining<=0:raise TimeoutError('Remote deployment timed out after '+str(timeout)+' seconds')
+            events=selector.select(min(remaining,1))
+            for key,_ in events:
+                data=os.read(key.fd,65536)
+                if not data:
+                    selector.unregister(key.fileobj)
+                    pending+=decoder.decode(b'',final=True)
+                    if pending:emit(pending)
+                    continue
+                pending+=decoder.decode(data)
+                while '\n' in pending:
+                    line,pending=pending.split('\n',1)
+                    emit(line)
+        rc=proc.wait(timeout=max(1,deadline-time.monotonic()))
+        check(rc==0,'Remote installer failed (SSH exit '+str(rc)+')\n'+'\n'.join(recent[-12:]))
+    except BaseException:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        raise
+    finally:
+        proc.stdout.close()
+
 def public(ver):
     with urllib.request.urlopen('https://qbriq.click/api/health?check='+str(time.time_ns()),timeout=25) as r:
         data=json.load(r)
@@ -205,11 +258,13 @@ def deploy(m):
             settings=''
             for k in ('QBRIQ_EXPECTED_IP','QBRIQ_CERTBOT_EMAIL','QBRIQ_CERTBOT_ACCOUNT','QBRIQ_AGREE_TOS'):
                 if os.getenv(k):settings+='export '+k+'='+shlex.quote(os.environ[k])+'\n'
-            step('Installing on Ubuntu, running tests and checking TLS')
+            step('Running read-only Ubuntu preflight before installation')
             command='cd '+remote+'\n'
             for name in ('manifest.json','app/deploy/install.py'):
                 command+="echo '"+sha((copy/name).read_bytes())+"  "+name+"' | sha256sum -c -\n"
-            say(ssh(settings+command+'python3 app/deploy/install.py --stage '+remote+' --version '+ver,timeout=1800))
+            ssh_live(settings+command+'python3 -u app/deploy/install.py --dry-run --stage '+remote+' --version '+ver,timeout=240)
+            step('Installing QBRIQ on Ubuntu and verifying trusted TLS')
+            ssh_live(settings+command+'python3 -u app/deploy/install.py --stage '+remote+' --version '+ver,timeout=1800)
             public(ver)
         finally:
             try:ssh('rm -rf -- '+remote)
