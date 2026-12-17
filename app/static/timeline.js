@@ -9,6 +9,7 @@ const clipEnd = () => clipStart() + currentClip().duration;
 const trackLength = (which) => (which === 'audio' ? track() : total());
 const sourceTime = (clip, delta) => clip.start + delta * (clip.speed || 1);
 const editSnapshot = () => ({ S: structuredClone(S), lane, selected, pos });
+let multiClips = new Set(), selectionAnchor = -1;
 let clipCopy = null,
   trimDrag = null,
   deriving = false,
@@ -27,6 +28,7 @@ function resetTimeline(clearCopy = true) {
         ]
       : [];
   if (clearCopy) clipCopy = null;
+  multiClips.clear(); selectionAnchor = -1;
   lane = S.shots.length || !S.music.length ? 'video' : 'audio';
   selected = clipsFor(lane).length ? 0 : -1;
   pos = 0;
@@ -76,7 +78,7 @@ function renderClips(which, len, w) {
   return clipsFor(which)
     .map((s, i) => {
       const a = A[s.id],
-        on = which === lane && selected === i,
+        on = which === lane && (multiClips.size ? multiClips.has(i) : selected === i),
         px = (w * s.duration) / len;
       const label = isAudio ? 'Audio' : 'Shot',
         num = String(i + 1).padStart(2, '0');
@@ -107,8 +109,9 @@ function renderClips(which, len, w) {
 }
 function highlightClips() {
   for (const el of $$('.clip')) {
-    const on =
-      lane === 'video' ? el.dataset.shot === String(selected) : el.dataset.music === String(selected);
+    const index = Number(el.dataset.music ?? el.dataset.shot);
+    const which = el.dataset.music !== undefined ? 'audio' : 'video';
+    const on = which === lane && (multiClips.size ? multiClips.has(index) : index === selected);
     el.classList.toggle('on', on);
     el.setAttribute('aria-pressed', String(on));
   }
@@ -119,8 +122,17 @@ function cursorTime(e) {
   return ((e.clientX - rect.left) / rect.width) * span();
 }
 function selectElement(el, e, preserve = false) {
-  lane = el.dataset.music !== undefined ? 'audio' : 'video';
-  selected = Number(el.dataset.music ?? el.dataset.shot);
+  const nextLane = el.dataset.music !== undefined ? 'audio' : 'video';
+  const nextIndex = Number(el.dataset.music ?? el.dataset.shot);
+  if (e?.shiftKey && nextLane === lane && selectionAnchor >= 0) {
+    const from = Math.min(selectionAnchor, nextIndex), to = Math.max(selectionAnchor, nextIndex);
+    multiClips = new Set(Array.from({length: to - from + 1}, (_, i) => from + i));
+  } else {
+    multiClips = new Set([nextIndex]);
+    selectionAnchor = nextIndex;
+  }
+  lane = nextLane;
+  selected = nextIndex;
   highlightClips();
   if (preserve && pos >= clipStart() && pos < clipEnd()) return;
   const target = !e || (!e.detail && !e.clientX) ? clipStart() : cursorTime(e);
@@ -199,9 +211,12 @@ function pasteClip() {
 function removeClip() {
   if (!currentClip()) return;
   stop();
-  edit(lane === 'audio' ? 'Removed music clip' : 'Removed shot', () => {
-    const at = clipStart();
-    clipsFor(lane).splice(selected, 1);
+  const indices = [...multiClips].filter(i => i >= 0 && i < clipsFor(lane).length);
+  if (!indices.length) indices.push(selected);
+  const first = Math.min(...indices), at = clipStart(first);
+  edit(indices.length > 1 ? `Removed ${indices.length} clips` : (lane === 'audio' ? 'Removed music clip' : 'Removed shot'), () => {
+    for (const i of indices.sort((a,b) => b-a)) clipsFor(lane).splice(i, 1);
+    multiClips.clear(); selectionAnchor = -1;
     selected = -1;
     pos = Math.min(at, playingLength());
   });

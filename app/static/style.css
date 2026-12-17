@@ -2073,3 +2073,6 @@ kbd {
 /* Persistent, unobtrusive release indicator. */
 .logo .appVersion{display:block;align-self:flex-end;margin:0 0 1px 7px;font:500 10px/1.3 ui-monospace,monospace;letter-spacing:0;color:#8e929a}
 .stageEditor{display:flex;flex-direction:column;gap:10px;width:100%;min-height:0}.stageTools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.stageTools label{display:inline-flex;align-items:center;gap:4px;font-size:12px}.stageTools select,.stageTools input[type=number]{max-width:110px}.stageCanvas{width:100%;height:min(65vh,680px);min-height:320px;display:block;touch-action:none;border:1px solid #393c44;border-radius:8px}.stageEditor .stageHint{font-size:11px;color:#9ca3ad}.stageEditor:fullscreen{background:#111216;padding:15px}.stageEditor:fullscreen .stageCanvas{flex:1;height:auto;min-height:0}
+
+/* Shift-click range selection for timeline clips. */
+.clip.on { outline: 2px solid var(--lime); outline-offset: -2px; }
