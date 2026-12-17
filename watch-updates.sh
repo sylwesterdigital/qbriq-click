@@ -9,7 +9,7 @@ for python in python3.12 python3.13 python3.14 python3.11 python3.10 python3; do
 from __future__ import annotations
 import argparse, codecs, datetime, fcntl, hashlib, json, os, re, secrets, selectors, shlex, shutil, signal, stat, subprocess, sys, tempfile, time, urllib.request, zipfile
 from pathlib import Path
-VERSION='0.1.5'
+VERSION='0.1.6'
 ROOT=Path(sys.argv[1]).resolve()
 ARGS=sys.argv[2:]
 os.chdir(ROOT)
@@ -323,7 +323,6 @@ def main():
     attempted=set()
     observed={}
     cycle_number=0
-    last_heartbeat=0
     def stop():
         nonlocal server
         if server and server.poll() is None:
@@ -335,7 +334,6 @@ def main():
     signal.signal(signal.SIGTERM,interrupt)
     try:
         while True:
-            cycle_number+=1
             m=read_installed()
             installed=vt(m['version'] if m else '0.0.0')
             ready=[]
@@ -354,6 +352,7 @@ def main():
             if ready:
                 _,archive=max(ready)
                 try:
+                    cycle_number+=1
                     cycle(f'Update cycle {cycle_number} · release {archive.name}')
                     step('Checking '+archive.name)
                     with tempfile.TemporaryDirectory(dir=STATE) as folder:
@@ -391,15 +390,13 @@ def main():
             if args.deploy and m and not failed and deployed()!=m['version'] and m['version'] not in attempted:
                 attempted.add(m['version'])
                 try:
+                    cycle_number+=1
                     cycle(f'Deployment cycle {cycle_number} · v{m["version"]}')
                     deploy(m)
                 except Exception as e:
                     fail('Deployment stopped · '+str(e)+' · fix the cause and restart with --deploy to retry')
                     failed=True
             if args.once:return int(failed or not m)
-            if not ready and not failed and time.monotonic()-last_heartbeat>=60:
-                say(f'Watching {UPDATES} · installed v{m["version"] if m else "none"} · deploy {"on" if args.deploy else "off"} · next scan in {args.interval}s')
-                last_heartbeat=time.monotonic()
             time.sleep(args.interval)
     finally:stop()
 

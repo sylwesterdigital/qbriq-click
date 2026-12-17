@@ -34,10 +34,10 @@
     "app/tests/test_deploy.py": "b302ea85b5e1cd56cc2a7c4943c88538da9da0dcceb0c19be10f1602bb3493f9",
     "app/tests/test_studio.py": "24e3ed6e6c601ca96366db3fb9b16c06159f08029d3179ab59f8ed5e300e7faa",
     "app/tools/build_release.py": "432f850967bded2d4c78b904003926908c5b2294c720793789981956b46c16d4",
-    "app/version.json": "ba4b1c8fa66e5f386d89fa453a984326631a63cc9040abc3f42ed78e8c4dc180",
+    "app/version.json": "811432e8899160c0a0a65fab61f4f4a0f8eab33c8a296f8ac1abd4d21fe41526",
     "app/worker.py": "de43e91937d165bd8af3e1b137db50cad2f664918b298e6f2f5419ddff56806f",
-    "watch-updates.sh": "4aca0b8413dde6aed35099adfa4b8afb2a88c51954ddb2f8d9edce29d69259b8"
+    "watch-updates.sh": "a0480e89d2eff40fe793ed9b027d30cf5f6ea5e99df59174f5df8e265142bfb8"
   },
-  "version": "0.2.0",
-  "watcher": "0.1.5"
+  "version": "0.2.1",
+  "watcher": "0.1.6"
 }
