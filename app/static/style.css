@@ -2168,3 +2168,17 @@ kbd {
 
 /* Shift-click range selection for timeline clips. */
 .clip.on { outline: 2px solid var(--lime); outline-offset: -2px; }
+
+/* A live composition reference is visually distinct from imported media. */
+#timelineRefButton { font-size: 11px; padding: 4px 7px; gap: 4px; }
+#timelineRefButton svg { width: 13px; height: 13px; }
+#timelineRefButton.on { border-color: #a9e85b; color: #c3fc68; }
+.ref.timelineRef { width: 86px; background: #273126; border: 1px solid #8cbd55; }
+.ref.timelineRef .refSwap { align-content: start; gap: 1px; padding: 5px 0; }
+.ref.timelineRef .refSwap svg { height: 19px; width: 19px; color: #c3fc68; }
+.ref.timelineRef small { font-size: 10px; color: #e2e2e6; }
+.ref.timelineRef.invalid { border-color: #de796d; }
+#timelineRefNote { font-size: 11px; margin-top: 5px; }
+.timelineRefRange { position: absolute; pointer-events: none; top: 0; bottom: 0;
+  border-block: 2px solid #c3fc68; border-left: 2px solid #c3fc68;
+  border-right: 2px solid #c3fc68; border-radius: 6px; }

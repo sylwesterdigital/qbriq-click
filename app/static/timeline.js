@@ -660,6 +660,7 @@ function removeRef(id) {
   const old = tags();
   edit(id === 'all' ? 'Cleared references' : 'Removed reference', () => {
     if (id === 'all' || id === 'cue') S.guide = false;
+    if (id === 'all' || id === 'timeline') delete S.timelineRef;
     S.refs = id === 'all' ? [] : S.refs.filter((r) => r !== id);
     updateTags(old);
   });

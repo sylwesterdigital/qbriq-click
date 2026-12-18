@@ -212,6 +212,17 @@ def normalize(raw, assets):
         return result
 
     s["shots"] = clips("shots", ("video", "image"))
+    # Store frame indices, independent of output duration. A shortened timeline
+    # can invalidate the range without preventing edits or saves.
+    cut = raw.get("timelineRef")
+    if cut is not None:
+        check(
+            isinstance(cut, dict)
+            and type(cut.get("start")) is int and 0 <= cut["start"] <= 28800
+            and type(cut.get("frames")) is int and 96 <= cut["frames"] <= 720,
+            "Choose a timeline reference of 4 to 30 seconds.",
+        )
+        s["timelineRef"] = {"start": cut["start"], "frames": cut["frames"]}
     if s["previous"] is not None:
         media(s["previous"], ("video",))
     if "music" in raw:
@@ -237,6 +248,13 @@ def quote(state, assets):
     check(prompt, "Describe a shot first.")
     refs = [assets[i] for i in state["refs"]]
     counts = {k: sum(a["kind"] == k for a in refs) for k in ("image", "video", "audio")}
+    cut = state.get("timelineRef")
+    if cut:
+        check(
+            cut["start"] + cut["frames"] <= round(sum(c["duration"] for c in state["shots"]) * 24),
+            "The timeline reference extends past the edited composition. Adjust its range.",
+        )
+        counts["video"] += 1
     counts["audio"] += int(state["guide"])
     check(
         counts["image"] <= 20 and counts["video"] <= 5 and counts["audio"] <= 5,
@@ -244,7 +262,7 @@ def quote(state, assets):
     )
     videos = [a for a in refs if a["kind"] == "video"]
     if state["mode"] == "edit":
-        check(videos, "Add a video reference to edit.")
+        check(videos or cut, "Add a video reference to edit.")
     if state["mode"] == "continue":
         check(state["previous"], "Select a previous video to continue.")
         check(state["previous"] not in state["refs"], "Remove the previous clip from references.")
@@ -253,7 +271,7 @@ def quote(state, assets):
             "Copying a soundtrack is unavailable in Continue. Use local export instead.",
         )
         videos.append(assets[state["previous"]])
-    seconds = sum(a["duration"] for a in videos)
+    seconds = sum(a["duration"] for a in videos) + (cut["frames"] / 24 if cut else 0)
     check(
         all(a["duration"] >= 4 for a in videos) and seconds <= 30.001,
         "Each input video needs at least 4 seconds. Combined video input is limited to 30 seconds.",

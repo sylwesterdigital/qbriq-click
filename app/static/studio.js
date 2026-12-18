@@ -63,6 +63,11 @@ let handlers = {};
 const endpoint = (extra = '') => '/api/projects/' + project.id + extra;
 const stageKey = (id) => 'qbriq.stage.scene.v1.' + id;
 const total = () => S.shots.reduce((v, s) => v + s.duration, 0);
+const timelineFrames = () => Math.round(total() * 24);
+const validTimelineRef = () => !S.timelineRef || S.timelineRef.start + S.timelineRef.frames <= timelineFrames();
+const frameSeconds = (n) => String(Number((n / 24).toFixed(3)));
+const timelineRefLabel = () => 'Timeline · ' + frameSeconds(S.timelineRef.start) + '–' +
+  frameSeconds(S.timelineRef.start + S.timelineRef.frames) + ' s';
 const track = () => S.music.reduce((v, s) => v + s.duration, 0);
 const span = () => Math.max(1, total(), track(), S.shots.length || S.song ? 0 : 30);
 const startOf = (i, clips = S.shots) => clips.slice(0, i).reduce((v, s) => v + s.duration, 0);
@@ -343,6 +348,13 @@ function tags() {
     const a = A[id];
     return { a, tag: '@' + a.kind[0].toUpperCase() + a.kind.slice(1) + ++count[a.kind] };
   });
+  if (S.timelineRef) {
+    for (const item of entries) {
+      if (item.a.kind === 'video') item.tag = '@Video' + (+item.tag.slice(6) + 1);
+    }
+    entries.unshift({ a: { id: 'timeline', kind: 'video', name: timelineRefLabel(),
+      duration: S.timelineRef.frames / 24 }, tag: '@Video1', timeline: true });
+  }
   if (S.guide)
     entries.push({
       a: A[S.music[findAt(S.cue, S.music)]?.id || S.song],
@@ -358,18 +370,24 @@ function refs() {
   $('#refs').innerHTML =
     items
       .map(
-        ({ a, tag, guide }) =>
+        ({ a, tag, guide, timeline }) =>
+          timeline ? `<div class="ref timelineRef ${validTimelineRef() ? '' : 'invalid'}">
+            <button class="refSwap" data-act="timelineReference" title="${esc(a.name)} · adjust range">
+              ${icon('Film')}<small>${frameSeconds(S.timelineRef.frames)} s</small><span>${tag} · Timeline</span>
+            </button><button class="refRemove" data-ref="timeline" aria-label="Remove timeline reference">${icon('X')}</button></div>` :
           `<div class="ref"><button class="refSwap" ${guide ? 'data-act="cue"' : `data-replace="${a.id}"`} title="${guide ? 'Change song cue' : 'Replace ' + tag} · ${esc(a.name)}">${a.kind === 'audio' ? icon('AudioLines') : `<img src="${file(a.id, true)}" alt="">`}<span>${tag}</span></button>
     <button class="refRemove" data-ref="${guide ? 'cue' : a.id}" aria-label="Remove ${tag}" title="Remove ${tag}">${icon('X')}</button></div>`,
       )
       .join('') +
     `<button class="ref add" data-act="reference" title="Add or import references" aria-label="Add or import references">${icon('Plus')}</button>`;
+  $('#timelineRefButton').classList.toggle('on', !!S.timelineRef);
+  $('#timelineRefNote').hidden = validTimelineRef();
   $('#price').textContent = money(cents());
 }
 function cents() {
   const input = S.refs.filter((id) => A[id].kind === 'video').reduce((v, id) => v + A[id].duration, 0);
   return Math.ceil(
-    (input + S.duration + (S.mode === 'continue' && S.previous ? A[S.previous].duration : 0)) * 8 - 1e-7,
+    (input + (S.timelineRef?.frames || 0) / 24 + S.duration + (S.mode === 'continue' && S.previous ? A[S.previous].duration : 0)) * 8 - 1e-7,
   );
 }
 function timeline() {
@@ -387,6 +405,13 @@ function timeline() {
     (total() < len - 0.5
       ? `<button class="plusTrack" data-act="addShot">${icon('Plus')}${((len - total()) / len) * w > 130 ? 'Add shot' : ''}</button>`
       : '');
+  if (S.timelineRef && validTimelineRef()) {
+    const range = document.createElement('div');
+    range.className = 'timelineRefRange';
+    range.style.left = (100 * S.timelineRef.start / 24) / len + '%';
+    range.style.width = (100 * S.timelineRef.frames / 24) / len + '%';
+    $('#clips').append(range);
+  }
   $('#wave').innerHTML = S.song
     ? renderClips('audio', len, w)
     : `<button class="plusTrack" data-act="song">${icon('Plus')}Add a soundtrack</button>`;
@@ -716,6 +741,66 @@ async function saveKey(token) {
   hide();
   tell(token ? 'Key saved. Review cost before generating.' : 'Key removed.');
 }
+function timelineReference() {
+  stop();
+  const available = timelineFrames(), min = 96;
+  if (available < min)
+    return tell('Add at least four seconds of picture to the timeline.');
+  const other = S.refs.filter((id) => A[id].kind === 'video');
+  if (other.length >= 5 && !S.timelineRef) return tell('Reference video limit reached.');
+  const otherSeconds = other.reduce((n, id) => n + A[id].duration, 0) +
+    (S.mode === 'continue' && S.previous ? A[S.previous].duration : 0);
+  const maximum = Math.min(available, Math.floor((30 - otherSeconds) * 24 + .00001));
+  if (maximum < min) return tell('Remove or shorten another video reference to leave at least four seconds.');
+  const length = Math.min(maximum, S.timelineRef?.frames || maximum);
+  const start = clamp(S.timelineRef?.start ?? 0, 0, available - length);
+  show('Use timeline as reference', `<form id="timelineRefForm" class="stack">
+    <p>Send the edited picture and its soundtrack as one video. Studio prepares it automatically when you generate.</p>
+    <div class="row"><label>Start on timeline (s)<input id="timelineRefStart" type="number" min="0" step="any" value="${frameSeconds(start)}" required></label>
+      <label>Length (s)<input id="timelineRefLength" type="number" min="4" max="${frameSeconds(maximum)}" step="any" value="${frameSeconds(length)}" required></label></div>
+    <div class="row"><button type="button" class="outline compact" id="timelineRefPlayhead">From playhead</button>
+      <button type="button" class="outline compact" id="timelineRefFull">${maximum === available ? 'Entire timeline' : 'Maximum range'}</button></div>
+    <div id="timelineRefSummary" class="note"></div>
+    <div class="actions"><button type="button" data-act="close" class="subtle">Cancel</button>
+      <button type="submit" class="primary">${icon('Film')}${S.timelineRef ? 'Update range' : 'Attach timeline'}</button></div></form>`);
+  const first = $('#timelineRefStart'), size = $('#timelineRefLength'), summary = $('#timelineRefSummary');
+  const form = $('#timelineRefForm'), submit = form.querySelector('[type=submit]');
+  function range() {
+    const start = Math.round(first.valueAsNumber * 24), frames = Math.round(size.valueAsNumber * 24);
+    return { start, frames };
+  }
+  function refresh() {
+    const { start, frames } = range();
+    const ok = Number.isFinite(start) && Number.isFinite(frames) && start >= 0 && frames >= min &&
+      frames <= maximum && start + frames <= available;
+    submit.disabled = !ok;
+    summary.classList.toggle('err', !ok);
+    summary.textContent = ok ? frameSeconds(start) + '–' + frameSeconds(start + frames) +
+      ' s on the timeline · ' + frameSeconds(frames) + ' s input · ' + S.duration +
+      ' s output. The reference keeps this range if output duration changes.' :
+      'Choose a range of 4–' + frameSeconds(maximum) + ' s inside the ' + frameSeconds(available) + ' s picture timeline.';
+    return ok;
+  }
+  first.oninput = size.oninput = refresh;
+  $('#timelineRefPlayhead').onclick = () => {
+    first.value = frameSeconds(clamp(Math.round(pos * 24), 0, Math.max(0, available - (range().frames || min))));
+    refresh();
+  };
+  $('#timelineRefFull').onclick = () => { first.value = '0'; size.value = frameSeconds(maximum); refresh(); };
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    if (!refresh()) return;
+    const cut = range();
+    hide();
+    edit('Attached timeline reference', () => {
+      const old = tags();
+      S.timelineRef = cut;
+      updateTags(old);
+    });
+    tell('Timeline attached as @Video1');
+  };
+  refresh();
+}
 function picker(mode, replaceId = null) {
   stop();
   const list = project.assets.filter((a) =>
@@ -738,6 +823,7 @@ function picker(mode, replaceId = null) {
   show(
     title,
     `<div class="row"><p>${mode === 'ref' ? 'Select media or import your own images, video or audio.' : mode === 'replace' ? 'Choose a replacement or import a file.' : mode === 'song' ? 'Select an audio file or a video with sound. Video audio will be extracted automatically.' : 'Select media or import a file.'}</p><div class="spacer"></div>${action('pickImport', 'Import', 'Upload')}</div>
+ ${mode === 'ref' ? `<div class="actions">${action('timelineReference', S.timelineRef ? 'Adjust timeline reference' : 'Use timeline as reference', 'Film', 'outline')}</div>` : ''}
  ${mode === 'song' && S.song ? `<div class="actions">${action('moreMusic', 'Append audio clip', 'Plus')}${action('noSong', 'Remove track', '', 'subtle danger')}</div>` : ''}
  ${mode === 'song' && S.music.length === 1 ? `<audio controls src="${file(S.song)}"></audio><div class="row"><label>Start in song (seconds)<input id="offset" type="number" min="0" step="0.01" value="${S.offset}"></label>${action('offset', 'Apply')}</div>` : ''}
  <div class="choices">${list.map((a) => `<button class="pick ${(mode === 'ref' ? S.refs.includes(a.id) : S[mode] === a.id) ? 'on' : ''}" data-pick="${a.id}">${tile(a)}</button>`).join('')}</div>
@@ -1008,16 +1094,21 @@ function review(kind) {
     return tell('Describe your shot first.');
   }
   if (gen && S.mode === 'continue' && !S.previous) return picker('previous');
-  if (gen && S.mode === 'edit' && !S.refs.some((id) => A[id].kind === 'video')) {
+  if (gen && S.mode === 'edit' && !S.timelineRef && !S.refs.some((id) => A[id].kind === 'video')) {
     picker('ref');
     return tell('Select a video to edit.');
   }
   if (gen) {
+    if (!validTimelineRef()) {
+      timelineReference();
+      return tell('The timeline reference needs a new range.');
+    }
     const inputs = S.refs.filter((id) => A[id].kind === 'video').map((id) => A[id]);
+    if (S.timelineRef) inputs.push({ duration: S.timelineRef.frames / 24 });
     if (S.mode === 'continue' && S.previous) inputs.push(A[S.previous]);
     if (inputs.some((a) => a.duration < 4) || inputs.reduce((n, a) => n + a.duration, 0) > 30.001)
       return tell(
-        'Use 4–30 seconds of input video in total. Select a video in Media to extract a shorter clip.',
+        'Use 4–30 seconds of input video in total. Adjust the timeline range or extract a shorter media clip.',
       );
   }
   if (gen && !me.hasKey) return settings();
@@ -1032,6 +1123,7 @@ function review(kind) {
  ${
    gen
      ? `<div class="note">${esc(S.prompt)}</div>${names.length ? `<p>${names.join('<br>')}</p>` : ''}
+ ${S.timelineRef ? '<p>Studio will render the selected timeline range with audio automatically, using the saved edit at submission. No separate export is needed.</p>' : ''}
  <p>Meta receives the prompt and selected references. Estimated cost is ${money(cents())} at $0.08 per second of input and output video. Credit coverage depends on your Meta account.</p>`
      : `<p>${S.shots.length} shots · ${S.song ? S.music.length + ' music clip' + (S.music.length === 1 ? '' : 's') + ' · ' + timecode(track()) + '. This replaces clip audio.' : 'Original clip audio.'} The export ends with the final shot. ${S.song && track() < total() ? 'Silence fills the remaining time.' : ''}</p>
  <p>FFmpeg will create a local H.264 MP4 with AAC audio. No Meta charges.</p>`
@@ -1129,6 +1221,7 @@ Object.assign(handlers, {
     hide();
     edit('Chose video to edit', () => {
       S.mode = 'edit';
+      delete S.timelineRef;
       S.refs = [id, ...S.refs.filter((i) => A[i].kind !== 'video')];
     });
   },
@@ -1157,6 +1250,7 @@ Object.assign(handlers, {
   previous: () => picker('previous'),
   addShot: () => picker('shot'),
   reference: () => picker('ref'),
+  timelineReference,
   history: () => historyPanel(),
   jobs: jobPanel,
   generate: () => review('muse'),
@@ -1218,7 +1312,7 @@ Object.assign(handlers, {
   help: () =>
     show(
       'Studio guide',
-      `<h3>Start a cut</h3><p>Open Projects to create a video or choose Duplicate under a project to make an independent copy. Import your Suno MP3 or WAV, then add photos and clips. Drag media to a track or select it to see its actions. Open Music to set the start of the song.</p><h3>Direct a shot</h3><p>Use + in References to choose or import material. Click a thumbnail to replace it or its × to detach it. Pause the preview or a video from Media and choose Use frame to attach a single still. Insert tags with @. Continue takes one previous video and returns a new shot. Each input video must be at least 4 seconds, up to 30 seconds combined. Meta receives the song excerpt only when Song reference is on or audio is attached manually.</p><h3>Edit and export</h3><p>Select a clip or music waveform to edit it. Drag edges to trim or drag the body to reorder. On a trimmed clip, drag ↔ Slip to choose a different part of the source at the same length. Hold ${slipKey} and drag for finer control. Right-click for more actions. History restores saved edits. Export plays the music track over the cut.</p>${action('shortcuts', 'Keyboard shortcuts', 'CircleHelp')}<a class="outline" href="https://dev.meta.ai/docs/muse-video" target="_blank" rel="noreferrer">Muse Video 2 guide ${icon('ArrowUpRight')}</a>`,
+      `<h3>Start a cut</h3><p>Open Projects to create a video or choose Duplicate under a project to make an independent copy. Import your Suno MP3 or WAV, then add photos and clips. Drag media to a track or select it to see its actions. Open Music to set the start of the song.</p><h3>Direct a shot</h3><p>Use + in References to choose or import material. Choose Timeline in References to send the edited composition directly, including soundtrack. Click its reference tile to adjust the range. Click a thumbnail to replace it or its × to detach it. Pause the preview or a video from Media and choose Use frame to attach a single still. Insert tags with @. Continue takes one previous video and returns a new shot. Each input video must be at least 4 seconds, up to 30 seconds combined. A timeline video reference includes its audio. Song reference also sends a separate audio excerpt when enabled.</p><h3>Edit and export</h3><p>Select a clip or music waveform to edit it. Drag edges to trim or drag the body to reorder. On a trimmed clip, drag ↔ Slip to choose a different part of the source at the same length. Hold ${slipKey} and drag for finer control. Right-click for more actions. History restores saved edits. Export plays the music track over the cut.</p>${action('shortcuts', 'Keyboard shortcuts', 'CircleHelp')}<a class="outline" href="https://dev.meta.ai/docs/muse-video" target="_blank" rel="noreferrer">Muse Video 2 guide ${icon('ArrowUpRight')}</a>`,
     ),
 });
 async function click(e) {

@@ -1,10 +1,16 @@
-# qbriq.click · v0.2.7
+# qbriq.click · v0.2.8
 
 A single-page music video studio for macOS and Ubuntu. Flask serves the editor and private media. SQLite keeps accounts, edits, prompts, references and render jobs. A separate worker talks to Meta and renders local MP4s with FFmpeg. Frontend libraries, fonts and the sample project ship with the release.
 
-## Updating to v0.2.7
+## Updating to v0.2.8
 
-When the project shows **Saved** and current renders have finished, put the intact `QBRIQ_CLICK_RELEASE_v0.2.7.zip` in `updates/`. The existing watcher picks it up. Refresh Studio after the local service restarts and check the version beside the logo. The watcher stays at v0.1.6.
+When the project shows **Saved** and current renders have finished, put the intact `QBRIQ_CLICK_RELEASE_v0.2.8.zip` in `updates/`. The existing watcher picks it up. Refresh Studio after the local service restarts and check the version beside the logo. The watcher stays at v0.1.6.
+
+### Use the timeline as a video reference
+
+Click **Timeline** in References and attach the whole cut (up to 30 seconds) or choose a range. It becomes **@Video1**. The green outline marks the selected range on the picture track. Select its tile to adjust the start or length, or remove it with ×. Existing video tags are renumbered automatically.
+
+The reference always uses the saved timeline at generation submission. It includes trims, speed changes, cut order and the timeline audio mix. Output duration is a separate setting. Review the cost, then Generate. The worker builds and validates the reference automatically in its temporary folder before submitting to Meta. No manual export or extra media asset is created. Existing video references and a previous video count toward the 30-second combined limit. If an edit shortens the timeline beyond the selected range, adjust it before generating.
 
 ### Duplicate a project
 
@@ -65,7 +71,7 @@ brew install python@3.12 ffmpeg
 Start in the root of the existing `qbriq-click` clone. Save the original ZIP in `updates/`. Keep its exact filename. Some browsers unpack downloads automatically. If that happens, save the intact ZIP again. The first release includes the watcher.
 
 ```bash
-unzip -p updates/QBRIQ_CLICK_RELEASE_v0.2.7.zip watch-updates.sh > watch-updates.sh
+unzip -p updates/QBRIQ_CLICK_RELEASE_v0.2.8.zip watch-updates.sh > watch-updates.sh
 chmod +x watch-updates.sh
 ./watch-updates.sh --serve
 ```

@@ -82,7 +82,7 @@ class Meta:
                     check(f.tell() < 512 * 1024**2, "Video download exceeds 512 MiB.")
 
 
-def payload(state, assets, folder, owner, upload, tmp):
+def payload(state, assets, folder, owner, upload, tmp, timeline_progress=None):
     obj = {
         "model": "muse-video-2.0",
         "prompt": state["prompt"].strip(),
@@ -99,6 +99,16 @@ def payload(state, assets, folder, owner, upload, tmp):
             media.prepare_muse_video(folder / item["file"], state["ratio"], path, state["duration"])
         return {"file_id": upload(path)}
 
+    cut = state.get("timelineRef")
+    if cut:
+        # The job already owns a saved edit snapshot. Render only its chosen range
+        # and keep all intermediate media in the job's temporary directory.
+        path = tmp / "timeline-reference.mp4"
+        progress = timeline_progress or (lambda i, count: None)
+        progress(0, len(state["shots"]))
+        media.render(state, assets, folder, path, progress, window=cut)
+        media.validate_muse_frames(path, cut["frames"])
+        obj["reference_videos"] = [{"file_id": upload(path)}]
     for ident in state["refs"]:
         item = assets[ident]
         obj.setdefault("reference_" + item["kind"] + "s", []).append(ref(ident, item))
@@ -195,7 +205,12 @@ class Worker:
                             )
                             return fid
 
-                        obj = payload(state, assets, self.store.files, job["owner"], upload, tmp)
+                        def timeline_progress(i, count):
+                            if i == 0:
+                                self.event(ident, "Preparing timeline reference", "Rendering selected range")
+                            self.change(ident, status="preparing", message=f"Preparing timeline reference · shot {i}/{count}")
+
+                        obj = payload(state, assets, self.store.files, job["owner"], upload, tmp, timeline_progress)
                         self.event(ident, "Submitting to Meta Muse Video 2")
                         self.change(ident, status="submitting", message="Sending to Muse")
                         response = client.submit(obj)

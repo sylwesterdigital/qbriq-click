@@ -272,6 +272,12 @@ def prepare_muse_video(path, ratio, dest, seconds):
         args += ["-an"]
     args += ["-movflags", "+faststart", dest]
     ff(*args, timeout=420)
+    validate_muse_frames(dest, frames)
+    return dest
+
+
+def validate_muse_frames(dest, frames):
+    length = frames / 24
     raw = run(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0",
                "-show_entries", "stream=nb_read_frames,duration,avg_frame_rate:format=duration",
                "-of", "json", dest], 30)
@@ -412,21 +418,34 @@ def reverse_video(path, start, duration, sound, dest):
         ff(*args, "-c:v", "copy", "-t", f"{length:.6f}", "-movflags", "+faststart", dest)
 
 
-def render(state, assets, folder, dest, progress):
-    """Cut at cumulative frame boundaries and encode audio once for the complete timeline."""
+def render(state, assets, folder, dest, progress, window=None):
+    """Render a full cut or a frame-aligned timeline range, with its matching soundtrack."""
     score = soundtrack(state, assets)
-    elapsed = frames = 0
+    elapsed = cursor = frames = 0
+    start = window["start"] if window else 0
+    end = start + window["frames"] if window else round(sum(c["duration"] for c in state["shots"]) * 24)
+    if not 0 <= start < end <= round(sum(c["duration"] for c in state["shots"]) * 24):
+        raise MediaError("Invalid timeline reference range.")
     with tempfile.TemporaryDirectory(dir=dest.parent) as t:
         tmp = Path(t)
+        parts = []
         for i, shot in enumerate(state["shots"]):
             item = assets[shot["id"]]
             elapsed += shot["duration"]
-            count = round(elapsed * 24) - frames
+            finish = round(elapsed * 24)
+            left, right = max(cursor, start), min(finish, end)
+            offset = (left - cursor) / 24
+            cursor = finish
+            if right <= left:
+                if cursor >= end:
+                    break
+                continue
+            count = right - left
             frames += count
             picture = item["kind"] == "image"
             speed = shot.get("speed", 1)
             # Use the frame under the in point. A raw -ss between frames seeks forward.
-            frame_time = max(0, int(shot["start"] * 24 + 0.00001) / 24 - 0.00001)
+            frame_time = max(0, int((shot["start"] + offset * speed) * 24 + 0.00001) / 24 - 0.00001)
             seek = ["-loop", "1", "-framerate", "24"] if picture else ["-ss", f"{frame_time:.6f}"]
             effects = f"settb=AVTB,setpts=(PTS-STARTPTS)/{speed},tpad=stop_mode=clone:stop_duration=1,"
             ff(
@@ -445,11 +464,14 @@ def render(state, assets, folder, dest, progress):
                 count,
                 tmp / f"{i}.mp4",
             )
+            parts.append((f"{i}.mp4", count))
             progress(i + 1, len(state["shots"]))
+            if cursor >= end:
+                break
         index = tmp / "parts.txt"
-        index.write_text("".join(f"file '{i}.mp4'\n" for i in range(len(state["shots"]))))
+        index.write_text("".join(f"file '{name}'\nduration {count / 24:.9f}\n" for name, count in parts))
         music = tmp / "mix.wav"
-        write_audio(score or state["shots"], assets, folder, music, 0, frames / 24)
+        write_audio(score or state["shots"], assets, folder, music, start / 24, frames / 24)
         ff(
             "-f",
             "concat",
@@ -466,6 +488,7 @@ def render(state, assets, folder, dest, progress):
             *AAC,
             "-c:v",
             "copy",
+            "-video_track_timescale", "24000",
             "-t",
             f"{frames/24:.6f}",
             "-movflags",
