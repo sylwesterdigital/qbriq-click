@@ -1160,11 +1160,39 @@ dialog.wide {
   grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
   gap: 18px;
 }
-.gallery button {
+.gallery article {
+  min-width: 0;
+}
+.gallery [data-project] {
   display: block;
   text-align: left;
+  width: 100%;
   min-width: 0;
   overflow: hidden;
+}
+.gallery [data-act='cloneProject'] {
+  margin: 4px 0 0 -6px;
+}
+.gallery [data-act='cloneProject'] svg {
+  width: 14px;
+}
+.projectDelete {
+  border-top: var(--border);
+  padding-top: 12px;
+}
+.cloneSource {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  overflow-wrap: anywhere;
+}
+.cloneSource svg {
+  color: var(--lime);
+}
+.cloneSize {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 .cover {
   aspect-ratio: 16/9;

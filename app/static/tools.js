@@ -273,11 +273,11 @@ async function stage() {
   $('#stageEnvironment').onchange=e=>{const mode=e.target.value;scene.background=new T.Color(mode==='Sunset'?'#684358':mode==='Night'?'#090e21':$('#stageBg').value);ambient.intensity=mode==='Night'?.35:1.4;key.color.set(mode==='Sunset'?'#ffaf80':'#ffffff')};
   $('#stageFull').onclick=()=>document.fullscreenElement?document.exitFullscreen():editor.requestFullscreen();
   $('#stageFrame').onclick=()=>keepCanvas(c,'Stage').catch(report);
-  const storageKey='qbriq.stage.scene.v1';
+  const storageKey=stageKey(project.id);
   function state(){return {version:1,background:'#'+scene.background.getHexString(),light:key.intensity,weather:$('#stageWeather').value,environment:$('#stageEnvironment').value,objects:items.filter(o=>o.userData.kind!=='GLB').map(o=>({kind:o.userData.kind,name:o.userData.name,color:'#'+o.material.color.getHexString(),position:o.position.toArray(),rotation:o.rotation.toArray().slice(0,3),scale:o.scale.toArray()}))};}
-  $('#stageSave').onclick=()=>{try{localStorage.setItem(storageKey,JSON.stringify(state()));tell('3D scene saved in this browser. Imported GLB meshes are not included in this save.')}catch(e){report(e)}};
+  $('#stageSave').onclick=()=>{try{localStorage.setItem(storageKey,JSON.stringify(state()));tell('Scene saved for this project in this browser. Imported GLB meshes are excluded.')}catch(e){report(e)}};
   function load(data){if(data.version!==1||!Array.isArray(data.objects)||data.objects.length>500)throw Error('Invalid scene');clear();for(const v of data.objects){if(!geometry(v.kind))continue;const o=add(v.kind,v.name);o.material.color.set(v.color);o.position.fromArray(v.position);o.rotation.set(...v.rotation);o.scale.fromArray(v.scale)}$('#stageBg').value=data.background;$('#stageBg').dispatchEvent(new Event('input'));$('#stageLight').value=data.light;$('#stageLight').dispatchEvent(new Event('input'));$('#stageWeather').value=data.weather||'None';$('#stageEnvironment').value=data.environment||'Studio';select(items[0]||null)}
-  $('#stageLoad').onclick=()=>{try{const raw=localStorage.getItem(storageKey);if(!raw)throw Error('No saved scene');load(JSON.parse(raw));tell('Scene loaded')}catch(e){report(e)}};
+  $('#stageLoad').onclick=()=>{try{const raw=localStorage.getItem(storageKey) ?? localStorage.getItem('qbriq.stage.scene.v1');if(!raw)throw Error('No saved scene');load(JSON.parse(raw));tell('Scene loaded')}catch(e){report(e)}};
   $('#stageExport').onclick=()=>{const blob=new Blob([JSON.stringify(state(),null,2)],{type:'application/json'});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='qbriq-stage.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000)};
   // Import standalone binary glTF geometry. The scene is editable but imported models are not persisted in localStorage.
   async function importGLB(file){

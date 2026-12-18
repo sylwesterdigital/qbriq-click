@@ -1,10 +1,18 @@
-# qbriq.click · v0.2.6
+# qbriq.click · v0.2.7
 
 A single-page music video studio for macOS and Ubuntu. Flask serves the editor and private media. SQLite keeps accounts, edits, prompts, references and render jobs. A separate worker talks to Meta and renders local MP4s with FFmpeg. Frontend libraries, fonts and the sample project ship with the release.
 
-## Updating to v0.2.6
+## Updating to v0.2.7
 
-When the project shows **Saved** and current renders have finished, put the intact `QBRIQ_CLICK_RELEASE_v0.2.6.zip` in `updates/`. The existing watcher picks it up. Refresh Studio after the local service restarts and check the version beside the logo. The watcher stays at v0.1.6.
+When the project shows **Saved** and current renders have finished, put the intact `QBRIQ_CLICK_RELEASE_v0.2.7.zip` in `updates/`. The existing watcher picks it up. Refresh Studio after the local service restarts and check the version beside the logo. The watcher stays at v0.1.6.
+
+### Duplicate a project
+
+In **Projects**, choose **Duplicate** under a project. From the open editor, click the project name and choose **Duplicate project**. Accept the suggested name or type a new one, then click **Duplicate & open**. Studio saves pending edits first. When you duplicate the open project, your playhead, zoom and clip selection carry over.
+
+Each copy has its own timeline, soundtrack, prompts, references, settings and media files, including unused media and finished renders. You can edit or delete either version independently. The dialog shows how much workspace storage the new files will use. The copy keeps **History** and past render records, with a fresh undo stack. Running jobs stay with the original. Duplicating never sends a request to Meta.
+
+A 3D scene saved in this browser for the source project is copied here too. Imported GLB meshes are excluded from scene saves. For scenes saved before v0.2.7, use **Load** and **Save** in the original project's 3D Stage to associate the scene with that project.
 
 ### Slip a trimmed video or music clip
 
@@ -57,7 +65,7 @@ brew install python@3.12 ffmpeg
 Start in the root of the existing `qbriq-click` clone. Save the original ZIP in `updates/`. Keep its exact filename. Some browsers unpack downloads automatically. If that happens, save the intact ZIP again. The first release includes the watcher.
 
 ```bash
-unzip -p updates/QBRIQ_CLICK_RELEASE_v0.2.6.zip watch-updates.sh > watch-updates.sh
+unzip -p updates/QBRIQ_CLICK_RELEASE_v0.2.7.zip watch-updates.sh > watch-updates.sh
 chmod +x watch-updates.sh
 ./watch-updates.sh --serve
 ```
@@ -70,12 +78,12 @@ The local app binds to loopback. It opens a private-on-this-Mac workspace named 
 
 1. Play **Red Signal** to try the controls without an API key. The editable sample uses four original AI-generated stills and a synthesized 96 BPM instrumental. It illustrates a storyboard with hard cuts. It is independent of Suno and Muse.
 2. Choose **Projects → New project**, give the video a name, then import your downloaded Suno MP3 or WAV. The first imported audio file becomes the score. Click **Music** to replace it or change its starting offset. There is no Suno login or scraping.
-3. Import images and footage, or use **Draw**, **3D Stage** or **Capture**. The camera and screen tools support snapshots and recordings. Choose the screen or browser tab containing a live stream. Recording requires permission in a compatible browser on localhost or HTTPS. The stage uses WebGL 2. Drawing and stage captures become media assets. The underlying drawing strokes and 3D scene are temporary.
+3. Import images and footage, or use **Draw**, **3D Stage** or **Capture**. The camera and screen tools support snapshots and recordings. Choose the screen or browser tab containing a live stream. Recording requires permission in a compatible browser on localhost or HTTPS. The stage uses WebGL 2. Drawing and stage captures become media assets. Drawing strokes are temporary. Save the 3D scene in this browser to keep its primitives and settings.
 4. Choose **Create**, **Continue** or **Edit**. Attach references with **+**. Use the **@** button to insert numbered prompt tags. Recheck tags after removing references. Describe a continuation as the next shot after “the previous video”. The previous video is separate from `@Video1`.
 5. To guide a generation with the song, click the cue time beside **Song reference**, position the playhead and select **Use playhead** and **Use excerpt**. The highlighted region follows the requested shot length. The cue becomes the last audio tag. The main score stays on the studio server unless you enable this option or attach audio yourself.
 6. Choose **Settings** and enter your own [Meta Model API key](https://dev.meta.ai/). Generate shows a cost confirmation before transmitting anything. A new request can incur a charge even if you have promotional credits. The estimate uses $0.08 per input and output video second. Check your account and [current pricing](https://dev.meta.ai/docs/pricing-rate-limits).
 7. Muse returns a new shot. Preview each result, download it or add it to the timeline. Open **History → Jobs** to revisit renders. The worker polls every 15 seconds and downloads successful MP4s. It can resume polling by video ID after restart. If submission was interrupted before an ID was saved, check Meta activity before resubmitting.
-8. Drag clips onto the timeline and reorder them. Double-click a shot or use the sliders button to change its in point, duration or order. Split at the playhead, duplicate or remove a shot. Press Space to play and arrow keys to step. Use Cmd/Ctrl+Z to undo. **History** can restore an older saved edit or reuse just the prompt. The project title opens rename and deletion.
+8. Drag clips onto the timeline and reorder them. Double-click a shot or use the sliders button to change its in point, duration or order. Split at the playhead, duplicate or remove a shot. Press Space to play and arrow keys to step. Use Cmd/Ctrl+Z to undo. **History** can restore an older saved edit or reuse just the prompt. Click the project title to rename, duplicate or delete a project.
 9. **Export** renders an MP4 at 24 fps, H.264 with AAC audio. It joins the shots in order, fits them inside the chosen aspect ratio and lays the edited music track over them. With no score it keeps clip audio. The last picture sets the export length. A short score is padded with silence. Exports are saved in Media. This step runs on the machine hosting the app and makes no Meta request.
 
 ### Media limits
@@ -155,4 +163,4 @@ Edit a separate working copy for new releases. Bump `app/version.json`. For watc
 
 ### Optional browser regression
 
-The slip gesture test runs against a temporary project on loopback. With Playwright for Python and Chromium installed in a development environment, run `python -m unittest discover -s tests -p browser_slip.py -v` from `app/`. Set `QBRIQ_TEST_CHROMIUM` to use a specific Chromium binary. This separate test adds no dependencies to the watcher or server.
+The slip and duplicate project tests run against temporary projects on loopback. With Playwright for Python and Chromium installed in a development environment, run `python -m unittest discover -s tests -p 'browser_*.py' -v` from `app/`. Set `QBRIQ_TEST_CHROMIUM` to use a specific Chromium binary. These optional tests add no dependencies to the watcher or server.

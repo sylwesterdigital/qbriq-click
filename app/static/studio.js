@@ -61,6 +61,7 @@ let tick,
   pending = new Set();
 let handlers = {};
 const endpoint = (extra = '') => '/api/projects/' + project.id + extra;
+const stageKey = (id) => 'qbriq.stage.scene.v1.' + id;
 const total = () => S.shots.reduce((v, s) => v + s.duration, 0);
 const track = () => S.music.reduce((v, s) => v + s.duration, 0);
 const span = () => Math.max(1, total(), track(), S.shots.length || S.song ? 0 : 30);
@@ -169,9 +170,13 @@ async function init() {
   const last = localStorage.getItem('qbriq:last:' + me.user);
   await openProject(all.find((p) => p.id === last)?.id || all[0].id);
 }
-async function openProject(id) {
+async function openProject(id, resume = false) {
   if (project) await flush();
   const next = await api('/api/projects/' + id);
+  const view = resume && {
+    lane, selected, pos, zoom, scroll: $('#scroll').scrollLeft,
+    multiClips: new Set(multiClips), selectionAnchor,
+  };
   stop();
   hide();
   clearTimeout(pollTimer);
@@ -189,11 +194,12 @@ async function openProject(id) {
   redo = [];
   lastEdit = '';
   zoom = 1;
-  $('#zoom').value = 1;
-  $('#scroll').scrollLeft = 0;
+  if (view) ({ lane, selected, pos, zoom, multiClips, selectionAnchor } = view);
+  $('#zoom').value = zoom;
   document.title = next.name + ' · qbriq.click';
   saved('Saved');
   paint();
+  $('#scroll').scrollLeft = view ? view.scroll : 0;
   if (activeJob()) planPoll();
 }
 function saved(msg) {
@@ -574,7 +580,10 @@ async function projects() {
   show(
     'Projects',
     `<div class="row"><span class="small">${items.length} projects · ${esc(me.user)}</span><div class="spacer"></div>${action('new', 'New project', 'Plus', 'primary')}</div>
- <div class="gallery">${items.map((p) => `<button data-project="${p.id}"><div class="cover">${p.cover ? `<img src="${file(p.cover, true)}" alt="">` : icon('Film')}</div><h3>${esc(p.name)}</h3><small>${p.count} shots · ${when(p.updated)}</small></button>`).join('')}</div>`,
+ <div class="gallery">${items.map((p) => `<article>
+   <button data-project="${p.id}" title="${esc(p.name)}"><div class="cover">${p.cover ? `<img src="${file(p.cover, true)}" alt="">` : icon('Film')}</div><h3>${esc(p.name)}</h3><small>${p.count} ${p.count === 1 ? 'shot' : 'shots'} · ${when(p.updated)}</small></button>
+   <button class="subtle compact" data-act="cloneProject" data-source="${p.id}" aria-label="Duplicate ${esc(p.name)}">${icon('Copy')}Duplicate</button>
+ </article>`).join('')}</div>`,
     true,
   );
 }
@@ -582,7 +591,8 @@ function projectForm(isNew) {
   show(
     isNew ? 'New project' : 'Project settings',
     `<form class="stack" id="naming"><label>Project name<input id="name" maxlength="90" autocomplete="off" placeholder="Name your music video" required value="${isNew ? '' : esc(project.name)}"></label>
- <div class="actions">${isNew ? '' : '<button type="button" class="subtle danger" data-act="deleteProject">Delete</button>'}<div class="spacer"></div><button class="primary">${isNew ? 'Create project' : 'Save name'}</button></div></form>`,
+ <div class="actions">${isNew ? '' : `<button type="button" class="outline compact" data-act="cloneProject">${icon('Copy')}Duplicate project</button>`}<div class="spacer"></div><button class="primary">${isNew ? 'Create project' : 'Save name'}</button></div></form>
+ ${isNew ? '' : '<div class="projectDelete"><button class="subtle danger compact" data-act="deleteProject">Delete project</button></div>'}`,
   );
   $('#name').select();
   $('#naming').onsubmit = async (e) => {
@@ -603,6 +613,84 @@ function projectForm(isNew) {
       }
     } catch (ex) {
       report(ex);
+    }
+  };
+}
+async function cloneProject(button) {
+  stop();
+  const id = button.dataset.source || project.id;
+  const typed = !button.dataset.source && $('#name')?.value.trim();
+  const path = '/api/projects/' + id + '/clone';
+  button.disabled = true;
+  let info;
+  try {
+    await flush();
+    info = await api(path);
+  } finally {
+    button.disabled = false;
+  }
+  if (!button.isConnected) return;
+  const current = id === project.id;
+  if (current && info.revision !== project.revision)
+    return tell('This project changed in another tab. Reopen it before duplicating.');
+  const suggested = typed && typed !== info.name ? typed : info.suggested;
+  const fits = info.size <= info.available;
+  const mb = (size) => (size / 1048576).toFixed(1) + ' MB';
+  show(
+    'Duplicate project',
+    `<form class="stack" id="cloneForm">
+      <div class="cloneSource">${icon('Copy')}<strong>${esc(info.name)}</strong></div>
+      <label>New project name<input id="cloneName" maxlength="90" autocomplete="off" required value="${esc(suggested)}"></label>
+      <p>The copy includes the timeline, media, references, prompts, saved edits and past render results. Editing or deleting either project leaves the other intact.</p>
+      ${info.running ? '<div class="note">The current render will finish in the original project only.</div>' : ''}
+      <div class="cloneSize">${info.count} media ${info.count === 1 ? 'file' : 'files'} · ${mb(info.size)} to copy · ${mb(info.available)} available</div>
+      <div class="err" role="alert" id="cloneError" ${fits ? 'hidden' : ''}>Insufficient workspace storage for this copy.</div>
+      <div class="actions"><button type="button" class="subtle" data-act="close">Cancel</button>
+        <button class="primary" type="submit" ${fits ? '' : 'disabled'}>${icon('Copy')}Duplicate &amp; open</button>
+      </div>
+    </form>`,
+  );
+  const form = $('#cloneForm'), input = $('#cloneName'), error = $('#cloneError');
+  const submit = form.querySelector('[type=submit]');
+  input.focus();
+  input.select();
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    if (submit.disabled) return;
+    const name = input.value.trim();
+    if (!name) return input.focus();
+    error.hidden = true;
+    input.readOnly = true;
+    submit.disabled = true;
+    submit.innerHTML = icon('LoaderCircle', 'spin') + 'Copying…';
+    form.querySelector('[data-act=close]').textContent = 'Close';
+    let copy;
+    try {
+      await flush();
+      copy = await api(path, 'POST', { name, revision: info.revision });
+      let warning = '';
+      try {
+        const scene = localStorage.getItem(stageKey(id));
+        if (scene) localStorage.setItem(stageKey(copy.id), scene);
+      } catch {
+        warning = ' Browser storage could not copy the saved 3D scene.';
+      }
+      if (!form.isConnected) return tell('Copy ready in Projects.' + warning);
+      await openProject(copy.id, current);
+      tell('Editing “' + name + '”.' + warning);
+    } catch (ex) {
+      const message = copy ? 'Copy saved. Open it from Projects.' : ex.message;
+      if (!form.isConnected) return tell(message);
+      error.textContent = message;
+      error.hidden = false;
+      if (copy) {
+        submit.hidden = true;
+      } else {
+        submit.innerHTML = icon('Copy') + 'Duplicate &amp; open';
+        submit.disabled = false;
+        input.readOnly = false;
+        form.querySelector('[data-act=close]').textContent = 'Cancel';
+      }
     }
   };
 }
@@ -961,6 +1049,7 @@ function applyZoom(n) {
 Object.assign(handlers, {
   close: hide,
   projects,
+  cloneProject,
   rename: () => projectForm(false),
   new: () => projectForm(true),
   settings,
@@ -994,6 +1083,7 @@ Object.assign(handlers, {
   confirmDelete: async () => {
     await flush();
     await api(endpoint(), 'DELETE', { name: project.name });
+    localStorage.removeItem(stageKey(project.id));
     location.reload();
   },
   assetCut: () => {
@@ -1128,7 +1218,7 @@ Object.assign(handlers, {
   help: () =>
     show(
       'Studio guide',
-      `<h3>Start a cut</h3><p>Open Projects to name a new video. Import your Suno MP3 or WAV, then add photos and clips. Drag media to a track or select it to see its actions. Open Music to set the start of the song.</p><h3>Direct a shot</h3><p>Use + in References to choose or import material. Click a thumbnail to replace it or its × to detach it. Pause the preview or a video from Media and choose Use frame to attach a single still. Insert tags with @. Continue takes one previous video and returns a new shot. Each input video must be at least 4 seconds, up to 30 seconds combined. Meta receives the song excerpt only when Song reference is on or audio is attached manually.</p><h3>Edit and export</h3><p>Select a clip or music waveform to edit it. Drag edges to trim or drag the body to reorder. On a trimmed clip, drag ↔ Slip to choose a different part of the source at the same length. Hold ${slipKey} and drag for finer control. Right-click for more actions. History restores saved edits. Export plays the music track over the cut.</p>${action('shortcuts', 'Keyboard shortcuts', 'CircleHelp')}<a class="outline" href="https://dev.meta.ai/docs/muse-video" target="_blank" rel="noreferrer">Muse Video 2 guide ${icon('ArrowUpRight')}</a>`,
+      `<h3>Start a cut</h3><p>Open Projects to create a video or choose Duplicate under a project to make an independent copy. Import your Suno MP3 or WAV, then add photos and clips. Drag media to a track or select it to see its actions. Open Music to set the start of the song.</p><h3>Direct a shot</h3><p>Use + in References to choose or import material. Click a thumbnail to replace it or its × to detach it. Pause the preview or a video from Media and choose Use frame to attach a single still. Insert tags with @. Continue takes one previous video and returns a new shot. Each input video must be at least 4 seconds, up to 30 seconds combined. Meta receives the song excerpt only when Song reference is on or audio is attached manually.</p><h3>Edit and export</h3><p>Select a clip or music waveform to edit it. Drag edges to trim or drag the body to reorder. On a trimmed clip, drag ↔ Slip to choose a different part of the source at the same length. Hold ${slipKey} and drag for finer control. Right-click for more actions. History restores saved edits. Export plays the music track over the cut.</p>${action('shortcuts', 'Keyboard shortcuts', 'CircleHelp')}<a class="outline" href="https://dev.meta.ai/docs/muse-video" target="_blank" rel="noreferrer">Muse Video 2 guide ${icon('ArrowUpRight')}</a>`,
     ),
 });
 async function click(e) {

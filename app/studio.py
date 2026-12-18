@@ -1,6 +1,7 @@
 """qbriq.click • HTTP endpoints. Run with run.sh or the production service."""
 
 from collections import defaultdict, deque
+import errno
 import hmac
 import json
 import os
@@ -31,6 +32,7 @@ from model import (
     record,
     mapping,
     media_add,
+    copy_project_records,
     dumps,
     number,
 )
@@ -277,20 +279,100 @@ def create_app(root=None, public=None):
             ).fetchall()
         return {"items": [dict(row) for row in rows]}
 
+    def check_project_limit(db):
+        check(
+            db.execute("SELECT count(*) FROM projects WHERE owner=?", (g.user["id"],)).fetchone()[0]
+            < 150,
+            "Project limit reached. Remove a project first.",
+        )
+
     @app.post("/api/projects")
     def create():
         rate("create", 60, 600)
         obj = data()
         with store.db(True) as db:
-            check(
-                db.execute("SELECT count(*) FROM projects WHERE owner=?", (g.user["id"],)).fetchone()[
-                    0
-                ]
-                < 150,
-                "Project limit reached. Remove a project first.",
-            )
+            check_project_limit(db)
             pid = store.new_project(db, g.user["id"], title(obj.get("name")), obj.get("demo") is True)
         return {"id": pid}, 201
+
+    @app.get("/api/projects/<pid>/clone")
+    def clone_details(pid):
+        with store.db() as db:
+            row = project(db, pid)
+            check_project_limit(db)
+            names = {
+                r[0].casefold()
+                for r in db.execute("SELECT name FROM projects WHERE owner=?", (g.user["id"],))
+            }
+            base = re.sub(r" \(copy(?: [0-9]+)?\)$", "", row["name"], flags=re.I) or row["name"]
+            n = 1
+            while True:
+                suffix = " (copy)" if n == 1 else f" (copy {n})"
+                suggested = base[:90 - len(suffix)].rstrip() + suffix
+                if suggested.casefold() not in names:
+                    break
+                n += 1
+            count, size = db.execute(
+                "SELECT count(*),coalesce(sum(json_extract(info,'$.size')),0) FROM media WHERE project=?",
+                (pid,),
+            ).fetchone()
+            running = db.execute(
+                f"SELECT 1 FROM jobs WHERE project=? AND status IN {ACTIVE}", (pid,)
+            ).fetchone()
+            return dict(
+                name=row["name"], suggested=suggested, revision=row["revision"],
+                count=count, size=size, available=max(0, LIMIT - store.used(db, row["owner"])),
+                running=bool(running),
+            )
+
+    @app.post("/api/projects/<pid>/clone")
+    def clone_project(pid):
+        rate("create", 60, 600)
+        obj = data()
+        name = title(obj.get("name"))
+
+        def checked_source(db):
+            row = project(db, pid)
+            check(
+                type(obj.get("revision")) is int and row["revision"] == obj["revision"],
+                "The project changed. Reopen it before duplicating.",
+                409,
+            )
+            check_project_limit(db)
+            return row
+
+        def check_space(db, size):
+            check(
+                store.used(db, g.user["id"]) + size <= LIMIT,
+                "There is not enough workspace storage for an independent copy.",
+                413,
+            )
+
+        with store.db() as db:
+            checked_source(db)
+            assets = mapping(db, pid)
+            size = sum(a["size"] for a in assets.values())
+            check_space(db, size)
+        check(busy.acquire(blocking=False), "Media processing is busy. Please retry shortly.", 429)
+        try:
+            check(
+                shutil.disk_usage(store.root).free > size + 512 * 1024**2,
+                "Server storage is too low to duplicate this project.",
+                503,
+            )
+            with store.copy_media(assets) as ids:
+                # Recheck ownership, revision and budget after the potentially long file copy.
+                with store.db(True) as db:
+                    source = checked_source(db)
+                    check_space(db, size)
+                    new_id = copy_project_records(db, source, name, assets, ids)
+        except OSError as exc:
+            if exc.errno in (errno.ENOSPC, errno.EDQUOT):
+                raise Problem("Storage is full. The copy was cancelled.", 507) from exc
+            raise Problem("Could not copy project media. The copy was cancelled.", 503) from exc
+        finally:
+            busy.release()
+        return {"id": new_id}, 201
 
     def jobs(db, pid):
         return [

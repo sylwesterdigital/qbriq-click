@@ -11,7 +11,7 @@ import shutil
 import sqlite3
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 from cryptography.fernet import Fernet
 from media import SIZES, RATES, soundtrack
 
@@ -92,6 +92,71 @@ def mapping(db, pid):
 
 def media_add(db, pid, info):
     db.execute("INSERT INTO media VALUES (?,?,?,?)", (info["id"], pid, dumps(info), time.time()))
+
+
+def copy_project_records(db, source, name, assets, ids):
+    """Publish a complete, independent project in the caller's write transaction."""
+    old, pid = source["id"], uid()
+    media_rows = db.execute("SELECT id,created FROM media WHERE project=? ORDER BY rowid", (old,)).fetchall()
+    check(
+        {row["id"] for row in media_rows} == ids.keys(),
+        "Media changed during the copy. Duplicate the project again to include the changes.",
+        409,
+    )
+
+    def mapped(ident):
+        check(ident in ids, "A project media reference is missing. The copy was cancelled.", 409)
+        return ids[ident]
+
+    def snapshot(raw):
+        # Remap only typed references. Prompt text and numbered @Image tags are literal.
+        state = json.loads(raw)
+        for key in ("song", "previous"):
+            if state.get(key):
+                state[key] = mapped(state[key])
+        if "refs" in state:
+            state["refs"] = [mapped(ident) for ident in state["refs"]]
+        for track in ("shots", "music"):
+            for clip in state.get(track, []):
+                clip["id"] = mapped(clip["id"])
+        return state
+
+    state = snapshot(source["state"])
+    db.execute(
+        "INSERT INTO projects(id,owner,name,state,updated) VALUES(?,?,?,?,?)",
+        (pid, source["owner"], name, dumps(state), time.time()),
+    )
+    for row in media_rows:
+        asset = assets[row["id"]]
+        ident = mapped(row["id"])
+        info = dict(asset, id=ident, file=ident + Path(asset["file"]).suffix)
+        for key in ("frameOf", "reverseOf", "audioOf"):
+            if info.get(key):
+                info[key] = mapped(info[key])
+        db.execute("INSERT INTO media VALUES(?,?,?,?)", (ident, pid, dumps(info), row["created"]))
+
+    for event in db.execute("SELECT * FROM history WHERE project=? ORDER BY id", (old,)):
+        saved = dumps(snapshot(event["state"])) if event["state"] else None
+        db.execute(
+            "INSERT INTO history(project,label,state,created) VALUES(?,?,?,?)",
+            (pid, event["label"], saved, event["created"]),
+        )
+    # Terminal history only. Never copy an active task, upload handles or retry state.
+    for job in db.execute(
+        "SELECT * FROM jobs WHERE project=? AND status IN ('completed','failed')", (old,)
+    ):
+        message = job["message"] or job["status"]
+        db.execute(
+            """INSERT INTO jobs(id,project,kind,status,state,price,remote,output,message,created,updated)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                uid(), pid, job["kind"], job["status"], dumps(snapshot(job["state"])),
+                job["price"], job["remote"], mapped(job["output"]) if job["output"] else None,
+                "Copied · " + message.removeprefix("Copied · "), job["created"], job["updated"],
+            ),
+        )
+    record(db, pid, "Duplicated from " + source["name"], state)
+    return pid
 
 
 def number(v, low, high):
@@ -306,3 +371,34 @@ class Store:
             FROM media m JOIN projects p ON p.id=m.project WHERE p.owner=?""",
             (owner,),
         ).fetchone()[0]
+
+    @contextmanager
+    def copy_media(self, assets):
+        """Copy immutable sources outside SQLite's write lock. Keep files only after commit."""
+        ids = {ident: uid() for ident in assets}
+        with ExitStack() as rollback:
+            for ident, asset in assets.items():
+                extension = Path(asset["file"]).suffix
+                check(
+                    re.fullmatch(r"[0-9a-f]{32}", ident)
+                    and asset["file"] == ident + extension
+                    and extension in (".jpg", ".mp4", ".mp3", ".wav"),
+                    "Invalid media filename. The copy was cancelled.",
+                    409,
+                )
+                suffixes = [extension] if asset["kind"] == "audio" else [extension, ".thumb.jpg"]
+                for suffix in suffixes:
+                    src = self.files / (ident + suffix)
+                    dst = self.files / (ids[ident] + suffix)
+                    check(
+                        src.is_file() and not src.is_symlink(),
+                        "Missing media or thumbnail for “" + asset["name"] + "”. Copy cancelled.",
+                        409,
+                    )
+                    with src.open("rb") as reader, dst.open("xb") as writer:
+                        rollback.callback(dst.unlink, missing_ok=True)
+                        shutil.copyfileobj(reader, writer, length=1024 * 1024)
+                    if suffix == extension:
+                        check(dst.stat().st_size == asset["size"], "Incomplete media. Copy cancelled.", 409)
+            yield ids
+            rollback.pop_all()
