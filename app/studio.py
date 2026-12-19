@@ -372,14 +372,14 @@ def create_app(root=None, public=None):
         return {"id": new_id}, 201
 
     def jobs(db, pid):
-        return [
-            dict(row)
-            for row in db.execute(
-                """SELECT id,kind,status,output,message,price,created,updated,remote,
+        items = [dict(row) for row in db.execute(
+            """SELECT id,kind,status,output,message,price,created,updated,remote,
             json_extract(state,'$.prompt') AS prompt FROM jobs WHERE project=? ORDER BY created DESC LIMIT 100""",
-                (pid,),
-            )
-        ]
+            (pid,))]
+        for item in items:
+            if item["kind"] == "export" and item["status"] == "failed":
+                item["retained"] = store.retained_size(item["id"])
+        return items
 
     @app.get("/api/projects/<pid>")
     def detail(pid):
@@ -426,10 +426,13 @@ def create_app(root=None, public=None):
                 "Wait for active jobs to finish first.",
             )
             files = mapping(db, pid).values()
+            exports = [r[0] for r in db.execute("SELECT id FROM jobs WHERE project=? AND kind='export'", (pid,))]
             db.execute("DELETE FROM projects WHERE id=?", (pid,))
         for item in files:
             (store.files / item["file"]).unlink(missing_ok=True)
             (store.files / (item["id"] + ".thumb.jpg")).unlink(missing_ok=True)
+        for ident in exports:
+            store.finished_export(ident).unlink(missing_ok=True)
         return {"ok": True}
 
     @app.get("/api/projects/<pid>/history")
@@ -645,6 +648,56 @@ def create_app(root=None, public=None):
                         plan=state.get("storyboardTask", {}).get("plan", []),
                         result=state.get("storyboardResult", {}), ratio=state["ratio"])
 
+    def failed_export(db, pid, jid):
+        project(db, pid)
+        job = db.execute("SELECT * FROM jobs WHERE project=? AND id=? AND kind='export' AND status='failed'",
+                         (pid, jid)).fetchone()
+        check(job, "Failed export unavailable.", 404)
+        return job
+
+    @app.get("/api/projects/<pid>/jobs/<jid>/download")
+    def download_export(pid, jid):
+        with store.db() as db:
+            failed_export(db, pid, jid)
+            path = store.finished_export(jid)
+            check(path.is_file(), "No retained MP4. Retry the export to render again.", 404)
+            # Open via send_file while the project still exists. Supports Range requests.
+            return send_file(path, conditional=True, as_attachment=True,
+                             download_name="QBRIQ-export-" + jid[:8] + ".mp4", mimetype="video/mp4")
+
+    @app.post("/api/projects/<pid>/jobs/<jid>/retry-export")
+    def retry_export(pid, jid):
+        rate("jobs", 40, 600)
+        with store.db(True) as db:
+            job = failed_export(db, pid, jid)
+            check(not db.execute(
+                f"""SELECT 1 FROM jobs j JOIN projects p ON p.id=j.project
+                    WHERE p.owner=? AND j.status IN {ACTIVE}""", (g.user["id"],)).fetchone(),
+                "One job is already running in your workspace.", 409)
+            state = json.loads(job["state"])
+            path = store.finished_export(jid)
+            if path.is_file():
+                store.require_space(db, g.user["id"], path.stat().st_size)
+            else:
+                assets = mapping(db, pid)
+                check(state.get("shots") and all(c["id"] in assets for c in state["shots"] + state.get("music", [])),
+                      "The original export's source files are no longer available.")
+                store.require_export_space(db, g.user["id"], state, jid)
+            now = time.time()
+            db.execute("UPDATE jobs SET status='waiting',message=?,updated=?,due=?,attempts=0 WHERE id=?",
+                       ("Saving existing MP4" if path.is_file() else "Retrying saved export", now, now, jid))
+            record(db, pid, "Retried MP4 export", None)
+        return {"id": jid}, 202
+
+    @app.delete("/api/projects/<pid>/jobs/<jid>/retained")
+    def discard_export(pid, jid):
+        with store.db(True) as db:
+            failed_export(db, pid, jid)
+            store.finished_export(jid).unlink(missing_ok=True)
+            db.execute("UPDATE jobs SET message=?,updated=? WHERE id=?",
+                       ("Retained MP4 removed. Retry export to render again.", time.time(), jid))
+        return {"ok": True}
+
     @app.post("/api/projects/<pid>/jobs")
     def enqueue(pid):
         rate("jobs", 40, 600)
@@ -670,7 +723,8 @@ def create_app(root=None, public=None):
                 "One job is already running in your workspace.",
                 409,
             )
-            store.require_space(db, g.user["id"])
+            if kind != "export":
+                store.require_space(db, g.user["id"])
             assets = mapping(db, pid)
             state = normalize(json.loads(row["state"]), assets)
             price = 0
@@ -716,6 +770,7 @@ def create_app(root=None, public=None):
                 # Export settings are snapshotted. Existing clients and timeline
                 # references continue to use the original clean renderer.
                 state["exportStyle"] = normalize_export_style(obj.get("creative", {}))
+                store.require_export_space(db, g.user["id"], state)
             ident = obj.get("id")
             check(
                 isinstance(ident, str) and re.fullmatch("[a-f0-9]{32}", ident), "Invalid request ID."

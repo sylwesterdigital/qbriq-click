@@ -348,7 +348,7 @@ async function refreshStorage() {
   try {
     const fresh=await api('/api/me');
     if(request!==storageRequest||me?.user!==user||fresh.user!==user)return;
-    Object.assign(me,{used:fresh.used,limit:fresh.limit,diskFree:fresh.diskFree,diskLow:fresh.diskLow,diskReserve:fresh.diskReserve});
+    Object.assign(me,{used:fresh.used,limit:fresh.limit,diskFree:fresh.diskFree,diskLow:fresh.diskLow,diskReserve:fresh.diskReserve,retained:fresh.retained});
     storageDisplay();
   } catch(e) { /* keep the last successful reading; settings always reload */ }
 }
@@ -766,6 +766,7 @@ async function settings() {
  <h3>Workspace media storage</h3>
  <div class="row"><span>${storageFormat(me.used)} used of ${storageFormat(me.limit)}</span><div class="spacer"></div><span>${Math.round(me.used/me.limit*100)}%</span></div>
  <div class="storageMeter ${me.used>=me.limit?'storageFull':''}"><b style="width:${Math.min(100,100*me.used/me.limit)}%"></b></div>
+ ${me.retained?`<p>Retained MP4 awaiting import or download: <strong>${storageFormat(me.retained)}</strong>. Open Render Jobs.</p>`:''}
  <p class="small">Applies to imported and generated media across all your projects. ${me.local?'Local quota · configurable with QBRIQ_QUOTA_MB.':'Per-account server quota.'}</p>
  ${Number.isFinite(me.diskFree)?`<p>Physical disk: <strong>${storageFormat(me.diskFree)} free</strong> on the data volume.</p>`:''}
  ${me.diskLow?'<p class="danger">Physical disk space is low. Free disk space before importing or rendering.</p>':''}
@@ -1049,6 +1050,13 @@ function jobsUI() {
       ) + esc(running ? 'Processing' : latest.status === 'completed' ? 'Results' : 'Job failed');
   $('#make').disabled = !!running;
 }
+function exportRecoveryActions(j) {
+  if(j.kind!=='export'||j.status!=='failed')return '';
+  const retry=`<button class="outline" data-act="retryExport" data-job="${j.id}" ${activeJob()?'disabled':''}>${j.retained?'Retry saving':'Retry export'}</button>`;
+  if(!j.retained)return `<div class="actions">${retry}</div>`;
+  return `<p class="small">Finished MP4 retained · ${storageFormat(j.retained)}. Download or retry saving without rendering again.</p>
+    <div class="actions"><button class="subtle danger" data-act="discardExport" data-job="${j.id}">Remove retained copy</button>${retry}<a class="primary" href="${endpoint('/jobs/'+j.id+'/download')}" download>${icon('Download')}Download MP4</a></div>`;
+}
 function jobPanel() {
   show(
     'Render jobs',
@@ -1058,9 +1066,9 @@ function jobPanel() {
           j,
         ) => `<div class="event"><div class="row">${j.output ? `<img src="${file(j.output, true)}" alt="">` : ''}<h3>${esc(storyboardJobName(j))}</h3><div class="spacer"></div><small>${when(j.created)}</small></div>
  ${j.kind === 'muse' ? `<p>${esc(j.prompt)}</p>` : ''}
- <div class="${j.status === 'failed' ? 'err' : 'accent'}">${esc(j.message || j.status)}</div>
+ <div class="${j.status === 'failed' ? 'err' : 'accent'}">${esc(j.kind==='export'&&j.message==='Storage full. If generated, retrieve the original in Meta.'?'Previous export could not be saved because the workspace quota was exceeded. Retry the original export.':j.message || j.status)}</div>
  ${j.remote ? `<small>${esc(j.remote)}</small>` : ''}
- ${storyboardKinds.includes(j.kind) ? `<div class="actions"><button class="outline" data-act="storyboardJob" data-job="${j.id}">Open storyboard</button></div>` : j.output ? `<div class="actions"><button data-item="${j.output}" class="outline">Preview</button>${download(j.output)}</div>` : ''}</div>`,
+ ${storyboardKinds.includes(j.kind) ? `<div class="actions"><button class="outline" data-act="storyboardJob" data-job="${j.id}">Open storyboard</button></div>` : j.output ? `<div class="actions"><button data-item="${j.output}" class="outline">Preview</button>${download(j.output)}</div>` : exportRecoveryActions(j)}</div>`,
       )
       .join('') || '<p>Generated shots and exports will appear here.</p>',
     true,
@@ -1097,6 +1105,7 @@ async function poll() {
     if (changed) jobsUI();
     if (finished) {
       pending.delete(finished.id);
+      refreshStorage();
       if (storyboardKinds.includes(finished.kind)) {
         if ((!modal.open || body.dataset.jobs) && !playing && !deriving && !trimDrag &&
             document.activeElement !== $('#prompt')) {
@@ -1199,6 +1208,26 @@ function applyZoom(n) {
 }
 Object.assign(handlers, {
   close: hide,
+  async retryExport(target) {
+    const jid=target.dataset.job, current=project;
+    target.disabled=true;
+    try {
+      const result=await api(endpoint('/jobs/'+jid+'/retry-export'),'POST',{});
+      if(current!==project)return;
+      pending.add(result.id);
+      await poll();
+    } finally {target.disabled=false;}
+  },
+  discardExport(target) {
+    const jid=target.dataset.job;
+    show('Remove retained MP4',`<p>Only remove this copy after downloading it if you want to keep it. A later retry will render the export again.</p><div class="actions">${action('jobs','Cancel')}<button class="outline danger" data-act="confirmDiscardExport" data-job="${jid}">Remove retained copy</button></div>`);
+  },
+  async confirmDiscardExport(target) {
+    await api(endpoint('/jobs/'+target.dataset.job+'/retained'),'DELETE',{});
+    await poll();
+    refreshStorage();
+    jobPanel();
+  },
   projects,
   cloneProject,
   rename: () => projectForm(false),

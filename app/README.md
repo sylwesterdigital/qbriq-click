@@ -1,4 +1,4 @@
-# qbriq.click · v0.2.14
+# qbriq.click · v0.2.15
 
 A single-page music video studio for macOS and Ubuntu. Flask serves the editor and private media. SQLite keeps accounts, edits, prompts, references and render jobs. A separate worker talks to Meta and renders local MP4s with FFmpeg. Frontend libraries, fonts and the sample project ship with the release.
 
@@ -216,3 +216,7 @@ The slip, duplicate project, timeline reference, lyrics storyboard, caption over
 The Captions lane shows saved timestamped lyrics beneath Music. Click any event to edit its text or start/end time, or delete it. Click the Captions track label to add an event at the playhead or edit the event under it. Caption changes are undoable, affect the preview and future captioned exports, and leave existing storyboard images intact. The CC preview toggle does not hide the editable timeline events. If the soundtrack has changed, review the alignment in Storyboard before editing.
 
 The Media panel and Workspace settings show media used across all projects and the configured quota. Local Studio defaults to 20 GiB, public instances to 2 GiB/account. An explicit positive `QBRIQ_QUOTA_MB` overrides the default for both Studio and worker. Local settings also report free space on the data filesystem. Quota and physical disk capacity are separate checks; 512 MiB is reserved for safe operation (large jobs may need more scratch space). No storage is automatically deleted.
+
+### Export recovery (v0.2.15)
+
+Before queuing an export and again before rendering, Studio estimates the MP4 size from timeline duration and checks both workspace quota and scratch space (all shots, final mux, PCM and working headroom). The estimate is deliberately conservative; CRF encoding is unchanged, so the exact size varies with content. Completed local MP4s are atomically moved into private recoverable storage before import. If importing fails, Render Jobs offers Download MP4, Retry saving (no re-render) or Remove retained copy. Retrying an older failed export uses the saved original job snapshot; it must re-render if no retained file exists. A pending retained export must be resolved before another export in the same workspace. No Meta request is made for local exports.

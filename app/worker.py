@@ -181,6 +181,7 @@ class Worker:
         self.store = store
         self.client = client
         self._last_progress = {}
+        self._job_kind = None
 
     def event(self, ident, stage, detail="", *, periodic=False):
         """Safe, unbuffered operator progress; never print prompts, tokens or payloads."""
@@ -191,7 +192,8 @@ class Worker:
         self._last_progress[key] = now
         stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S%z")
         suffix = " · " + detail if detail else ""
-        print(f"{stamp}  [META ] job {ident[:8]} · {stage}{suffix}", flush=True)
+        tag = "EXPORT" if self._job_kind == "export" else "META"
+        print(f"{stamp}  [{tag:<6}] job {ident[:8]} · {stage}{suffix}", flush=True)
 
     def change(self, ident, **values):
         with self.store.db(True) as db:
@@ -213,10 +215,18 @@ class Worker:
                 return False
             assets = mapping(db, job["project"])
         ident = job["id"]
+        self._job_kind = job["kind"]
         state = json.loads(job["state"])
         secret = ""
+        preserved = self.store.finished_export(ident) if job["kind"] == "export" else None
         try:
-            if not job["remote"]:
+            if job["kind"] == "export":
+                if not preserved.is_file():
+                    with self.store.db() as db:
+                        estimated, scratch = self.store.require_export_space(db, job["owner"], state, ident)
+                    self.event(ident, "Storage preflight passed",
+                               f"estimated MP4 {estimated / 1048576:.1f} MiB · scratch {scratch / 1048576:.1f} MiB")
+            elif not job["remote"]:
                 with self.store.db() as db:
                     self.store.require_space(db, job["owner"])
             with tempfile.TemporaryDirectory(dir=self.store.root) as folder:
@@ -228,23 +238,35 @@ class Worker:
                     return True
                 if job["kind"] == "export":
 
-                    def progress(i, count):
-                        self.change(ident, status="rendering", message=f"Shot {i} of {count}")
-
                     from creative import NAMES
                     finish_style = state.get("exportStyle")
                     preset = finish_style.get("preset", "clean") if finish_style else "clean"
-                    self.event(ident, "Local export started", f"{len(state['shots'])} shots · {NAMES.get(preset, 'Clean')}")
-
-                    def phase(message):
-                        self.change(ident, status="rendering", message=message)
-                        self.event(ident, message)
-
-                    progress(0, len(state["shots"]))
-                    media.render(state, assets, self.store.files, dest, progress,
-                                 burn_captions=state.get("captionStyle", {}).get("burnIn", False),
-                                 creative_style=finish_style, phase=phase)
                     name = job["name"] + (" • full cut" if preset == "clean" else " • " + NAMES[preset])
+                    if not preserved.is_file():
+                        def progress(i, count):
+                            self.store.require_disk()
+                            self.change(ident, status="rendering", message=f"Shot {i} of {count}")
+
+                        def phase(message):
+                            self.change(ident, status="rendering", message=message)
+                            self.event(ident, message)
+
+                        self.event(ident, "Local export started", f"{len(state['shots'])} shots · {NAMES.get(preset, 'Clean')}")
+                        progress(0, len(state["shots"]))
+                        media.render(state, assets, self.store.files, dest, progress,
+                                     burn_captions=state.get("captionStyle", {}).get("burnIn", False),
+                                     creative_style=finish_style, phase=phase)
+                        # Publish the complete mux atomically before any quota/import checks.
+                        # An interrupted worker can resume from this file without rendering.
+                        dest.replace(preserved)
+                        self.event(ident, "Finished MP4 preserved", f"{preserved.stat().st_size / 1048576:.1f} MiB")
+                    else:
+                        self.event(ident, "Reusing finished MP4", "No rendering required")
+                    with self.store.db() as db:
+                        self.store.require_space(db, job["owner"], preserved.stat().st_size)
+                    # Ingest may move or remove its input. A hard link protects the original
+                    # without consuming a second MP4's worth of disk space.
+                    os.link(preserved, dest)
                 else:
                     secret = self.store.vault.decrypt(job["token"]).decode()
                     client = self.client(secret)
@@ -328,7 +350,7 @@ class Worker:
                     name = "Muse • " + state["prompt"].strip()[:48]
                 self.event(ident, "Importing rendered video")
                 info = media.ingest(
-                    dest, "video", self.store.files, uid(), state["ratio"], native=True
+                    dest, "video", self.store.files, ident if preserved is not None else uid(), state["ratio"], native=True
                 )
                 info.update(origin=job["kind"], name=name)
                 try:
@@ -352,6 +374,12 @@ class Worker:
                     (self.store.files / info["file"]).unlink(missing_ok=True)
                     (self.store.files / (info["id"] + ".thumb.jpg")).unlink(missing_ok=True)
                     raise
+            if preserved is not None:
+                # The DB transaction has committed. The media file is now authoritative.
+                try:
+                    preserved.unlink(missing_ok=True)
+                except OSError:
+                    logging.warning("Could not remove redundant finished export link for %s", ident)
             self.event(ident, "Completed", "Result saved to project")
             return True
         except (requests.RequestException, Transient) as e:
@@ -380,6 +408,8 @@ class Worker:
         except Exception as e:
             logging.error("Worker failure %s in %s", type(e).__name__, ident)
             error = "Could not complete this job. Check available storage and Meta activity before retrying."
+        if preserved is not None and preserved.is_file():
+            error = "MP4 rendered successfully and kept. Download it or retry saving in Render Jobs. " + error
         if secret:
             error = error.replace(secret, "[redacted]")
         self.event(ident, "FAILED", error[:200])

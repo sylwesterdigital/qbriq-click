@@ -323,6 +323,8 @@ class Store:
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.files = self.root / "media"
         self.files.mkdir(exist_ok=True, mode=0o700)
+        self.finished = self.root / "finished-exports"
+        self.finished.mkdir(exist_ok=True, mode=0o700)
         with self.db() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(SCHEMA)
@@ -412,10 +414,47 @@ class Store:
             (owner,),
         ).fetchone()[0]
 
+    def finished_export(self, ident):
+        check(isinstance(ident, str) and re.fullmatch(r"[0-9a-f]{32}", ident), "Invalid export ID.")
+        return self.finished / (ident + ".mp4")
+
+    def retained_size(self, ident):
+        try:
+            return self.finished_export(ident).stat().st_size
+        except FileNotFoundError:
+            return 0
+
+    def retained_exports(self, db, owner):
+        # Only files belonging to known, non-completed export jobs are recoverable.
+        # Count one actual file per job, never unrelated temporary files or other users.
+        rows = db.execute(
+            """SELECT j.id,p.name FROM jobs j JOIN projects p ON j.project=p.id
+               WHERE p.owner=? AND j.kind='export' AND j.status!='completed'""", (owner,))
+        return [(row["id"], row["name"], size)
+                for row in rows if (size := self.retained_size(row["id"])) > 0]
+
+    def require_export_space(self, db, owner, state, ident=None):
+        retained = [r for r in self.retained_exports(db, owner) if r[0] != ident]
+        check(not retained, "An earlier finished export is awaiting download or import in project "
+              + (retained[0][1] if retained else "") + ". Resolve it in Render Jobs before another export.", 409)
+        # CRF output is content-dependent. Estimate generously without forcing a bitrate cap.
+        # Include all video parts, the final mux and intermediate PCM/audio, plus headroom.
+        seconds = sum(s["duration"] for s in state["shots"])
+        estimate = math.ceil(seconds * 1_250_000) + 16 * 1024**2
+        scratch = 2 * estimate + math.ceil(seconds * 4 * 192000) + 64 * 1024**2
+        try:
+            self.require_space(db, owner, estimate)
+            self.require_disk(scratch)
+        except Problem as exc:
+            raise Problem(f"Export not started. Estimated MP4: {storage_size(estimate)}; "
+                          f"working space: {storage_size(scratch)}. {exc}", exc.status) from exc
+        return estimate, scratch
+
     def storage(self, db, owner):
         used = self.used(db, owner)
         free = shutil.disk_usage(self.root).free
-        return dict(used=used, limit=self.limit, diskLow=free <= DISK_RESERVE,
+        return dict(used=used, limit=self.limit, retained=sum(r[2] for r in self.retained_exports(db, owner)),
+                    diskLow=free <= DISK_RESERVE,
                     diskReserve=DISK_RESERVE, **({} if self.public else {"diskFree": free}))
 
     def require_disk(self, extra=0):
