@@ -7,7 +7,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import sqlite3
 import tempfile
 import threading
@@ -23,7 +22,6 @@ from model import (
     Store,
     BASE,
     VERSION,
-    LIMIT,
     ACTIVE,
     Problem,
     check,
@@ -52,7 +50,7 @@ def title(text):
 
 def create_app(root=None, public=None):
     public = (os.getenv("QBRIQ_PUBLIC") == "1") if public is None else public
-    store = Store(root or os.getenv("QBRIQ_DATA", BASE.parent / ".qbriq/data"))
+    store = Store(root or os.getenv("QBRIQ_DATA", BASE.parent / ".qbriq/data"), public=public)
     app = Flask(__name__)
     app.store = store
     app.config.update(
@@ -145,6 +143,13 @@ def create_app(root=None, public=None):
     def http(e):
         return {"error": e.description}, e.code
 
+    @app.errorhandler(OSError)
+    def disk_error(e):
+        if e.errno in (errno.ENOSPC, errno.EDQUOT):
+            return {"error": "Physical disk or filesystem quota exhausted while saving media. Free disk space and retry."}, 507
+        app.logger.error("Filesystem operation failed: %s", type(e).__name__)
+        return {"error": "A filesystem operation failed. Check the Studio logs."}, 500
+
     @app.errorhandler(media.MediaError)
     def media_error(e):
         return {"error": str(e)}, 422
@@ -178,13 +183,12 @@ def create_app(root=None, public=None):
         if g.user is None:
             return {"user": None, "local": not public, "version": VERSION}
         with store.db() as db:
-            used = store.used(db, g.user["id"])
+            storage = store.storage(db, g.user["id"])
         return {
             "user": g.user["login"],
             "local": not public,
             "hasKey": bool(g.user["token"]),
-            "used": used,
-            "limit": LIMIT,
+            **storage,
             "version": VERSION,
         }
 
@@ -322,7 +326,7 @@ def create_app(root=None, public=None):
             ).fetchone()
             return dict(
                 name=row["name"], suggested=suggested, revision=row["revision"],
-                count=count, size=size, available=max(0, LIMIT - store.used(db, row["owner"])),
+                count=count, size=size, available=max(0, store.limit - store.used(db, row["owner"])),
                 running=bool(running),
             )
 
@@ -343,11 +347,7 @@ def create_app(root=None, public=None):
             return row
 
         def check_space(db, size):
-            check(
-                store.used(db, g.user["id"]) + size <= LIMIT,
-                "There is not enough workspace storage for an independent copy.",
-                413,
-            )
+            store.require_space(db, g.user["id"], size)
 
         with store.db() as db:
             checked_source(db)
@@ -356,11 +356,7 @@ def create_app(root=None, public=None):
             check_space(db, size)
         check(busy.acquire(blocking=False), "Media processing is busy. Please retry shortly.", 429)
         try:
-            check(
-                shutil.disk_usage(store.root).free > size + 512 * 1024**2,
-                "Server storage is too low to duplicate this project.",
-                503,
-            )
+            store.require_disk(size)
             with store.copy_media(assets) as ids:
                 # Recheck ownership, revision and budget after the potentially long file copy.
                 with store.db(True) as db:
@@ -369,7 +365,7 @@ def create_app(root=None, public=None):
                     new_id = copy_project_records(db, source, name, assets, ids)
         except OSError as exc:
             if exc.errno in (errno.ENOSPC, errno.EDQUOT):
-                raise Problem("Storage is full. The copy was cancelled.", 507) from exc
+                raise Problem("Physical disk or filesystem quota exhausted. The copy was cancelled.", 507) from exc
             raise Problem("Could not copy project media. The copy was cancelled.", 503) from exc
         finally:
             busy.release()
@@ -482,7 +478,7 @@ def create_app(root=None, public=None):
         with store.db() as db:
             row = project(db, pid)
             ratio = json.loads(row["state"])["ratio"]
-            check(store.used(db, g.user["id"]) < LIMIT, "Storage is full.", 413)
+            store.require_space(db, g.user["id"])
         check(busy.acquire(blocking=False), "Media processing is busy. Please retry shortly.", 429)
         try:
             file = request.files.get("file")
@@ -490,6 +486,7 @@ def create_app(root=None, public=None):
             ext = Path(file.filename).suffix.lower().lstrip(".")
             kind = media.EXT.get(ext)
             check(kind, "Use JPG, PNG, WebP, GIF, MP4, MOV, WebM or an audio file.")
+            store.require_disk(request.content_length or 0)
             with tempfile.TemporaryDirectory(dir=store.root) as tmp:
                 path = Path(tmp) / ("in." + ext)
                 file.save(path)
@@ -503,9 +500,7 @@ def create_app(root=None, public=None):
             try:
                 with store.db(True) as db:
                     project(db, pid)
-                    check(
-                        store.used(db, g.user["id"]) + info["size"] <= LIMIT, "Storage is full.", 413
-                    )
+                    store.require_space(db, g.user["id"], info["size"])
                     media_add(db, pid, info)
                     record(db, pid, "Added " + info["name"])
             except Exception:
@@ -526,7 +521,7 @@ def create_app(root=None, public=None):
             item = mapping(db, pid).get(str(obj.get("id")))
             check(item and item["kind"] == "video", "Choose a video from this project.")
             check(item.get("sound"), "This video has no audio track.")
-            check(store.used(db, g.user["id"]) < LIMIT, "Storage is full.", 413)
+            store.require_space(db, g.user["id"])
         check(busy.acquire(blocking=False), "Media processing is busy.", 429)
         try:
             with tempfile.TemporaryDirectory(dir=store.root) as tmp:
@@ -538,8 +533,7 @@ def create_app(root=None, public=None):
             try:
                 with store.db(True) as db:
                     project(db, pid)
-                    check(store.used(db, g.user["id"]) + info["size"] <= LIMIT,
-                          "Storage is full.", 413)
+                    store.require_space(db, g.user["id"], info["size"])
                     media_add(db, pid, info)
                     record(db, pid, "Extracted audio from " + item["name"])
             except Exception:
@@ -557,7 +551,7 @@ def create_app(root=None, public=None):
             project(db, pid)
             item = mapping(db, pid).get(str(obj.get("id")))
             check(item and item["kind"] == "video", "Select a video from the current project.")
-            check(store.used(db, g.user["id"]) < LIMIT, "Storage is full.", 413)
+            store.require_space(db, g.user["id"])
         op = obj.get("operation", "extract")
         check(op in ("extract", "freeze", "reverse"), "Unknown clip operation.")
         start = number(obj.get("start"), 0, item["duration"])
@@ -622,9 +616,7 @@ def create_app(root=None, public=None):
             try:
                 with store.db(True) as db:
                     project(db, pid)
-                    check(
-                        store.used(db, g.user["id"]) + info["size"] <= LIMIT, "Storage is full.", 413
-                    )
+                    store.require_space(db, g.user["id"], info["size"])
                     media_add(db, pid, info)
                     record(db, pid, "Extracted " + info["name"])
             except Exception:
@@ -659,7 +651,6 @@ def create_app(root=None, public=None):
         obj = data()
         kind = obj.get("kind")
         check(kind in ("muse", "export") + storyboard.KINDS, "Unsupported job.")
-        check(shutil.disk_usage(store.root).free > 512 * 1024**2, "Server storage is low.", 503)
         with store.db(True) as db:
             row = project(db, pid)
             check(
@@ -679,7 +670,7 @@ def create_app(root=None, public=None):
                 "One job is already running in your workspace.",
                 409,
             )
-            check(store.used(db, g.user["id"]) < LIMIT, "Storage is full.", 413)
+            store.require_space(db, g.user["id"])
             assets = mapping(db, pid)
             state = normalize(json.loads(row["state"]), assets)
             price = 0

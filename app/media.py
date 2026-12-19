@@ -53,6 +53,11 @@ def run(args, timeout=240, cwd=None):
     except FileNotFoundError as exc:
         raise MediaError("FFmpeg and ffprobe are required.") from exc
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        stderr = exc.stderr or b""
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode("utf-8", "replace")
+        if any(message in stderr.lower() for message in ("no space left on device", "disk quota exceeded")):
+            raise MediaError("Physical disk or filesystem quota exhausted while processing media.") from exc
         raise MediaError(
             "Could not process this media. Check its format, length and file size."
         ) from exc

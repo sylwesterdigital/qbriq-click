@@ -330,7 +330,35 @@ function tile(a) {
   return `<div class="tile">${a.kind === 'audio' ? waveform(a.peaks, 85) : `<img loading="lazy" draggable="false" src="${file(a.id, true)}" alt="">`}
  ${icon(a.kind === 'audio' ? 'Music2' : a.kind === 'video' ? 'Video' : 'Image')}${a.duration ? `<span class="badge">${fmt(a.duration)}</span>` : ''}<div class="hint" data-plus="${a.id}" title="${a.kind === 'audio' ? 'Set soundtrack' : 'Add as reference'}">${icon('Plus')}</div></div><span>${esc(a.name)}</span>`;
 }
+const storageFormat = n => (n / 1024**3).toFixed(n >= 10 * 1024**3 ? 1 : 2) + ' GiB';
+let storageSignature = '', storageRequest = 0;
+function storageDisplay() {
+  if (!me || !Number.isFinite(me.used) || !me.limit) return;
+  const el = $('#storageInfo'), used = me.used / me.limit;
+  $('#storageAmount').textContent = storageFormat(me.used) + ' / ' + storageFormat(me.limit);
+  el.querySelector('.storageMeter b').style.width = Math.min(100, used * 100) + '%';
+  el.classList.toggle('storageWarning', used >= .85 || !!me.diskLow);
+  el.classList.toggle('storageFull', used >= 1 || !!me.diskLow);
+  el.title = 'Workspace media quota: ' + storageFormat(me.used) + ' used of ' + storageFormat(me.limit)
+    + (Number.isFinite(me.diskFree) ? ' · Data volume: ' + storageFormat(me.diskFree) + ' free' : '')
+    + (me.diskLow ? ' · Physical disk space is low' : '') + ' · Open Workspace settings';
+}
+async function refreshStorage() {
+  const user=me?.user, request=++storageRequest;
+  try {
+    const fresh=await api('/api/me');
+    if(request!==storageRequest||me?.user!==user||fresh.user!==user)return;
+    Object.assign(me,{used:fresh.used,limit:fresh.limit,diskFree:fresh.diskFree,diskLow:fresh.diskLow,diskReserve:fresh.diskReserve});
+    storageDisplay();
+  } catch(e) { /* keep the last successful reading; settings always reload */ }
+}
 function mediaBin() {
+  storageDisplay();
+  const signature=me.user+':'+project.id+':'+project.assets.map(a=>a.id+':'+a.size).join(',');
+  if(signature!==storageSignature) {
+    storageSignature=signature;
+    refreshStorage();
+  }
   $('#mediaCount').textContent = project.assets.length;
   for (const b of $$('[data-filter]')) b.classList.toggle('on', b.dataset.filter === filter);
   const list = $('#assets'), offset = list.scrollTop;
@@ -425,6 +453,7 @@ function timeline() {
     range.style.width = (100 * Math.min(S.duration, track() - S.cue)) / len + '%';
     $('#wave').append(range);
   }
+  captionTrack(len);
   $('#runtime').textContent = timecode(playingLength());
   moveNeedle();
 }
@@ -729,10 +758,20 @@ async function cloneProject(button) {
 }
 async function settings() {
   me = await api('/api/me');
+  storageDisplay();
   show(
     'Workspace',
     `<div class="row"><div class="avatar">${esc(me.user.slice(0, 1).toUpperCase())}</div><h3>${esc(me.user)}</h3><div class="spacer"></div>${action('logout', me.user === 'local' ? 'Switch account' : 'Sign out', 'LogOut', 'subtle')}</div>
- <p>${(me.used / 1048576).toFixed(1)} MB of ${me.limit / 1048576} MB · v${esc(me.version)}</p>
+ <div class="workspaceStorage stack">
+ <h3>Workspace media storage</h3>
+ <div class="row"><span>${storageFormat(me.used)} used of ${storageFormat(me.limit)}</span><div class="spacer"></div><span>${Math.round(me.used/me.limit*100)}%</span></div>
+ <div class="storageMeter ${me.used>=me.limit?'storageFull':''}"><b style="width:${Math.min(100,100*me.used/me.limit)}%"></b></div>
+ <p class="small">Applies to imported and generated media across all your projects. ${me.local?'Local quota · configurable with QBRIQ_QUOTA_MB.':'Per-account server quota.'}</p>
+ ${Number.isFinite(me.diskFree)?`<p>Physical disk: <strong>${storageFormat(me.diskFree)} free</strong> on the data volume.</p>`:''}
+ ${me.diskLow?'<p class="danger">Physical disk space is low. Free disk space before importing or rendering.</p>':''}
+ ${me.used>=me.limit?'<p class="danger">Workspace quota reached. Increase the local quota if disk space permits, or contact the server operator.</p>':''}
+ <p class="small">QBRIQ v${esc(me.version)}</p>
+ </div>
  <form id="keyForm" class="stack"><label>Meta Model API key · <span class="${me.hasKey ? 'accent' : 'faint'}">${me.hasKey ? 'Saved' : 'Not connected'}</span>
  <input type="password" id="key" required autocomplete="off" placeholder="${me.hasKey ? 'Replace your key' : 'Paste your key here'}"></label>
  <p>Encrypted on this server for your account. Only generated clips use your Meta billing. Editing and export run on this machine.</p>
@@ -960,6 +999,7 @@ async function uploadFiles(files, mode = null) {
     return ids;
   } finally {
     note.hidden = true;
+    refreshStorage();
   }
 }
 $('#upload').onchange = (e) => {

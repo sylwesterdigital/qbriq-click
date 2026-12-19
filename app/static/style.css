@@ -2298,3 +2298,58 @@ kbd {
   .finishGrid,.finishChecks { gap:10px 8px; }
   .finishChecks label { font-size:11px; }
 }
+
+/* Caption track follows timeline zoom and scroll; the CC toggle only affects preview. */
+#studio { --caption-row: 0px; }
+#studio.hasCaptionTrack { --caption-row: 36px; }
+#studio.hasCaptionTrack .trackNames,
+#studio.hasCaptionTrack #sequence {
+  grid-template-rows: var(--ruler) var(--shot) var(--sound) 29px;
+}
+#captionLane {
+  position: relative;
+  min-width: 0;
+  border-radius: 6px;
+  background: #242421;
+  overflow: hidden;
+}
+#captionLane[hidden], #captionTrackLabel[hidden] { display: none; }
+#captionTrackLabel .ccGlyph { color: #e5c47a; font-size: 10px; flex: none; }
+.captionEvent {
+  position: absolute;
+  top: 0; bottom: 0;
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: left;
+  min-width: 0;
+  padding: 0 6px;
+  border: 1px solid #c5a36075;
+  background: #514331;
+  color: #f0d8aa;
+  border-radius: 5px;
+  font-size: 11px;
+}
+.captionEvent.estimated { border-style: dashed; }
+.captionEvent:hover, .captionEvent:focus-visible { background: #705638; border-color: #f6ce7d; color: white; }
+.captionEmpty { height: 100%; width: 100%; justify-content: flex-start; padding: 0 8px; color: #a8a398; font-size: 11px; }
+.captionTimes { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+.storageInfo { flex: none; width: 100%; height: auto; display: grid; grid-template-columns: auto 1fr; gap: 4px 8px; text-align: left; padding: 8px 0 2px; font-size: 10px; color: var(--muted); }
+#storageAmount { text-align: right; font-variant-numeric: tabular-nums; }
+.storageMeter { display: block; height: 4px; background: #323338; border-radius: 3px; overflow: hidden; }
+.storageInfo .storageMeter { grid-column: 1/-1; }
+.storageMeter b { display: block; height: 100%; background: var(--lime); border-radius: 3px; }
+.storageWarning { color: #e6c381; }
+.storageWarning .storageMeter b { background: #e6c381; }
+.storageFull { color: #f58b83; }
+.storageFull .storageMeter b, .storageMeter.storageFull b { background: #f58b83; }
+.workspaceStorage { padding: 12px; border: var(--border); border-radius: 8px; gap: 8px; }
+.workspaceStorage h3 { margin: 0; }
+.workspaceStorage .storageMeter { height: 5px; }
+@media (min-width: 801px) {
+  #studio.hasCaptionTrack { grid-template-rows: 63px minmax(0,1fr) calc(var(--shot) + var(--sound) + var(--ruler) + var(--bar) + 34px + var(--caption-row)); }
+}
+@media (min-width: 801px) and (max-height: 850px) {
+  #studio.hasCaptionTrack { grid-template-rows: 55px minmax(0,1fr) calc(198px + var(--caption-row)); }
+}

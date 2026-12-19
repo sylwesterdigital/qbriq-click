@@ -159,9 +159,9 @@ class CloneTests(unittest.TestCase):
         for name in (" ", "x" * 91):
             self.assertEqual(self.duplicate(name).status_code, 400)
         self.assertEqual(self.duplicate(revision=1).status_code, 409)
-        with patch.object(studio, "LIMIT", self.c.get("/api/me").json["used"]):
+        with patch.object(self.store, "limit", self.c.get("/api/me").json["used"]):
             self.assertEqual(self.duplicate().status_code, 413)
-        with patch("studio.shutil.disk_usage") as usage:
+        with patch("model.shutil.disk_usage") as usage:
             usage.return_value.free = 0
             self.assertEqual(self.duplicate().status_code, 503)
         self.assertEqual(len(self.projects()), 1)

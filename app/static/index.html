@@ -21,7 +21,7 @@
     <div id="studio" hidden>
       <header>
         <button class="logo" data-act="projects" title="Project gallery">
-          <img src="/static/mark.svg" alt="" />qbriq<span>.click</span><small class="appVersion">v0.2.13</small>
+          <img src="/static/mark.svg" alt="" />qbriq<span>.click</span><small class="appVersion">v0.2.14</small>
         </button>
         <div class="divider"></div>
         <button data-act="projects" class="subtle projectNav"><i data-i="LayoutGrid"></i>Projects</button
@@ -59,6 +59,7 @@
         </div>
         <div id="assets"></div>
         <div id="uploadNote" hidden></div>
+        <button id="storageInfo" class="storageInfo" data-act="settings" title="Workspace storage"><span>Storage</span><span id="storageAmount"></span><span class="storageMeter"><b></b></span></button>
       </aside>
       <main id="view">
         <div class="bar">
@@ -267,12 +268,16 @@
             ><button id="songLabel" data-act="song">
               <i data-i="Music2"></i>Music<i data-i="Plus"></i>
             </button>
+            <button id="captionTrackLabel" data-act="addTimelineCaption" title="Add or edit caption at playhead" hidden>
+              <span class="ccGlyph">CC</span>Captions<i data-i="Plus"></i>
+            </button>
           </div>
           <div id="scroll">
             <div id="sequence">
               <div id="ruler"></div>
               <div id="clips"></div>
               <div id="wave"></div>
+              <div id="captionLane" hidden></div>
               <div id="needle"><b></b></div>
             </div>
           </div>

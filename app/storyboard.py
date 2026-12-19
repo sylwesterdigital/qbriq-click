@@ -2,11 +2,10 @@
 
 import json
 import math
-import shutil
 import time
 
 import media
-from model import LIMIT, Problem, check, dumps, media_add, normalize, number, record, uid
+from model import Problem, check, dumps, media_add, normalize, number, record, uid
 
 KINDS = ("caption", "align", "storyboard")
 MAX_CAPTIONS = 600
@@ -209,9 +208,8 @@ def image_step(client, worker, job, state, assets, tmp):
     ids = result["images"]
     index = len(ids)
     check(index < len(shots), "Storyboard has already completed.")
-    check(shutil.disk_usage(worker.store.root).free > 512 * 1024**2, "Server storage is low.")
     with worker.store.db() as db:
-        check(worker.store.used(db, job["owner"]) < LIMIT, "Workspace storage is full.")
+        worker.store.require_space(db, job["owner"])
     user_images = [i for i in state["refs"] if assets[i]["kind"] == "image"] if draft["refs"] else []
     handles = json.loads(job["files"] or "[]")
     worker.change(job["id"], status="preparing", message=f"Preparing image {index+1}/{len(shots)}")
@@ -231,7 +229,7 @@ def image_step(client, worker, job, state, assets, tmp):
     info.update(origin="storyboard", name=f"Storyboard {index+1:03d} · " + shots[index]["text"].replace("\n", " ")[:56])
     try:
         with worker.store.db(True) as db:
-            check(worker.store.used(db, job["owner"]) + info["size"] <= LIMIT, "Workspace storage is full.")
+            worker.store.require_space(db, job["owner"], info["size"])
             media_add(db, job["project"], info)
             ids.append(info["id"])
             done = len(ids) == len(shots)

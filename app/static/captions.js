@@ -121,3 +121,96 @@ function captionExportOption() {
   return `<label class="captionCheck exportCaptionOption"><input id="exportCaptions" type="checkbox" ${captionOptions().burnIn?'checked':''}>Burn in ${count} timed captions using the saved appearance</label>`;
 }
 Object.assign(handlers,{captions:toggleCaptions,captionSettings});
+
+// Caption events use the same timeline coordinates as video and music. Their
+// editing remains available when the on-video CC overlay has been switched off.
+function captionTrack(len) {
+  const laneEl=$('#captionLane'), label=$('#captionTrackLabel');
+  const saved=S.storyboard?.captions||[];
+  const shown=!!S.music.length||!!saved.length;
+  laneEl.hidden=label.hidden=!shown;
+  $('#studio').classList.toggle('hasCaptionTrack',shown);
+  if(!shown) { laneEl.replaceChildren(); return; }
+  if(saved.length&&!storyboardSourceMatches(S.storyboard.source)) {
+    laneEl.innerHTML='<button class="captionEmpty" data-act="storyboard">Soundtrack changed · review caption timing</button>';
+    return;
+  }
+  if(!saved.length) {
+    laneEl.innerHTML='<button class="captionEmpty" data-act="storyboard">Add or transcribe captions</button>';
+    return;
+  }
+  laneEl.innerHTML=saved.map((c,i)=>{
+    const description=storyboardTime(c.start)+'–'+storyboardTime(c.end)+'s · '+c.text;
+    return `<button class="captionEvent${c.estimated?' estimated':''}" style="left:${100*c.start/len}%;width:${100*(c.end-c.start)/len}%" data-act="editTimelineCaption" data-caption-index="${i}" title="${esc(description)}" aria-label="Edit caption: ${esc(description)}">${esc(c.text)}</button>`;
+  }).join('');
+}
+function addTimelineCaption() {
+  if(!S.music.length) return tell('Add a soundtrack before adding captions.');
+  const draft=storyboardDraft();
+  if(!storyboardSourceMatches(draft.source)) {
+    if(draft.captions.length) return storyboardPanel();
+    draft.source=storyboardSource();
+  }
+  const existing=captionAt(draft.captions,pos);
+  if(existing) return timelineCaptionEditor(draft.captions.indexOf(existing));
+  if(draft.captions.length>=600) return tell('Use up to 600 captions.');
+  const duration=storyboardLength(draft.source);
+  const start=Math.round(pos*1000)/1000;
+  const index=draft.captions.findIndex(c=>c.start>start);
+  const at=index<0?draft.captions.length:index;
+  const end=Math.min(duration,draft.captions[at]?.start??duration,start+3);
+  if(end-start<.0499) return tell('Move the playhead into a gap of at least 0.05 seconds.');
+  timelineCaptionEditor(at,{draft,row:{start,end,text:'',estimated:false}});
+}
+function timelineCaptionEditor(index, addition=null) {
+  const draft=addition?.draft||storyboardDraft();
+  if(!storyboardSourceMatches(draft.source)) return storyboardPanel();
+  const rows=draft.captions, row=addition?.row||rows[index];
+  if(!row) return;
+  const pid=project.id, previous=rows[index-1], next=rows[index+(addition?0:1)];
+  const earliest=previous?.end??0, latest=next?.start??storyboardLength(draft.source);
+  stop();
+  seek(row.start,false);
+  show(addition?'Add caption':'Edit caption',`<form id="timelineCaptionForm" class="stack">
+    <label>Caption text<textarea id="timelineCaptionText" maxlength="600" rows="4" required placeholder="Enter lyric or caption">${esc(row.text)}</textarea></label>
+    <div class="captionTimes">
+      <label>Start (seconds)<input id="timelineCaptionStart" type="number" step=".001" min="${earliest}" max="${latest}" value="${storyboardTime(row.start)}" required></label>
+      <label>End (seconds)<input id="timelineCaptionEnd" type="number" step=".001" min="${earliest}" max="${latest}" value="${storyboardTime(row.end)}" required></label>
+    </div>
+    <p class="small">${row.estimated?'Estimated timing · ':''}Edits update the captions and preview, not existing storyboard images.</p>
+    <div id="timelineCaptionError" class="small danger" role="alert" hidden></div>
+    <div class="actions">${addition?'':'<button type="button" class="subtle danger" id="deleteTimelineCaption">Delete</button>'}<div class="spacer"></div><button type="button" class="outline" data-act="close">Cancel</button><button type="submit" class="primary">Save caption</button></div>
+  </form>`);
+  const form=$('#timelineCaptionForm'), input=$('#timelineCaptionText'), error=$('#timelineCaptionError');
+  input.focus();
+  input.select();
+  function commit(label) {
+    if(project.id!==pid) return;
+    hide();
+    edit(label,()=>{ S.storyboard=draft; });
+    flush().catch(report);
+  }
+  form.onsubmit=e=>{
+    e.preventDefault();
+    const start=+$('#timelineCaptionStart').value, end=+$('#timelineCaptionEnd').value, text=input.value.trim();
+    if(!text||![start,end].every(Number.isFinite)||start<earliest-1e-6||end>latest+1e-6||end-start<.04999) {
+      error.textContent='Enter text and non-overlapping times at least 0.05 seconds apart.';
+      error.hidden=false; return;
+    }
+    const edited={start,end,text,estimated:row.estimated&&start===row.start&&end===row.end};
+    rows.splice(index,addition?0:1,edited);
+    commit(addition?'Added caption':'Edited caption');
+    seek(start,false);
+  };
+  form.onkeydown=e=> {
+    if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)) { e.preventDefault(); form.requestSubmit(); }
+  };
+  if(!addition) $('#deleteTimelineCaption').onclick=()=>{
+    rows.splice(index,1); commit('Deleted caption');
+    tell('Caption deleted · Undo to restore.');
+  };
+}
+Object.assign(handlers,{
+  addTimelineCaption,
+  editTimelineCaption:target=>timelineCaptionEditor(+target.dataset.captionIndex),
+});

@@ -1,6 +1,7 @@
 """One SQLite-backed background worker. A paid POST is never repeated automatically."""
 
 import base64
+import errno
 import fcntl
 import hashlib
 import json
@@ -17,7 +18,7 @@ import requests
 from cryptography.fernet import InvalidToken
 import media
 import storyboard
-from model import BASE, Store, ACTIVE, LIMIT, Problem, check, uid, dumps, record, mapping, media_add
+from model import BASE, Store, ACTIVE, Problem, check, uid, dumps, record, mapping, media_add
 
 API = "https://api.meta.ai/v1"
 POLL = 15
@@ -215,6 +216,9 @@ class Worker:
         state = json.loads(job["state"])
         secret = ""
         try:
+            if not job["remote"]:
+                with self.store.db() as db:
+                    self.store.require_space(db, job["owner"])
             with tempfile.TemporaryDirectory(dir=self.store.root) as folder:
                 tmp = Path(folder)
                 dest = tmp / "result.mp4"
@@ -313,6 +317,11 @@ class Worker:
                         return True
                     check(status == "completed", "Unexpected status from Meta. Check your dashboard.")
                     self.event(ident, "Meta rendering completed", "Downloading result")
+                    try:
+                        with self.store.db() as db:
+                            self.store.require_space(db, job["owner"])
+                    except Problem as exc:
+                        raise Problem(str(exc) + " Retrieve the generated video in Meta.", exc.status) from exc
                     self.change(ident, status="downloading", message="Saving video")
                     client.download(remote, dest)
                     self.event(ident, "Result downloaded", f"{dest.stat().st_size / 1048576:.1f} MiB")
@@ -324,10 +333,10 @@ class Worker:
                 info.update(origin=job["kind"], name=name)
                 try:
                     with self.store.db(True) as db:
-                        check(
-                            self.store.used(db, job["owner"]) + info["size"] <= LIMIT,
-                            "Storage full. If generated, retrieve the original in Meta.",
-                        )
+                        try:
+                            self.store.require_space(db, job["owner"], info["size"])
+                        except Problem as exc:
+                            raise Problem(str(exc) + (" Retrieve the generated video in Meta." if job["remote"] else ""), exc.status) from exc
                         media_add(db, job["project"], info)
                         db.execute(
                             "UPDATE jobs SET status='completed',output=?,updated=?,message='Ready' WHERE id=?",
@@ -361,6 +370,13 @@ class Worker:
             error = str(e)
         except InvalidToken:
             error = "Key could not be decrypted. Re-enter it in Settings."
+        except OSError as e:
+            if e.errno in (errno.ENOSPC, errno.EDQUOT):
+                error = "Physical disk or filesystem quota exhausted while saving media."
+            else:
+                error = "Filesystem operation failed. Check Studio logs."
+            if job["remote"]:
+                error += " Retrieve the generated video in Meta."
         except Exception as e:
             logging.error("Worker failure %s in %s", type(e).__name__, ident)
             error = "Could not complete this job. Check available storage and Meta activity before retrying."

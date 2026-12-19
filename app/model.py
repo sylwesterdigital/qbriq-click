@@ -18,7 +18,10 @@ from media import SIZES, RATES, soundtrack
 BASE = Path(__file__).resolve().parent
 VERSION = json.loads((BASE / "version.json").read_text())["version"]
 ACTIVE = "('waiting','preparing','submitting','queued','in_progress','downloading','rendering')"
-LIMIT = int(os.getenv("QBRIQ_QUOTA_MB", "2048")) * 1024 * 1024
+DISK_RESERVE = 512 * 1024**2
+
+def storage_size(n):
+    return f"{n / 1024**3:.2f} GiB"
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users(
  id TEXT PRIMARY KEY, login TEXT UNIQUE NOT NULL, password TEXT, token BLOB, created REAL);
@@ -311,7 +314,11 @@ def quote(state, assets):
 
 
 class Store:
-    def __init__(self, root):
+    def __init__(self, root, public=None):
+        self.public = (os.getenv("QBRIQ_PUBLIC") == "1") if public is None else public
+        self.limit = int(os.getenv("QBRIQ_QUOTA_MB", "2048" if self.public else "20480")) * 1024**2
+        if self.limit <= 0:
+            raise ValueError("QBRIQ_QUOTA_MB must be positive")
         self.root = Path(root).expanduser().resolve()
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.files = self.root / "media"
@@ -404,6 +411,27 @@ class Store:
             FROM media m JOIN projects p ON p.id=m.project WHERE p.owner=?""",
             (owner,),
         ).fetchone()[0]
+
+    def storage(self, db, owner):
+        used = self.used(db, owner)
+        free = shutil.disk_usage(self.root).free
+        return dict(used=used, limit=self.limit, diskLow=free <= DISK_RESERVE,
+                    diskReserve=DISK_RESERVE, **({} if self.public else {"diskFree": free}))
+
+    def require_disk(self, extra=0):
+        free = shutil.disk_usage(self.root).free
+        detail = "" if self.public else f" ({storage_size(free)} available on the data volume)"
+        check(free > DISK_RESERVE + extra,
+              "Physical disk space is too low" + detail + ". Free disk space before importing or rendering.", 503)
+
+    def require_space(self, db, owner, additional=None):
+        used = self.used(db, owner)
+        allowed = used < self.limit if additional is None else used + additional <= self.limit
+        detail = "" if additional is None else f" Requested: {storage_size(additional)}."
+        remedy = " Contact the operator for additional storage." if self.public else " Increase QBRIQ_QUOTA_MB if disk space permits."
+        check(allowed, f"Workspace media quota exceeded: {storage_size(used)} used of {storage_size(self.limit)}."
+              + detail + remedy, 413)
+        self.require_disk()
 
     @contextmanager
     def copy_media(self, assets):
