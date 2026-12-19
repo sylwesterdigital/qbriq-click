@@ -1,10 +1,14 @@
-# qbriq.click · v0.2.12
+# qbriq.click · v0.2.13
 
 A single-page music video studio for macOS and Ubuntu. Flask serves the editor and private media. SQLite keeps accounts, edits, prompts, references and render jobs. A separate worker talks to Meta and renders local MP4s with FFmpeg. Frontend libraries, fonts and the sample project ship with the release.
 
-## Updating to v0.2.12
+## Updating to v0.2.13
 
-When the project shows **Saved** and current renders have finished, put the intact `QBRIQ_CLICK_RELEASE_v0.2.12.zip` in `updates/`. The existing watcher picks it up. Refresh Studio after the local service restarts and check the version beside the logo. The watcher stays at v0.1.6.
+When the project shows **Saved** and current renders have finished, put the intact `QBRIQ_CLICK_RELEASE_v0.2.13.zip` in `updates/`. The existing watcher picks it up. Refresh Studio after the local service restarts and check the version beside the logo. The watcher stays at v0.1.6.
+
+### Media panel
+
+The thumbnail grid keeps its aspect ratio and column sizing even with large storyboard batches. The media list scrolls inside its panel, while the header, filters and Import button remain fixed. The scroll position is retained when the Media list repaints. Switching projects or filters starts at the top.
 
 ### Creative MP4 exports
 
@@ -107,7 +111,7 @@ brew install python@3.12 ffmpeg
 Start in the root of the existing `qbriq-click` clone. Save the original ZIP in `updates/`. Keep its exact filename. Some browsers unpack downloads automatically. If that happens, save the intact ZIP again. The first release includes the watcher.
 
 ```bash
-unzip -p updates/QBRIQ_CLICK_RELEASE_v0.2.12.zip watch-updates.sh > watch-updates.sh
+unzip -p updates/QBRIQ_CLICK_RELEASE_v0.2.13.zip watch-updates.sh > watch-updates.sh
 chmod +x watch-updates.sh
 ./watch-updates.sh --serve
 ```
@@ -205,4 +209,4 @@ Edit a separate working copy for new releases. Bump `app/version.json`. For watc
 
 ### Optional browser regression
 
-The slip, duplicate project, timeline reference, lyrics storyboard, caption overlay and creative export tests run against temporary projects on loopback. With Playwright for Python and Chromium installed in a development environment, run `python -m unittest discover -s tests -p 'browser_*.py' -v` from `app/`. Set `QBRIQ_TEST_CHROMIUM` to use a specific Chromium binary. These optional tests add no dependencies to the watcher or server.
+The slip, duplicate project, timeline reference, lyrics storyboard, caption overlay, creative export and media grid tests run against temporary projects on loopback. With Playwright for Python and Chromium installed in a development environment, run `python -m unittest discover -s tests -p 'browser_*.py' -v` from `app/`. Set `QBRIQ_TEST_CHROMIUM` to use a specific Chromium binary. These optional tests add no dependencies to the watcher or server.

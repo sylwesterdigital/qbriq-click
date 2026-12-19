@@ -179,7 +179,7 @@ async function openProject(id, resume = false) {
   if (project) await flush();
   const next = await api('/api/projects/' + id);
   const view = resume && {
-    lane, selected, pos, zoom, scroll: $('#scroll').scrollLeft,
+    lane, selected, pos, zoom, scroll: $('#scroll').scrollLeft, mediaScroll: $('#assets').scrollTop,
     multiClips: new Set(multiClips), selectionAnchor,
   };
   stop();
@@ -205,6 +205,7 @@ async function openProject(id, resume = false) {
   saved('Saved');
   paint();
   $('#scroll').scrollLeft = view ? view.scroll : 0;
+  $('#assets').scrollTop = view ? view.mediaScroll : 0;
   if (activeJob()) planPoll();
 }
 function saved(msg) {
@@ -332,7 +333,8 @@ function tile(a) {
 function mediaBin() {
   $('#mediaCount').textContent = project.assets.length;
   for (const b of $$('[data-filter]')) b.classList.toggle('on', b.dataset.filter === filter);
-  $('#assets').innerHTML =
+  const list = $('#assets'), offset = list.scrollTop;
+  list.innerHTML =
     project.assets
       .filter((a) => filter === 'all' || a.kind === filter)
       .map(
@@ -341,6 +343,7 @@ function mediaBin() {
       )
       .join('') +
     `<button class="drop" data-act="import">${icon('CloudUpload')}Drop files or import</button>`;
+  list.scrollTop = offset;
 }
 function tags() {
   const count = { image: 0, audio: 0, video: 0 };
