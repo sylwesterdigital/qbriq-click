@@ -30,7 +30,7 @@
     "app/static/index.html": "c68cdf8a7f2036bcc01529da3c4fa074298ec8e1e09a373f669bd596eb086407",
     "app/static/mark.svg": "da49551824ccc6ed02baeab040d4f89a91a950b18a4b2756966ef8e47fd5dec7",
     "app/static/storyboard.js": "0a6422d1694eeaeb1da71f4cb08af2ae0471df7fb9341cac7f75439f82b15292",
-    "app/static/studio.js": "4e1993b111c70cbcb1bd433455376aeca55aeebaba35d65ca5dbe1d59d2ff782",
+    "app/static/studio.js": "6d827ce0029b7471600005e90740b56c5789c4691088f8043f290743aab01700",
     "app/static/style.css": "81b8bdd3918b4221d5d0a9cf1425e142c754384aeb6abaa523831b6285b1e430",
     "app/static/three.core.js": "613e370f76638fdef83926642bf256dc9615684922de1ce1f63a8583e5d78578",
     "app/static/three.module.js": "104f56145899722094556490d787aae0617cc2fc3382f31df02d724ea1aee341",
@@ -61,11 +61,11 @@
     "app/tests/test_timeline_reference.py": "f76d263fd32bdb97c33a6c09b16eaa43c09ae7b11793c825af3e760079d8bcf0",
     "app/tests/test_xai_storyboard.py": "fc8451c77671b551ede869aa0c4bd24fecc56c196bc09b4b53223885c5152fda",
     "app/tools/build_release.py": "432f850967bded2d4c78b904003926908c5b2294c720793789981956b46c16d4",
-    "app/version.json": "43e41f594938a7fd71d45c1a938b583d0c07a55c9cb09f6c34f18a78fe4db62d",
+    "app/version.json": "e88c581cd6cdd8895b99f3483fa48a07ae248941eb68c957359533674fdcf0c1",
     "app/worker.py": "8eabc807f93c8a72ca606ed5e48b7d0aa7d1a8c155c92332bb8d71722532779f",
     "app/xai.py": "889ee370d0bba72898bdc8905acfbff88a90a0cdebce2c2571c774644d96ae3d",
     "watch-updates.sh": "a0480e89d2eff40fe793ed9b027d30cf5f6ea5e99df59174f5df8e265142bfb8"
   },
-  "version": "0.2.24",
+  "version": "0.2.25",
   "watcher": "0.1.6"
 }

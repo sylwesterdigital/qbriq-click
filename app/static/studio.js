@@ -1130,20 +1130,28 @@ async function historyPanel(before) {
         : ''),
   );
 }
+function jobModelLabel(job) {
+  if (!job) return '';
+  if (job.kind === 'storyboard') return job.model ? (storyModels[job.model] || job.model) : 'Storyboard';
+  if (job.kind === 'muse') return 'Muse Video 2 · Meta';
+  if (job.kind === 'align') return 'Muse Spark · Meta';
+  if (job.kind === 'caption') return 'Muse Voice · Meta';
+  return '';
+}
 function jobsUI() {
   const running = activeJob(),
     latest = project.jobs[0];
   $('#progress').hidden = !running;
   if (running)
     $('#progress').innerHTML =
-      icon('LoaderCircle', 'spin') + esc(running.message || 'Waiting for worker');
+      icon('LoaderCircle', 'spin') + esc([jobModelLabel(running), running.message || 'Waiting for worker'].filter(Boolean).join(' · '));
   $('#jobLink').hidden = !latest;
   if (latest)
     $('#jobLink').innerHTML =
       icon(
         running ? 'LoaderCircle' : latest.status === 'completed' ? 'Check' : 'TriangleAlert',
         running ? 'spin' : '',
-      ) + esc(running ? 'Processing' : latest.status === 'completed' ? 'Results' : 'Job failed');
+      ) + esc([jobModelLabel(latest), running ? 'Processing' : latest.status === 'completed' ? 'Results' : 'Job failed'].filter(Boolean).join(' · '));
   $('#make').disabled = !!running;
 }
 function exportRecoveryActions(j) {
@@ -1162,7 +1170,7 @@ function jobPanel() {
           j,
         ) => `<div class="event"><div class="row">${j.output ? `<img src="${file(j.output, true)}" alt="">` : ''}<h3>${esc(storyboardJobName(j))}</h3><div class="spacer"></div><small>${when(j.created)}</small></div>
  ${j.kind === 'muse' ? `<p>${esc(j.prompt)}</p>` : ''}
- <div class="${j.status === 'failed' ? 'err' : 'accent'}">${esc(j.kind==='export'&&j.message==='Storage full. If generated, retrieve the original in Meta.'?'Previous export could not be saved because the workspace quota was exceeded. Retry the original export.':j.message || j.status)}</div>
+ ${jobModelLabel(j) ? `<small>${esc(jobModelLabel(j))}</small>` : ''}<div class="${j.status === 'failed' ? 'err' : 'accent'}">${esc(j.kind==='export'&&j.message==='Storage full. If generated, retrieve the original in Meta.'?'Previous export could not be saved because the workspace quota was exceeded. Retry the original export.':j.message || j.status)}</div>
  ${j.remote ? `<small>${esc(j.remote)}</small>` : ''}
  ${storyboardKinds.includes(j.kind) ? `<div class="actions"><button class="outline" data-act="storyboardJob" data-job="${j.id}">${j.kind==='storyboard'?'Open storyboard':'Review captions'}</button></div>` : j.output ? `<div class="actions"><button data-item="${j.output}" class="outline">Preview</button>${download(j.output)}</div>` : exportRecoveryActions(j)}</div>`,
       )
