@@ -1,0 +1,476 @@
+// REDLINE timeline renderer, adapted from the supplied Slit-scan Vandalizer.
+// C++17, compiled locally only for temporal/reference exports. No shell or network.
+// The editor owns source order, in/out points, audio and captions.
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <complex>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <random>
+#include <stdexcept>
+#include <string>
+#include <vector>
+using namespace std;
+using Byte=unsigned char;
+using Frame=vector<Byte>;
+constexpr int FPS=24,RATE=48000,STEP=RATE/FPS,FFT=2048;
+constexpr double PI=3.14159265358979323846;
+static double sat(double x){return clamp(x,0.,1.);}
+static int clip(int x,int hi=255){return clamp(x,0,hi);}
+[[noreturn]] static void fail(const string& s){throw runtime_error(s);}
+
+struct Random {
+    mt19937 eng;
+    explicit Random(uint32_t s) : eng(s) {}
+    double unit() { return double(eng())*(1./4294967296.); }
+    int pick(int count) { return int(unit()*count); }
+    double range(double a,double b) { return a+(b-a)*unit(); }
+    bool chance(double p) { return unit()<p; }
+    template<class V> void mix(V& v) {
+        for(int i=int(v.size())-1;i>0;--i) swap(v[i],v[pick(i+1)]);
+    }
+};
+
+using Bin=complex<double>;
+struct Spectrum {
+    array<int,FFT> rev{};
+    array<double,FFT> win{};
+    array<Bin,FFT/2> root{};
+    array<Bin,FFT> x{};
+    Spectrum() {
+        for(int i=0;i<FFT;i++) {
+            for(int bit=1;bit<FFT;bit*=2) rev[i]=2*rev[i]+int((i&bit)!=0);
+            win[i]=(0.5-0.5*cos(2*PI*i/FFT))/FFT;
+            if(i<FFT/2) root[i]=polar(1.,-2*PI*i/FFT);
+        }
+    }
+    void compute(const float* audio) {
+        for(int i=0;i<FFT;i++) {
+            double l=audio[2*i], r=audio[2*i+1];
+            x[rev[i]]=Bin(l+r,l-r)*win[i];
+        }
+        for(int width=2;width<=FFT;width*=2) {
+            for(int base=0;base<FFT;base+=width) {
+                for(int j=0;j<width/2;j++) {
+                    Bin a=x[base+j], b=x[base+j+width/2]*root[j*(FFT/width)];
+                    x[base+j]=a+b;
+                    x[base+j+width/2]=a-b;
+                }
+            }
+        }
+    }
+};
+struct Feature {
+    double loud=0, bass=0, voice=0, top=0, flux=0;
+    double hit=0, kick=0, drive=0, crackle=0;
+    bool peak=false;
+    int flash=0;
+};
+
+static vector<Feature> analyse(const string& pcm,int frames) {
+    ifstream f(pcm,ios::binary);
+    vector<Feature> a(frames);
+    Spectrum fft;
+    array<double,FFT/2> previous{};
+    array<float,2*FFT> audio{};
+    constexpr int margin=(FFT-STEP)/2;
+    f.read((char*)(audio.data()+2*margin),2*(FFT-margin)*sizeof(float));
+    for(int t=0;t<frames;t++) {
+        Feature& v=a[t];
+        if(t) {
+            memmove(audio.data(),audio.data()+2*STEP,2*(FFT-STEP)*sizeof(float));
+            float* tail=audio.data()+2*(FFT-STEP);
+            fill(tail,tail+2*STEP,0.f);
+            f.read((char*)tail,2*STEP*sizeof(float));
+        }
+        fft.compute(audio.data());
+        for(int j=2*margin;j<2*(margin+STEP);j++) v.loud+=audio[j]*audio[j];
+        v.loud=sqrt(v.loud/(2*STEP));
+        for(int k=1;k<FFT/2;k++) {
+            double hz=double(k)*RATE/FFT;
+            if(hz>16000) break;
+            auto mirror=conj(fft.x[FFT-k]);
+            double mid=0.25*norm(fft.x[k]+mirror);
+            double side=0.25*norm(fft.x[k]-mirror);
+            double power=mid+side;
+            if(hz<165) v.bass+=power;
+            // A centre-weighted vocal presence estimate, not stem isolation.
+            if(hz>=245 && hz<=3700) v.voice+=max(0.1*mid,mid-0.65*side);
+            if(hz>4400) v.top+=power;
+            double magnitude=log1p(260*sqrt(power));
+            v.flux+=max(0.,magnitude-previous[k]);
+            previous[k]=magnitude;
+        }
+        v.bass=sqrt(v.bass); v.voice=sqrt(v.voice); v.top=sqrt(v.top);
+    }
+    // Percentiles keep a single hot transient from flattening the whole mix.
+    auto normalise=[&](double Feature::*field,bool onset=false) {
+        vector<double> levels;
+        for(auto& v:a) {
+            if(!onset) v.*field=20*log10(1.e-6+v.*field);
+            levels.push_back(v.*field);
+        }
+        sort(levels.begin(),levels.end());
+        double low=levels[size_t(frames*(onset?0.48:0.12))];
+        double high=levels[size_t(frames*0.975)];
+        if(onset) high=max(high,low+0.015);
+        else {
+            high=max(-64.,high);
+            low=clamp(low,high-29.,high-8.);
+        }
+        for(auto& v:a) v.*field=sat((v.*field-low)/(high-low));
+    };
+    normalise(&Feature::loud); normalise(&Feature::bass);
+    normalise(&Feature::voice); normalise(&Feature::top);
+    normalise(&Feature::flux,true);
+    double push=0, rumble=0, ticks=0;
+    for(int t=0;t<frames;t++) {
+        Feature& v=a[t];
+        const Feature& p=a[max(0,t-2)];
+        double attack=max(0.,v.bass-p.bass);
+        v.hit=sat(.77*v.flux+.68*attack+.35*max(0.,v.loud-p.loud)
+                  +.26*max(0.,v.voice-p.voice)+.12*max(0.,v.top-p.top));
+        v.kick=rumble=max(.70*rumble,sat(attack*1.26+.24*v.bass+.30*v.hit*v.bass));
+        v.crackle=ticks=max(.57*ticks,sat(.48*v.top+.68*v.hit));
+        double power=sat(.40*v.loud+.22*v.bass+.20*v.voice+.18*v.top+.22*v.hit);
+        v.drive=push=t?(.80*push+.20*power):power;
+    }
+    for(int t=1;t<frames-1;t++)
+        a[t].peak=a[t].hit>=.54 && a[t].hit>a[t-1].hit && a[t].hit>=a[t+1].hit;
+    return a;
+}
+
+struct Colour { int r,g,b; };
+struct Grade {
+    array<Colour,256> lut{};
+    double black=0,white=255;
+    void meter(const Frame& f) {
+        array<int,256> hist{};
+        int count=0;
+        for(size_t i=0;i<f.size();i+=71) { hist[f[i]]++; count++; }
+        int lo=0,hi=255,n=0;
+        while(lo<255 && n+hist[lo]<count*.055) n+=hist[lo++];
+        n=0;
+        while(hi>0 && n+hist[hi]<count*.973) n+=hist[hi--];
+        black=min(93.,.58*lo+6.);
+        white=max(black+83.,.62*hi+84.);
+    }
+    void build(int style,const Feature& v) {
+        // Carbon, vermilion, cold CRT and hard silver. Voice presence opens
+        // the red exposure. Loudness pushes the print contrast.
+        double gain=.88+.21*v.loud+.14*v.voice+.10*v.hit;
+        double contrast=1.03+.24*v.drive;
+        auto byte=[](double d){ return clip(int(255*d+.5)); };
+        for(int i=0;i<256;i++) {
+            double q=sat((((i-black)/(white-black))-.39)*contrast+.39);
+            double x=sat(q*gain);
+            double r,g,b;
+            if(style==0) {
+                r=x*(1.27+.35*v.voice)+.008;
+                g=.048*x+1.19*pow(x,3.0);
+                b=.034+.08*x+.79*pow(x,3.5);
+            } else if(style==1) {
+                r=.012+x*(1.42+.43*v.voice);
+                g=.012*x+.40*pow(x,6.0);
+                b=.013+.045*x+.12*pow(x,4.);
+            } else if(style==2) {
+                r=.87*x+.15*x*x*x+v.voice*.09*x;
+                g=1.01*x+.011;
+                b=.048+.965*x;
+            } else {
+                r=.017+1.10*x; g=.008+1.02*x; b=.026+.86*x;
+            }
+            if(v.flash==1) { // blown-out photographic negative
+                double neg=1.-q;
+                r=.40+neg*1.32; g=.08+neg*1.06; b=neg*.89;
+            } else if(v.flash==2) {
+                r=.38+1.8*x; g=x*.77; b=x*.56;
+            } else if(v.flash<0) { r*=.065; g*=.04; b*=.045; }
+            lut[i]={byte(r),byte(g),byte(b)};
+        }
+    }
+};
+
+static inline uint32_t grainStep(uint32_t& x) {
+    x^=x<<13; x^=x>>17; x^=x<<5;
+    return x;
+}
+
+// Micro-edits work WITHIN the selected timeline shot, never shuffle the reel.
+struct Edit {
+    int start,len,palette;
+    string scan;
+    double phase,waves,zoom;
+    bool reverse;
+};
+static vector<Edit> edits(const vector<Feature>& sound,uint32_t seed,double strength,
+                          bool reference,bool colour,bool drift,string scan,double rate) {
+    Random r(seed^0x94d049bbU);
+    vector<Edit> out;
+    const array<string,5> shapes={"rows","columns","wave","radial","fluid"};
+    int n=int(sound.size());
+    for(int t=0;t<n;) {
+        double power=sat(sound[t].drive*.91+sound[t].hit*.23);
+        int count=reference? clamp(int(lround((17.-11.*power)*r.range(.68,1.4)/max(.6,strength))),4,24): min(24,n-t);
+        // Prefer the nearest real audio onset while leaving room for readable motion.
+        if(reference) {
+            double best=.49; int chosen=count;
+            for(int j=max(4,count-3);j<=count+3 && t+j<n;j++)
+                if(sound[t+j].peak && sound[t+j].hit-.055*abs(j-count)>best) {
+                    best=sound[t+j].hit-.055*abs(j-count); chosen=j;
+                }
+            count=chosen;
+        }
+        count=min(count,n-t);
+        int palette=colour?(out.empty()?0:(r.chance(.62)?r.pick(2):2+r.pick(2))):0;
+        if(colour && sound[t].peak) palette=1;
+        // All five shapes can appear in Auto, including the original fluid map.
+        string shape=scan=="off"||!r.chance(rate)?"off":scan=="auto"?shapes[(out.size()+seed%5)%5]:scan;
+        out.push_back({t,count,palette,shape,r.range(0.,2.*PI),r.range(1.02,1.85),
+                       reference&&drift?r.range(.015,.12)*strength:0.,r.chance(.5)});
+        t+=count;
+    }
+    return out;
+}
+
+// Fractional centred sampling for micro-edits. No x/y oscillators, random
+// camera translation or stretched aspect ratios. Original static shots also
+// acquire real temporal variation for the slit-scan, not just copied bands.
+static void reframe(Frame& frame,int w,int h,double zoom) {
+    if(zoom<=.0001) return;
+    Frame from=frame;
+    vector<int> xs(w),xa(w);
+    double factor=1./(1.+zoom);
+    for(int x=0;x<w;x++){
+        double u=(w-1)*.5+(x-(w-1)*.5)*factor;
+        xs[x]=int(u);xa[x]=int((u-xs[x])*256+.5);
+    }
+    for(int y=0;y<h;y++){
+        double v=(h-1)*.5+(y-(h-1)*.5)*factor;
+        int y0=int(v),y1=min(y0+1,h-1),b=int((v-y0)*256+.5);
+        const Byte *a0=from.data()+size_t(y0)*w*3,*a1=from.data()+size_t(y1)*w*3;
+        Byte* dest=frame.data()+size_t(y)*w*3;
+        for(int x=0;x<w;x++){
+            int x0=xs[x]*3,x1=min(xs[x]+1,w-1)*3,a=xa[x];
+            for(int c=0;c<3;c++){
+                int p=a0[x0+c]*(256-a)+a0[x1+c]*a;
+                int q=a1[x0+c]*(256-a)+a1[x1+c]*a;
+                *dest++=Byte((p*(256-b)+q*b+32768)>>16);
+            }
+        }
+    }
+}
+
+struct Tap {
+    const Byte* a; const Byte* b; int alpha;
+    Byte sample(size_t i) const {return Byte((a[i]*(256-alpha)+b[i]*alpha+128)>>8);}
+};
+
+// Faithful row/column, wave, radial and fluid time maps. Every pixel keeps
+// its spatial position and chooses a fractional temporal sample in the reel.
+struct Scanner {
+    static constexpr int RINGS=2048;
+    int w,h,depth;
+    Frame out;
+    vector<Tap> taps;
+    vector<uint16_t> radius;
+    Scanner(int width,int height,int spread):w(width),h(height),depth(spread),
+       out(size_t(w)*h*3),taps(max({RINGS+1,w,h})){}
+    const Frame& apply(const deque<Frame>& cache,int first,int t,int total,
+                       const Feature& sound,const Edit& edit) {
+        if(edit.scan=="off"||cache.size()==1) return cache[t-first];
+        const double amount=sat(.53+.26*sound.kick+.16*sound.voice+.13*sound.drive);
+        double span=min(double(total-1),depth*amount),start=t-.5*span;
+        auto tap=[&](double u)->Tap{
+            if(edit.reverse)u=1.-u;
+            double time=clamp(start+span*u,double(first),double(first+int(cache.size())-1));
+            int a=int(time),b=min(a+1,first+int(cache.size())-1);
+            return {cache[a-first].data(),cache[b-first].data(),int((time-a)*256.+.5)};
+        };
+        auto pixel=[&](size_t pos,const Tap& p){
+            pos*=3;out[pos]=p.sample(pos);out[pos+1]=p.sample(pos+1);out[pos+2]=p.sample(pos+2);
+        };
+        if(edit.scan=="columns"){
+            for(int x=0;x<w;x++)taps[x]=tap(double(x)/(w-1));
+            for(int y=0;y<h;y++)for(int x=0;x<w;x++)pixel(size_t(y)*w+x,taps[x]);
+        }else if(edit.scan=="radial"){
+            if(radius.empty()){
+                radius.resize(size_t(w)*h);
+                double cx=(w-1)*.5,cy=(h-1)*.5,scale=RINGS/hypot(cx,cy);
+                for(int y=0;y<h;y++)for(int x=0;x<w;x++)
+                    radius[size_t(y)*w+x]=uint16_t(clip(int(hypot(x-cx,y-cy)*scale+.5),RINGS));
+            }
+            for(int k=0;k<=RINGS;k++)taps[k]=tap(double(k)/RINGS);
+            for(size_t i=0;i<radius.size();i++)pixel(i,taps[radius[i]]);
+        }else if(edit.scan=="fluid"){
+            double phase=edit.phase+.055*(t-edit.start);
+            vector<double> xx(w),yy(h),sx(w),cx(w),sy(h),cy(h);
+            for(int x=0;x<w;x++){
+                double u=double(x)/(w-1);
+                xx[x]=.25*sin(2*PI*1.15*u+phase*.73)+.12*sin(2*PI*2.35*u-phase*.41);
+                sx[x]=sin(2*PI*u);cx[x]=cos(2*PI*u);
+            }
+            for(int y=0;y<h;y++){
+                double v=double(y)/(h-1);
+                yy[y]=.25*sin(2*PI*1.3*v-phase)+.12*sin(2*PI*2.1*v+phase*.61);
+                sy[y]=sin(2*PI*v+phase*.34);cy[y]=cos(2*PI*v+phase*.34);
+            }
+            for(int k=0;k<=RINGS;k++)taps[k]=tap(double(k)/RINGS);
+            for(int y=0;y<h;y++)for(int x=0;x<w;x++){
+                int k=clip(int(sat(.5+xx[x]+yy[y]+.09*(sx[x]*cy[y]+cx[x]*sy[y]))*RINGS+.5),RINGS);
+                pixel(size_t(y)*w+x,taps[k]);
+            }
+        }else{
+            double phase=edit.phase+.105*(t-edit.start)+.24*sound.voice;
+            for(int y=0;y<h;y++){
+                double u=double(y)/(h-1);
+                if(edit.scan=="wave")u=.5+.5*sin(2*PI*edit.waves*u+phase);
+                Tap line=tap(u);
+                for(int x=0;x<w;x++)pixel(size_t(y)*w+x,line);
+            }
+        }
+        return out;
+    }
+};
+
+static int luma(const Byte* p){return (54*p[0]+183*p[1]+19*p[2]+128)>>8;}
+
+// Original carbon/vermilion/cold CRT/hard silver LUT, metered on each
+// micro-edit. The optional Matrix/Cyberpunk finish is applied by FFmpeg later.
+static void printGrade(Frame& f,Grade& grade,const Feature& sound,int palette,bool meter){
+    if(meter){
+        Frame gray(f.size()/3);
+        for(size_t i=0;i<gray.size();i++)gray[i]=Byte(luma(f.data()+3*i));
+        grade.meter(gray);
+    }
+    grade.build(palette,sound);
+    for(size_t i=0;i<f.size();i+=3){
+        Colour c=grade.lut[luma(f.data()+i)];
+        f[i]=Byte(c.r);f[i+1]=Byte(c.g);f[i+2]=Byte(c.b);
+    }
+}
+
+// Original procedural Vandalizer: local strips and macroblocks, temporal
+// ghosts, RGB displacement, scanline roll, phosphor grain. Never corrupt
+// compressed packets, add hard flashes, or translate the whole frame.
+static void vandalize(Frame& f,const Frame& previous,int w,int h,int t,
+                       const Feature& v,double strength,uint32_t seed){
+    Random r(seed^(0x9e3779b9U*(uint32_t(t)+1U)));
+    double k=min(1.8,max(.1,strength)),energy=sat(.7*v.hit+.35*v.drive);
+    double crackle=v.crackle*k;
+    // Even on a quiet soundtrack, occasional tears and fine CRT texture remain.
+    bool burst=r.chance(min(.95,.25*(.65+1.5*energy)*k));
+    if(burst){
+        Frame original=f;
+        int bands=1+int(k*5),shiftMax=max(2,int(w*.035*k));
+        for(int b=0;b<bands;b++){
+            int y0=r.pick(h),len=min(h-y0,2+r.pick(max(2,int(h*.048*k))));
+            int dx=r.pick(2*shiftMax+1)-shiftMax;
+            int dy=r.pick(max(2,int(h*.032*k)))-int(h*.016*k);
+            bool blocky=r.chance(.35),ghost=!previous.empty()&&r.chance(.5);
+            int block=max(2,int(w*.012*k));
+            for(int y=y0;y<y0+len;y++)for(int x=0;x<w;x++){
+                int sx=(x+dx%w+w)%w,sy=clip(y+dy,h-1);
+                if(blocky)sx=(sx/block)*block;
+                size_t dst=(size_t(y)*w+x)*3,src=(size_t(sy)*w+sx)*3;
+                for(int c=0;c<3;c++)f[dst+c]=ghost?Byte((original[src+c]+2*previous[src+c])/3):original[src+c];
+            }
+        }
+        int y0=r.pick(h),len=min(h-y0,max(2,int(h*.09*k))),shift=max(1,r.pick(shiftMax)+1);
+        for(int y=y0;y<y0+len;y++)for(int x=0;x<w;x++){
+            size_t i=(size_t(y)*w+x)*3;
+            f[i]=original[(size_t(y)*w+(x+shift)%w)*3];
+            f[i+2]=original[(size_t(y)*w+(x+w-shift%w)%w)*3+2];
+        }
+    }
+    // Fine dark scanlines and a moving local analog tracking band. No
+    // full-screen luminance pulses or global geometric motion.
+    int period=max(2,int(lround(h/270.)));
+    uint32_t noise=(uint32_t(r.eng())|1U);
+    double roll=fmod(.27+t*.0116,1.1)-.05;
+    int grit=int(3+5*v.top+3*crackle);
+    for(int y=0;y<h;y++){
+        double yn=double(y)/(h-1),tracking=sat(1.-abs(yn-roll)/.026);
+        int line=256-int((y%period==0?18.:0.)*min(k,1.5))+int(7*tracking);
+        for(int x=0;x<w;x++){
+            size_t i=(size_t(y)*w+x)*3;
+            uint32_t bits=grainStep(noise);
+            int speck=(int((bits>>24)+(bits&255))-255)*grit/255;
+            for(int c=0;c<3;c++)f[i+c]=Byte(clip((f[i+c]*line>>8)+speck));
+        }
+    }
+}
+
+static vector<Feature> readFeatures(const string& path,int start,int count){
+    ifstream f(path);if(!f)fail("Missing soundtrack analysis");
+    vector<Feature> a(count);Feature v;
+    for(int i=0;i<start+count;i++){
+        int peak;
+        if(!(f>>v.loud>>v.bass>>v.voice>>v.top>>v.flux>>v.hit>>v.kick>>v.drive>>v.crackle>>peak))
+            fail("Incomplete soundtrack analysis");
+        v.peak=peak;
+        if(i>=start)a[i-start]=v;
+    }
+    return a;
+}
+int main(int argc,char** argv){
+    try{
+        if(argc==5&&string(argv[1])=="analyse"){
+            int n=stoi(argv[3]);if(n<1||n>28801)fail("Invalid soundtrack length");
+            auto sound=analyse(argv[2],n);
+            ofstream out(argv[4]);out<<setprecision(9);
+            for(const auto& v:sound)out<<v.loud<<' '<<v.bass<<' '<<v.voice<<' '<<v.top<<' '<<v.flux<<' '
+                <<v.hit<<' '<<v.kick<<' '<<v.drive<<' '<<v.crackle<<' '<<int(v.peak)<<'\n';
+            if(!out)fail("Cannot write soundtrack analysis");
+            return 0;
+        }
+        if(argc!=18||string(argv[1])!="render")fail("Invalid renderer arguments");
+        int w=stoi(argv[2]),h=stoi(argv[3]),count=stoi(argv[4]),start=stoi(argv[5]);
+        uint32_t seed=uint32_t(stoull(argv[6]));double strength=stod(argv[7]);
+        string scan=argv[8];int depth=stoi(argv[9]);double rate=stod(argv[10]);
+        bool reference=string(argv[11])=="1",graded=string(argv[12])=="1";
+        bool colour=string(argv[13])=="1",drift=string(argv[14])=="1",pulse=string(argv[15])=="1";
+        bool glitch=string(argv[16])=="1";string featurePath=argv[17];
+        if(w<2||h<2||int64_t(w)*h>2500000||count<1||count>28801||start<0||
+           depth<1||depth>32||rate<0||rate>1||strength<.1||strength>1.5)fail("Invalid render dimensions or options");
+        auto sound=readFeatures(featurePath,start,count);
+        auto plan=edits(sound,seed,strength,reference,colour,drift,scan,rate);
+        vector<int> lookup(count);for(int i=0;i<int(plan.size());i++)
+            for(int j=plan[i].start;j<plan[i].start+plan[i].len;j++)lookup[j]=i;
+        size_t bytes=size_t(w)*h*3;
+        deque<Frame> cache;int first=0,next=0;
+        int reach=scan=="off"?0:(depth+1)/2+1;
+        Scanner scanner(w,h,depth);Grade grade;Frame previous,output;
+        for(int t=0;t<count;t++){
+            while(first<max(0,t-reach)&&!cache.empty()){cache.pop_front();first++;}
+            while(next<=min(count-1,t+reach)){
+                Frame f(bytes);if(fread(f.data(),1,bytes,stdin)!=bytes)fail("Incomplete decoded picture");
+                if(reference&&(drift||pulse)){
+                    const auto& e=plan[lookup[next]];
+                    double local=double(next-e.start)/max(1,e.len-1);
+                    double zoom=e.zoom*(.9+.1*local)+(pulse?.06*strength*sound[next].kick:0.);
+                    reframe(f,w,h,zoom);
+                }
+                cache.push_back(std::move(f));next++;
+            }
+            const auto& edit=plan[lookup[t]];
+            output=scanner.apply(cache,first,t,count,sound[t],edit);
+            if(graded)printGrade(output,grade,sound[t],edit.palette,t==edit.start);
+            if(reference&&glitch){
+                Frame normal=output;
+                vandalize(output,previous,w,h,t+start,sound[t],strength,seed);
+                previous=std::move(normal);
+            }
+            if(fwrite(output.data(),1,bytes,stdout)!=bytes)fail("Encoder closed the picture pipe");
+        }
+        if(fflush(stdout))fail("Encoder closed the picture pipe");
+        return 0;
+    }catch(const exception& e){cerr<<"REDLINE: "<<e.what()<<"\n";return 1;}
+}

@@ -311,7 +311,7 @@ def check_managed():
 
 def packages():
     needed = []
-    for tool, pkg in [("nginx", "nginx"), ("ffmpeg", "ffmpeg"), ("certbot", "certbot")]:
+    for tool, pkg in [("nginx", "nginx"), ("ffmpeg", "ffmpeg"), ("certbot", "certbot"), ("c++", "g++")]:
         if not shutil.which(tool):
             needed.append(pkg)
     if run("python3", "-c", "import venv,ensurepip", check=False).returncode:
@@ -455,7 +455,7 @@ def dry_run(stage=None, ver=None):
     select_backend_port()
     check_managed()
     progress("QBRIQ resource ownership and backend port verified", "OK")
-    for tool in ("nginx", "openssl", "certbot", "systemctl", "python3"):
+    for tool in ("nginx", "openssl", "certbot", "systemctl", "python3", "c++"):
         progress(tool + (" available" if shutil.which(tool) else " missing (installer may install it)"),
                  "OK" if shutil.which(tool) else "WARN")
     if shutil.which("nginx"):

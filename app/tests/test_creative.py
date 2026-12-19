@@ -2,6 +2,7 @@
 import array
 import json
 import math
+import shutil
 from pathlib import Path
 import tempfile
 import unittest
@@ -93,9 +94,17 @@ class CreativeExportTests(unittest.TestCase):
             state["storyboard"]=dict(source=source,captions=[dict(start=1,end=3,text="Timed lyric")])
             extreme=root/"redline.mp4"
             can_ass=b" ass " in media.run(["ffmpeg","-hide_banner","-filters"],20)
-            opts=creative.normalize({"preset":"redline","seed":642})
+            compiler = shutil.which("c++") or shutil.which("g++") or shutil.which("clang++")
+            opts=creative.normalize({"preset":"redline" if compiler else "spectral","seed":642})
             media.render(state,assets,root,extreme,lambda *_:None,burn_captions=can_ass,creative_style=opts)
             v,a,d=media.probe(extreme)
+            if compiler:
+                self.assertEqual((v["width"],v["height"]),(1080,1080))
+                tags=json.loads(media.run(["ffprobe","-v","error","-select_streams","v:0",
+                    "-show_entries","stream=color_space,color_transfer,color_primaries,color_range",
+                    "-of","json",extreme],20))["streams"][0]
+                self.assertEqual(tags,dict(color_range="tv",color_space="bt709",
+                                           color_transfer="bt709",color_primaries="bt709"))
             self.assertTrue(a)
             self.assertEqual(v["avg_frame_rate"],"24/1")
             self.assertAlmostEqual(d,4,places=2)

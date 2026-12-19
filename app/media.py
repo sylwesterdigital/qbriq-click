@@ -113,11 +113,11 @@ def ff(*args, timeout=240, cwd=None):
     )
 
 
-def fit(ratio):
-    w, h = SIZES[ratio]
+def fit(ratio, dimensions=None, pixel_format="yuv420p"):
+    w, h = dimensions or SIZES[ratio]
     return (
         f"scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2,"
-        f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=24,format=yuv420p"
+        f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=24,format={pixel_format}"
     )
 
 
@@ -430,6 +430,11 @@ def render(state, assets, folder, dest, progress, window=None, burn_captions=Fal
     finish_style = creative.normalize(creative_style) if creative_style else None
     visual = creative.visual(finish_style)
     audio_fx = creative.audio_filters(finish_style)
+    native = creative.native_scan(finish_style)
+    dimensions = creative.dimensions(finish_style, state["ratio"])
+    post_style = creative.post_style(finish_style) if visual else None
+    if native:
+        import redline
     if visual or audio_fx:
         creative.check_filters(finish_style)
     folder, dest = Path(folder).resolve(), Path(dest).resolve()
@@ -452,10 +457,15 @@ def render(state, assets, folder, dest, progress, window=None, burn_captions=Fal
             if phase:
                 phase("Mixing edited soundtrack")
             write_audio(score or state["shots"], assets, folder, music, start / 24, (end-start) / 24)
-            if creative.reactive(finish_style):
+            if any(post_style and post_style[k] for k in ("pulse","shake","colour","glitch")):
                 if phase:
                     phase("Measuring volume, bass, midrange and treble")
                 features = creative.analyse(music, end-start)
+        if native:
+            if phase:
+                phase("Preparing REDLINE reference renderer · spectrum and temporal maps")
+            binary = redline.compile_core(tmp)
+            redline_features = redline.analyse(binary, music, end-start, tmp)
         previous_hold = None
         previous_count = 0
         for i, shot in enumerate(state["shots"]):
@@ -477,11 +487,11 @@ def render(state, assets, folder, dest, progress, window=None, burn_captions=Fal
             frame_time = max(0, int((shot["start"] + offset * speed) * 24 + 0.00001) / 24 - 0.00001)
             seek = ["-loop", "1", "-framerate", "24"] if picture else ["-ss", f"{frame_time:.6f}"]
             effects = f"settb=AVTB,setpts=(PTS-STARTPTS)/{speed},tpad=stop_mode=clone:stop_duration=1,"
-            filters = effects + fit(state["ratio"])
+            filters = effects + fit(state["ratio"], dimensions, "rgb24" if native else "yuv420p")
             # A separate trusted file per shot keeps captions synchronized through
             # picture cuts. Use a fixed relative path with subprocess cwd, never
             # interpolate a user path or text into the FFmpeg filter graph.
-            ass = bool(rows and write_ass(tmp / "captions.ass", rows, style, *SIZES[state["ratio"]], left, right))
+            ass = bool(rows and write_ass(tmp / "captions.ass", rows, style, *dimensions, left, right))
             if visual:
                 if phase:
                     phase(f"Creative render · shot {i+1}/{len(state['shots'])} · {count/24:.1f} s")
@@ -490,19 +500,33 @@ def render(state, assets, folder, dest, progress, window=None, burn_captions=Fal
                 hold = finish_style["transition"] != "none" and cursor < end
                 following_hold = tmp / f"hold-{i}.png"
                 script = tmp / "creative.ffgraph"
-                script.write_text(creative.graph(finish_style, features, left-start, count, i,
-                                  SIZES[state["ratio"]], filters, transition, ass, hold), encoding="utf-8")
+                base_filter = ("scale=out_color_matrix=bt709:out_range=tv,format=yuv444p,setsar=1,fps=24"
+                               if native else filters)
+                script.write_text(creative.graph(post_style, features, left-start, count, i,
+                                  dimensions, base_filter, transition, ass, hold), encoding="utf-8")
                 # Keep fine fractional-pixel changes through H.264 quantization.
                 # Leave the original Clean encoder and static-grade exports alone.
                 codec = CODEC.copy()
-                if any(finish_style[k] for k in ("drift", "pulse", "shake")):
+                if native or any(finish_style[k] for k in ("drift", "pulse", "shake")):
                     codec[codec.index("-crf") + 1] = "16"
-                args = [*seek, "-i", folder / item["file"], *extra,
+                colour_tags = ["-colorspace","bt709","-color_trc","bt709","-color_primaries","bt709","-color_range","tv"] if native else []
+                source_args = (["-f","rawvideo","-pixel_format","rgb24","-video_size",f"{dimensions[0]}x{dimensions[1]}",
+                                "-framerate","24","-i","pipe:0"] if native else [*seek,"-i",folder / item["file"]])
+                args = [*source_args, *extra,
                         "-filter_complex_threads", "2", "-filter_complex_script", script,
-                        "-map", "[v]", "-an", *codec, "-r", "24", "-frames:v", count, tmp / f"{i}.mp4"]
+                        "-map", "[v]", "-an", *codec, *colour_tags, "-r", "24", "-frames:v", count, tmp / f"{i}.mp4"]
                 if hold:
                     args += ["-map", "[hold]", "-an", "-frames:v", 1, "-c:v", "png", "-threads", "1", "-update", "1", following_hold]
-                ff(*args, cwd=tmp, timeout=min(2400, max(240, count/24*5)))
+                timeout=min(3600, max(240, count/24*12))
+                if native:
+                    ffbase=["ffmpeg","-nostdin","-y","-hide_banner","-loglevel","error","-filter_threads","2","-threads","2"]
+                    decode=[*ffbase,*seek,"-i",folder/item["file"],"-map","0:v:0","-an",
+                            "-vf",filters,"-frames:v",count,"-c:v","rawvideo","-threads:v","1",
+                            "-pix_fmt","rgb24","-f","rawvideo","pipe:1"]
+                    redline.pipeline(decode, redline.render_args(binary,finish_style,dimensions,count,left-start,i,redline_features),
+                                     [*ffbase,*args],tmp,timeout)
+                else:
+                    ff(*args, cwd=tmp, timeout=timeout)
                 if previous_hold:
                     previous_hold.unlink(missing_ok=True)
                 previous_hold = following_hold if hold else None
@@ -554,10 +578,11 @@ def render(state, assets, folder, dest, progress, window=None, burn_captions=Fal
             *(["-af", ",".join(audio_fx)] if audio_fx else []),
             "-c:v",
             "copy",
+            *(["-bsf:v","h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=0"] if native else []),
             "-video_track_timescale", "24000",
             "-t",
             f"{frames/24:.6f}",
             "-movflags",
-            "+faststart",
+            "+faststart+write_colr" if native else "+faststart",
             dest,
         )

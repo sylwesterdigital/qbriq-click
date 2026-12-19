@@ -7,8 +7,8 @@ import sys
 FPS = 24
 RATE = 12000
 FLAGS = ("drift", "pulse", "shake", "colour", "glitch", "bassBoost", "compress", "echo")
-GRADES = ("original", "warm", "cyberpunk", "matrix", "noir")
-SCANS = ("off", "auto", "rows", "columns")
+GRADES = ("original", "warm", "cyberpunk", "matrix", "noir", "redline")
+SCANS = ("off", "auto", "rows", "columns", "wave", "radial", "fluid")
 TRANSITIONS = ("none", "fade", "random", "wipe", "slide")
 NAMES = dict(clean="Clean", drift="Cinematic drift", pulse="Pulse", kinetic="Kinetic",
              spectral="Spectral", redline="Redline", custom="Custom")
@@ -16,7 +16,7 @@ NAMES = dict(clean="Clean", drift="Cinematic drift", pulse="Pulse", kinetic="Kin
 
 def preset(strength, **opts):
     return dict({key: False for key in FLAGS}, strength=strength, grade="original",
-                scan="off", transition="none", transitionSeconds=.65) | opts
+                scan="off", scanDepth=16, scanRate=100, engine="standard", resolution="720p", transition="none", transitionSeconds=.65) | opts
 
 
 PRESETS = {
@@ -26,8 +26,8 @@ PRESETS = {
     "kinetic": preset(75, drift=True, pulse=True, transition="random", grade="warm"),
     "spectral": preset(100, drift=True, pulse=True, colour=True, glitch=True,
                        transition="random", grade="cyberpunk"),
-    "redline": preset(135, drift=True, pulse=True, colour=True, glitch=True,
-                      transition="random", transitionSeconds=.4, grade="matrix", scan="auto"),
+    "redline": preset(135, drift=True, colour=True, glitch=True, engine="redline",
+                      resolution="1080p", grade="redline", scan="auto"),
 }
 DEFAULT = dict(PRESETS["clean"], preset="clean", seed=42)
 
@@ -49,11 +49,19 @@ def normalize(raw):
             value = raw.get(key, result[key])
             check(type(value) is bool, "Invalid creative effect option.")
             result[key] = value
-        for key, allowed in (("grade", GRADES), ("scan", SCANS), ("transition", TRANSITIONS)):
+        for key, allowed in (("grade", GRADES), ("scan", SCANS), ("transition", TRANSITIONS),
+                             ("engine", ("standard", "redline"))):
             value = raw.get(key, result[key])
             check(isinstance(value, str) and value in allowed, "Invalid creative effect choice.")
             result[key] = value
     if name != "clean":
+        for key, lo, hi in (("scanDepth", 1, 32), ("scanRate", 0, 100)):
+            value = raw.get(key, result[key])
+            check(type(value) is int and lo <= value <= hi, "Invalid slit-scan setting.")
+            result[key] = value
+        resolution = raw.get("resolution", result["resolution"])
+        check(resolution in ("720p", "1080p"), "Choose 720p or 1080p creative resolution.")
+        result["resolution"] = resolution
         value = raw.get("transitionSeconds", result["transitionSeconds"])
         check(type(value) in (int, float) and math.isfinite(value) and .15 <= value <= 1.5,
               "Transition duration must be 0.15–1.5 seconds.")
@@ -61,13 +69,43 @@ def normalize(raw):
     return result
 
 
+def reference(style):
+    return bool(style and (style["engine"] == "redline" or style["grade"] == "redline"))
+
+
+def native_scan(style):
+    return bool(style and (reference(style) or style["scan"] != "off"))
+
+
+def dimensions(style, ratio):
+    from media import SIZES
+    if style and style["resolution"] == "1080p":
+        return {"16:9": (1920,1080), "9:16": (1080,1920), "4:3": (1440,1080),
+                "3:4": (1080,1440), "1:1": (1080,1080), "21:9": (1890,810)}[ratio]
+    return SIZES[ratio]
+
+
+def post_style(style):
+    """Only the non-native effects remain for the final FFmpeg filtergraph."""
+    if not native_scan(style):
+        return style
+    out = dict(style, scan="off")
+    if reference(style):
+        out.update(drift=False, pulse=False, glitch=False)
+        if out["grade"] in ("redline","matrix","cyberpunk"):
+            out["colour"] = False
+        if out["grade"] == "redline":
+            out["grade"] = "original"
+    return out
+
+
 def visual(style):
-    return bool(style and (any(style[k] for k in FLAGS[:5]) or style["grade"] != "original"
+    return bool(style and (reference(style) or style["resolution"] == "1080p" or any(style[k] for k in FLAGS[:5]) or style["grade"] != "original"
                            or style["scan"] != "off" or style["transition"] != "none"))
 
 
 def reactive(style):
-    return bool(style and (any(style[k] for k in ("pulse", "shake", "colour", "glitch"))
+    return bool(style and (reference(style) or any(style[k] for k in ("pulse", "shake", "colour", "glitch"))
                            or style["scan"] != "off"))
 
 
@@ -92,6 +130,12 @@ def check_filters(style):
     import media
     available = media.run(["ffmpeg", "-hide_banner", "-filters"], 20).decode(errors="replace")
     names = {parts[1] for line in available.splitlines() if len(parts := line.split()) >= 3}
+    if native_scan(style):
+        bsfs = media.run(["ffmpeg","-hide_banner","-bsfs"],20).decode(errors="replace").splitlines()
+        if "h264_metadata" not in [v.strip() for v in bsfs]:
+            raise media.MediaError("REDLINE requires FFmpeg's h264_metadata bitstream filter for correct colour tags.")
+    original_style = style
+    style = post_style(style)
     needed = set()
     if any(style[k] for k in ("drift","pulse","shake")):
         needed.add("perspective")
@@ -103,12 +147,12 @@ def check_filters(style):
         needed.add("eq")
     if style["glitch"]:
         needed.update(("chromashift","drawgrid"))
-    if style["scan"] != "off":
-        needed.update(("split","crop","tpad","hstack","vstack"))
     if style["transition"] != "none":
         needed.add("xfade")
-    if reactive(style):
-        needed.update(("aresample","lowpass","highpass"))
+    if reactive(original_style):
+        needed.add("aresample")
+        if any(style[k] for k in ("pulse","shake","colour","glitch")):
+            needed.update(("lowpass","highpass"))
     if style["bassBoost"]:
         needed.add("bass")
     if style["compress"]:
@@ -223,8 +267,14 @@ def transition_for(style, shot, previous, count):
 def grade_filters(style):
     k = style["strength"]/100
     mode = style["grade"]
-    if mode == "original":
+    if mode in ("original","redline"):
         return []
+    if reference(style) and mode == "matrix":
+        return ["colorbalance=rs=-0.60:gs=0.55:bs=-0.60:rm=-0.55:gm=0.45:bm=-0.55:rh=-0.50:gh=0.55:bh=-0.50",
+                "eq=saturation=1.65:contrast=1.24:brightness=-0.035"]
+    if reference(style) and mode == "cyberpunk":
+        return ["colorbalance=rs=-0.35:gs=0.12:bs=0.35:rm=-0.20:gm=0.08:bm=0.25:rh=-0.15:gh=0.12:bh=0.25",
+                "eq=saturation=1.55:contrast=1.12"]
     if mode == "noir":
         return [f"hue=s=0", f"eq=contrast={1+.14*k:.4f}:brightness={-.02*k:.4f}"]
     coefficients = {"warm": (.17, .025, -.16), "cyberpunk": (-.17, .08, .19),
@@ -333,29 +383,13 @@ def graph(style, features, start, count, shot, dimensions, base, transition=None
             shift = max(2,round(9*k))
             filters.extend([f"chromashift=cbh={shift}:crh={-shift}:enable='{gate}'",
                             f"drawgrid=w=iw:h={max(4,round(8/k))}:t=1:c=black@0.25:enable='{gate}'"])
-    # Normalize before split and stack; tpad is applied after cropping each
-    # band so the temporal history has bounded memory, rather than N full frames.
+    # Temporal scans are rendered by the streaming reference core before this
+    # graph. Never silently degrade wave/radial/fluid to a stack of six bands.
+    if style["scan"] != "off":
+        raise ValueError("Temporal scan must be rendered by the reference core.")
     filters.append("format=yuv420p")
     chains = ["[0:v]"+",".join(filters)+"[motion]"]
     label = "motion"
-    scan = style["scan"]
-    if scan != "off" and count >= 4:
-        if scan == "auto":
-            scan = rng.choice(("rows","columns"))
-        axis = h if scan == "rows" else w
-        bands = 6
-        bass = values("bass")
-        delay = min(count-1, max(2, round((5+7*sum(bass)/len(bass))*k)), 18)
-        chains.append(f"[{label}]split={bands}"+"".join(f"[s{i}]" for i in range(bands)))
-        for i in range(bands):
-            lo = 2*((axis//2)*i//bands)
-            hi = 2*((axis//2)*(i+1)//bands)
-            width,height,x,y = (w,hi-lo,0,lo) if scan=="rows" else (hi-lo,h,lo,0)
-            d = round(delay*(i if shot%2==0 else bands-1-i)/(bands-1))
-            chains.append(f"[s{i}]crop={width}:{height}:{x}:{y},tpad=start={d}:start_mode=clone[b{i}]")
-        stack = "vstack" if scan == "rows" else "hstack"
-        chains.append("".join(f"[b{i}]" for i in range(bands))+f"{stack}=inputs={bands}[scan]")
-        label = "scan"
     if transition:
         name, duration = transition
         chains.extend([f"[{label}]format=yuv444p,setsar=1,setpts=PTS-STARTPTS,fps=24[incoming]",
