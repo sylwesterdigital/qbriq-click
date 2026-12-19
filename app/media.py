@@ -45,10 +45,10 @@ class MediaError(ValueError):
     pass
 
 
-def run(args, timeout=240):
+def run(args, timeout=240, cwd=None):
     try:
         return subprocess.run(
-            [str(x) for x in args], capture_output=True, check=True, timeout=timeout
+            [str(x) for x in args], capture_output=True, check=True, timeout=timeout, cwd=cwd
         ).stdout
     except FileNotFoundError as exc:
         raise MediaError("FFmpeg and ffprobe are required.") from exc
@@ -89,7 +89,7 @@ def probe(path):
     return v, a, d
 
 
-def ff(*args, timeout=240):
+def ff(*args, timeout=240, cwd=None):
     return run(
         [
             "ffmpeg",
@@ -104,7 +104,7 @@ def ff(*args, timeout=240):
             "2",
             *args,
         ],
-        timeout,
+        timeout, cwd=cwd,
     )
 
 
@@ -418,8 +418,20 @@ def reverse_video(path, start, duration, sound, dest):
         ff(*args, "-c:v", "copy", "-t", f"{length:.6f}", "-movflags", "+faststart", dest)
 
 
-def render(state, assets, folder, dest, progress, window=None):
+def render(state, assets, folder, dest, progress, window=None, burn_captions=False, creative_style=None, phase=None):
     """Render a full cut or a frame-aligned timeline range, with its matching soundtrack."""
+    from caption_overlay import current_rows, normalize_style, write_ass
+    import creative
+    finish_style = creative.normalize(creative_style) if creative_style else None
+    visual = creative.visual(finish_style)
+    audio_fx = creative.audio_filters(finish_style)
+    if visual or audio_fx:
+        creative.check_filters(finish_style)
+    folder, dest = Path(folder).resolve(), Path(dest).resolve()
+    rows = current_rows(state, assets) if burn_captions else []
+    style = normalize_style(state.get("captionStyle", {})) if rows else None
+    if rows and b" ass " not in run(["ffmpeg", "-hide_banner", "-filters"], 20):
+        raise MediaError("Caption export requires FFmpeg with libass subtitle support. Clean MP4 export is still available.")
     score = soundtrack(state, assets)
     elapsed = cursor = frames = 0
     start = window["start"] if window else 0
@@ -429,6 +441,18 @@ def render(state, assets, folder, dest, progress, window=None):
     with tempfile.TemporaryDirectory(dir=dest.parent) as t:
         tmp = Path(t)
         parts = []
+        features = {}
+        music = tmp / "mix.wav"
+        if visual or audio_fx:
+            if phase:
+                phase("Mixing edited soundtrack")
+            write_audio(score or state["shots"], assets, folder, music, start / 24, (end-start) / 24)
+            if creative.reactive(finish_style):
+                if phase:
+                    phase("Measuring volume, bass, midrange and treble")
+                features = creative.analyse(music, end-start)
+        previous_hold = None
+        previous_count = 0
         for i, shot in enumerate(state["shots"]):
             item = assets[shot["id"]]
             elapsed += shot["duration"]
@@ -448,30 +472,61 @@ def render(state, assets, folder, dest, progress, window=None):
             frame_time = max(0, int((shot["start"] + offset * speed) * 24 + 0.00001) / 24 - 0.00001)
             seek = ["-loop", "1", "-framerate", "24"] if picture else ["-ss", f"{frame_time:.6f}"]
             effects = f"settb=AVTB,setpts=(PTS-STARTPTS)/{speed},tpad=stop_mode=clone:stop_duration=1,"
-            ff(
-                *seek,
-                "-i",
-                folder / item["file"],
-                "-map",
-                "0:v:0",
-                "-an",
-                "-vf",
-                effects + fit(state["ratio"]),
-                *CODEC,
-                "-r",
-                "24",
-                "-frames:v",
-                count,
-                tmp / f"{i}.mp4",
-            )
+            filters = effects + fit(state["ratio"])
+            # A separate trusted file per shot keeps captions synchronized through
+            # picture cuts. Use a fixed relative path with subprocess cwd, never
+            # interpolate a user path or text into the FFmpeg filter graph.
+            ass = bool(rows and write_ass(tmp / "captions.ass", rows, style, *SIZES[state["ratio"]], left, right))
+            if visual:
+                if phase:
+                    phase(f"Creative render · shot {i+1}/{len(state['shots'])} · {count/24:.1f} s")
+                transition = creative.transition_for(finish_style, i, previous_count, count) if previous_hold else None
+                extra = ["-loop", "1", "-framerate", "24", "-i", previous_hold] if transition else []
+                hold = finish_style["transition"] != "none" and cursor < end
+                following_hold = tmp / f"hold-{i}.png"
+                script = tmp / "creative.ffgraph"
+                script.write_text(creative.graph(finish_style, features, left-start, count, i,
+                                  SIZES[state["ratio"]], filters, transition, ass, hold), encoding="utf-8")
+                args = [*seek, "-i", folder / item["file"], *extra,
+                        "-filter_complex_threads", "2", "-filter_complex_script", script,
+                        "-map", "[v]", "-an", *CODEC, "-r", "24", "-frames:v", count, tmp / f"{i}.mp4"]
+                if hold:
+                    args += ["-map", "[hold]", "-an", "-frames:v", 1, "-c:v", "png", "-threads", "1", "-update", "1", following_hold]
+                ff(*args, cwd=tmp, timeout=min(2400, max(240, count/24*5)))
+                if previous_hold:
+                    previous_hold.unlink(missing_ok=True)
+                previous_hold = following_hold if hold else None
+                previous_count = count
+            else:
+                if ass:
+                    filters += ",ass=filename=captions.ass"
+                ff(
+                    *seek,
+                    "-i",
+                    folder / item["file"],
+                    "-map",
+                    "0:v:0",
+                    "-an",
+                    "-vf",
+                    filters,
+                    *CODEC,
+                    "-r",
+                    "24",
+                    "-frames:v",
+                    count,
+                    tmp / f"{i}.mp4",
+                    cwd=tmp,
+                )
             parts.append((f"{i}.mp4", count))
             progress(i + 1, len(state["shots"]))
             if cursor >= end:
                 break
         index = tmp / "parts.txt"
         index.write_text("".join(f"file '{name}'\nduration {count / 24:.9f}\n" for name, count in parts))
-        music = tmp / "mix.wav"
-        write_audio(score or state["shots"], assets, folder, music, start / 24, frames / 24)
+        if not music.exists():
+            write_audio(score or state["shots"], assets, folder, music, start / 24, frames / 24)
+        if phase:
+            phase("Muxing video and soundtrack")
         ff(
             "-f",
             "concat",
@@ -486,6 +541,7 @@ def render(state, assets, folder, dest, progress, window=None):
             "-map",
             "1:a:0",
             *AAC,
+            *(["-af", ",".join(audio_fx)] if audio_fx else []),
             "-c:v",
             "copy",
             "-video_track_timescale", "24000",

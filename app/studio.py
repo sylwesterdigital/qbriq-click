@@ -714,6 +714,17 @@ def create_app(root=None, public=None):
                           "Review the estimated price before sending.")
             else:
                 check(state["shots"], "Add a shot to the timeline first.")
+                from caption_overlay import current_rows, normalize_style
+                style = normalize_style(state.get("captionStyle", {}))
+                include = obj.get("burnCaptions", style["burnIn"])
+                check(type(include) is bool, "Invalid caption export setting.")
+                if include:
+                    check(current_rows(state, assets), "Save captions timed to the current soundtrack before including them in an export.")
+                state["captionStyle"] = dict(style, burnIn=include)
+                from creative import normalize as normalize_export_style
+                # Export settings are snapshotted. Existing clients and timeline
+                # references continue to use the original clean renderer.
+                state["exportStyle"] = normalize_export_style(obj.get("creative", {}))
             ident = obj.get("id")
             check(
                 isinstance(ident, str) and re.fullmatch("[a-f0-9]{32}", ident), "Invalid request ID."

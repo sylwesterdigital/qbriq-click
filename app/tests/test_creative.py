@@ -1,0 +1,147 @@
+"""Offline real media tests for creative finishing, timing and job snapshots."""
+import array
+import json
+import math
+from pathlib import Path
+import tempfile
+import unittest
+import wave
+
+import creative
+import media
+import model
+import studio
+
+
+class CreativeExportTests(unittest.TestCase):
+    def test_presets_validation_and_seed(self):
+        self.assertEqual(len(creative.PRESETS),6)
+        for name in creative.PRESETS:
+            style=creative.normalize({"preset":name})
+            self.assertIn(style["grade"],creative.GRADES)
+            self.assertEqual(creative.audio_filters(style),[])
+        self.assertFalse(creative.visual(creative.normalize({})))
+        self.assertTrue(creative.reactive(creative.normalize({"preset":"redline"})))
+        for bad in ({"preset":"unknown"},{"preset":"pulse","seed":-1},{"preset":"redline","strength":1000},
+                    {"preset":"custom","scan":"filter=/etc/passwd"},{"preset":"custom","pulse":1},
+                    {"preset":"custom","transitionSeconds":float("inf")}):
+            with self.assertRaises(model.Problem):
+                creative.normalize(bad)
+        s=creative.normalize({"preset":"redline","seed":921})
+        self.assertEqual([creative.transition_for(s,i,48,48) for i in range(10)],
+                         [creative.transition_for(s,i,48,48) for i in range(10)])
+        self.assertIsNone(creative.transition_for(s,1,2,48))
+        c=creative.normalize({"preset":"custom","bassBoost":True,"compress":True,"echo":True})
+        self.assertEqual(len(creative.audio_filters(c)),4)
+
+    @staticmethod
+    def music(path):
+        # Silence, bass, midrange, treble: one second each, at equal volume.
+        with wave.open(str(path),"wb") as f:
+            f.setparams((2,2,48000,0,"NONE","not compressed"))
+            for hz in (0,90,800,4500):
+                samples=array.array("h")
+                for n in range(48000):
+                    v=round(13000*math.sin(2*math.pi*hz*n/48000))
+                    samples.extend((v,v))
+                import sys
+                if sys.byteorder!="little":
+                    samples.byteswap()
+                f.writeframes(samples.tobytes())
+
+    def test_audio_frequency_response(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"music.wav"
+            self.music(p)
+            f=creative.analyse(p,96)
+            self.assertTrue(all(len(v)==96 for v in f.values()))
+            self.assertLess(max(f["level"][:20]),.01)
+            self.assertGreater(sum(f["bass"][32:44]),sum(f["bass"][80:92])+3)
+            self.assertGreater(sum(f["mid"][56:68]),sum(f["mid"][8:20])+3)
+            self.assertGreater(sum(f["top"][80:92]),sum(f["top"][32:44])+3)
+            self.assertGreater(max(f["accent"]),.5)
+
+    def test_real_creative_render_and_transition_duration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            for name,color in (("red","red"),("blue","blue")):
+                media.ff("-f","lavfi","-i",f"color=c={color}:s=160x160","-frames:v",1,root/(name+".jpg"))
+            self.music(root/"music.wav")
+            assets={name:dict(file=name+".jpg",kind="image",sound=False) for name in ("red","blue")}
+            assets["music"]=dict(file="music.wav",kind="audio",sound=True,duration=4)
+            source=[dict(id="music",duration=4,start=0)]
+            state=dict(ratio="1:1",music=source,shots=[dict(id="red",start=0,duration=2),dict(id="blue",start=0,duration=2)])
+            opts=creative.normalize(dict(preset="custom",drift=False,pulse=False,transition="fade",transitionSeconds=.75))
+            result=root/"transition.mp4"
+            media.render(state,assets,root,result,lambda *_:None,creative_style=opts)
+            def pixel(file,t):
+                return tuple(media.ff("-ss",t,"-i",file,"-vf","crop=2:2:360:360,scale=1:1",
+                                      "-frames:v",1,"-an","-pix_fmt","rgb24","-f","rawvideo","-")[:3])
+            early,mid,late=pixel(result,2),pixel(result,2.375),pixel(result,3.1)
+            self.assertGreater(early[0],early[2]+50)
+            self.assertTrue(mid[0]>35 and mid[2]>35,mid)
+            self.assertGreater(late[2],late[0]+50)
+            v,a,d=media.probe(result)
+            self.assertEqual(v["avg_frame_rate"],"24/1")
+            self.assertTrue(a)
+            self.assertAlmostEqual(d,4,places=2)
+            # The heaviest preset works on stills and a moving, trimmed clip.
+            media.ff("-f","lavfi","-i","testsrc2=s=320x240:r=24:d=3",*media.CODEC,root/"motion.mp4")
+            assets["moving"]=dict(file="motion.mp4",kind="video",sound=False,duration=3)
+            state["shots"]=[dict(id="red",start=0,duration=2),dict(id="moving",start=.25,duration=2)]
+            state["storyboard"]=dict(source=source,captions=[dict(start=1,end=3,text="Timed lyric")])
+            extreme=root/"redline.mp4"
+            can_ass=b" ass " in media.run(["ffmpeg","-hide_banner","-filters"],20)
+            opts=creative.normalize({"preset":"redline","seed":642})
+            media.render(state,assets,root,extreme,lambda *_:None,burn_captions=can_ass,creative_style=opts)
+            v,a,d=media.probe(extreme)
+            self.assertTrue(a)
+            self.assertEqual(v["avg_frame_rate"],"24/1")
+            self.assertAlmostEqual(d,4,places=2)
+
+    def test_pulse_motion_and_audio_effect(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            media.ff("-f","lavfi","-i","testsrc=s=320x240","-frames:v",1,root/"still.jpg")
+            self.music(root/"music.wav")
+            assets={"still":dict(file="still.jpg",kind="image",sound=False),
+                    "music":dict(file="music.wav",kind="audio",sound=True,duration=4)}
+            source=[dict(id="music",start=0,duration=4)]
+            state=dict(ratio="16:9",shots=[dict(id="still",start=0,duration=4)],music=source)
+            style=creative.normalize({"preset":"custom","strength":100,"drift":False,"pulse":True,
+                                       "transition":"none","bassBoost":True,"compress":True,"echo":True})
+            out=root/"pulse.mp4"
+            media.render(state,assets,root,out,lambda *_:None,creative_style=style)
+            def frame(t):
+                return media.ff("-ss",t,"-i",out,"-frames:v",1,"-an","-vf","scale=160:90","-pix_fmt","rgb24","-f","rawvideo","-")
+            self.assertNotEqual(frame(.25),frame(1.5))
+            self.assertGreater(sum(abs(a-b) for a,b in zip(frame(.25),frame(1.5))),10000)
+            self.assertAlmostEqual(media.probe(out)[2],4,places=2)
+
+    def test_export_options_snapshot_and_default_clean(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app=studio.create_app(tmp,False)
+            c=app.test_client()
+            c.environ_base["HTTP_X_QBRIQ"]="studio"
+            pid=c.get("/api/projects").json["items"][0]["id"]
+            url="/api/projects/"+pid
+            p=c.get(url).json
+            state=p["state"]
+            style=creative.normalize({"preset":"custom","seed":592,"scan":"columns","bassBoost":True})
+            state["exportStyle"]=style
+            self.assertEqual(c.put(url,json=dict(state=state,revision=p["revision"])).status_code,200)
+            p=c.get(url).json
+            self.assertEqual(p["state"]["exportStyle"],style)
+            ident=model.uid()
+            r=c.post(url+"/jobs",json=dict(kind="export",id=ident,revision=p["revision"],creative=style))
+            self.assertEqual(r.status_code,202,r.json)
+            with app.store.db(True) as db:
+                snap=json.loads(db.execute("SELECT state FROM jobs WHERE id=?",(ident,)).fetchone()[0])
+                self.assertEqual(snap["exportStyle"],style)
+                db.execute("UPDATE jobs SET status='failed' WHERE id=?",(ident,))
+            ident=model.uid()
+            r=c.post(url+"/jobs",json=dict(kind="export",id=ident,revision=p["revision"]))
+            self.assertEqual(r.status_code,202,r.json)
+            with app.store.db() as db:
+                snap=json.loads(db.execute("SELECT state FROM jobs WHERE id=?",(ident,)).fetchone()[0])
+                self.assertEqual(snap["exportStyle"]["preset"],"clean")

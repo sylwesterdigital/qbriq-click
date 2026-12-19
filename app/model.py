@@ -246,6 +246,12 @@ def normalize(raw, assets):
     for ident in s["refs"]:
         media(ident, ("audio", "video", "image"))
     check(len(set(s["refs"])) == len(s["refs"]), "Duplicate reference.")
+    if "exportStyle" in raw:
+        from creative import normalize as normalize_export_style
+        s["exportStyle"] = normalize_export_style(raw["exportStyle"])
+    if "captionStyle" in raw:
+        from caption_overlay import normalize_style
+        s["captionStyle"] = normalize_style(raw["captionStyle"])
     if raw.get("storyboard") is not None:
         from storyboard import normalize_draft
         s["storyboard"] = normalize_draft(raw["storyboard"], assets)

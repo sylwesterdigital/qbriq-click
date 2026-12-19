@@ -1,10 +1,34 @@
-# qbriq.click · v0.2.9
+# qbriq.click · v0.2.11
 
 A single-page music video studio for macOS and Ubuntu. Flask serves the editor and private media. SQLite keeps accounts, edits, prompts, references and render jobs. A separate worker talks to Meta and renders local MP4s with FFmpeg. Frontend libraries, fonts and the sample project ship with the release.
 
-## Updating to v0.2.9
+## Updating to v0.2.11
 
-When the project shows **Saved** and current renders have finished, put the intact `QBRIQ_CLICK_RELEASE_v0.2.9.zip` in `updates/`. The existing watcher picks it up. Refresh Studio after the local service restarts and check the version beside the logo. The watcher stays at v0.1.6.
+When the project shows **Saved** and current renders have finished, put the intact `QBRIQ_CLICK_RELEASE_v0.2.11.zip` in `updates/`. The existing watcher picks it up. Refresh Studio after the local service restarts and check the version beside the logo. The watcher stays at v0.1.6.
+
+### Creative MP4 exports
+
+Choose **Export** and an **Export treatment**. Clean is the original exporter. Five creative presets add progressively stronger motion and finishing:
+
+- **Cinematic Drift** – slow zoom/pan and soft crossfades.
+- **Pulse** – bass and volume drive scale while a slow pan animates stills.
+- **Kinetic** – stronger movement, treble-driven shake, warm grading and seeded transitions.
+- **Spectral** – cyberpunk cyan, changing hue and accent-triggered chromatic glitch.
+- **Redline** – strong pulse and shake, green phosphor grade, glitch, and temporal row/column slit-scan.
+
+Select **Custom** or **Customise this preset** to combine drift, pulse, shake, colour modulation, glitch, independent grading, horizontal/vertical/automatic slit-scan and transitions. Adjust intensity, transition duration and seed. Bass boost, dynamics compression and short echo are independent opt-in audio finishing controls. Studio saves the choice per project. The same seed gives repeatable treatment choices on the same edit. Clean exports are always available.
+
+The worker mixes the actual edited timeline audio first, then measures stereo RMS volume and filtered bass (below 180 Hz), midrange (180–2800 Hz) and treble (above 2800 Hz). Audio envelopes and transient changes drive the visual effects, including during instrumental passages with no lyrics. Slow drift also works in silence. The temporal scan uses six delayed spatial bands from the current moving image, with spread influenced by bass. This is a bounded row/column implementation inspired by REDLINE; it does not implement the standalone script's radial/fluid scanner or hard strobe. Transitions blend or wipe from the preceding shot's final picture frame into the next shot without stealing time from either clip. Very short cuts stay hard cuts.
+
+The render remains 24 fps at the project aspect ratio and keeps all clip timings and caption positions. Caption burn-in stays optional and is composited after all effects. The audio track is unchanged apart from normal MP4 encoding unless audio finishing is explicitly enabled. The generated treatment is baked into the exported MP4 in Media; the editable timeline and direct Muse timeline references remain unmodified. Creative effects are applied during export, not rendered live in the timeline monitor. Redline contains pronounced motion and optical glitches; review the output before publishing.
+
+All rendering uses the existing FFmpeg worker with bounded thread counts. No C++ compiler, new packages, AI calls or account changes are needed. Creative exports take longer than Clean. The worker logs soundtrack, analysis, shot and mux stages, and checks filter availability before rendering.
+
+### Caption overlay
+
+Saved timed captions appear at the bottom of the video, following playback and scrubbing. Use **CC** in the preview toolbar to show or hide the overlay. The adjacent gear opens **Caption appearance**. Choose the font family (sans, serif or monospace), bold, italic, text size and colour, outline width and colour, and background colour and opacity. Apply to save the appearance with the project; Undo, History and project duplication preserve these settings. The size scales with the frame, including portrait and fullscreen preview.
+
+For an MP4, use **Burn in timed captions** in the Export dialog. This is independent of the preview toggle; the style dialog can set the default. FFmpeg uses its existing libass filter to burn subtitles into the picture. Clean exports and Muse timeline video references remain subtitle-free unless the captions were already part of a source clip. A build of FFmpeg without libass can still create clean exports. Actual fonts and wrapping may vary slightly between the browser and FFmpeg on the rendering host. If the soundtrack is edited, review the caption timing in Storyboard before displaying or exporting the captions.
 
 ### Lyrics storyboard from a soundtrack
 
@@ -14,7 +38,7 @@ Paste the original lyrics, or import a plain-text lyrics file, and choose **Corr
 
 Choose how many captions each image represents (1–60), Preview or HD resolution, visual direction, optional image references and visual continuity with the previous generated image. The planned number of images and estimated image cost are shown before submission. A batch is limited to 180 images. Generated images are saved individually in the project; open the job in Jobs to review results and resume the remaining images after a failure. Review ambiguous provider failures before resuming, as the service may have charged for a request whose response was lost.
 
-Choose **Place images on timeline** when the results are ready. This replaces the picture track in one undoable edit, with the original soundtrack unchanged. The first and last images also cover the instrumental introduction and outro. Export the resulting composition normally, or select a supported interval to use it as a video reference. Captions remain editable project data and can be exported as SRT; they are not automatically burned into the video.
+Choose **Place images on timeline** when the results are ready. This replaces the picture track in one undoable edit, with the original soundtrack unchanged. The first and last images also cover the instrumental introduction and outro. Export the resulting composition normally, or select a supported interval to use it as a video reference. Captions remain editable project data and can be exported as SRT or optionally burned into the MP4.
 
 No Whisper installation, local model weights or additional server dependencies are required. Transcription and images use the existing Meta API integration; optional lyrics correction uses token-based billing.
 
@@ -83,7 +107,7 @@ brew install python@3.12 ffmpeg
 Start in the root of the existing `qbriq-click` clone. Save the original ZIP in `updates/`. Keep its exact filename. Some browsers unpack downloads automatically. If that happens, save the intact ZIP again. The first release includes the watcher.
 
 ```bash
-unzip -p updates/QBRIQ_CLICK_RELEASE_v0.2.9.zip watch-updates.sh > watch-updates.sh
+unzip -p updates/QBRIQ_CLICK_RELEASE_v0.2.11.zip watch-updates.sh > watch-updates.sh
 chmod +x watch-updates.sh
 ./watch-updates.sh --serve
 ```
@@ -181,4 +205,4 @@ Edit a separate working copy for new releases. Bump `app/version.json`. For watc
 
 ### Optional browser regression
 
-The slip, duplicate project, timeline reference and lyrics storyboard tests run against temporary projects on loopback. With Playwright for Python and Chromium installed in a development environment, run `python -m unittest discover -s tests -p 'browser_*.py' -v` from `app/`. Set `QBRIQ_TEST_CHROMIUM` to use a specific Chromium binary. These optional tests add no dependencies to the watcher or server.
+The slip, duplicate project, timeline reference, lyrics storyboard, caption overlay and creative export tests run against temporary projects on loopback. With Playwright for Python and Chromium installed in a development environment, run `python -m unittest discover -s tests -p 'browser_*.py' -v` from `app/`. Set `QBRIQ_TEST_CHROMIUM` to use a specific Chromium binary. These optional tests add no dependencies to the watcher or server.

@@ -442,6 +442,10 @@ function layout() {
   let w = (fit ? Math.min : Math.max)(box.clientWidth, box.clientHeight * r);
   $('#frame').style.width = w + 'px';
   $('#frame').style.height = w / r + 'px';
+  const visibleHeight = Math.min(w / r, box.clientHeight);
+  // Keep captions in the visible portion of the image in Fill mode.
+  $('#frame').style.setProperty('--cc-visible-bottom', ((w / r - visibleHeight) / 2 + visibleHeight * .06) + 'px');
+  $('#frame').style.setProperty('--cc-visible-width', Math.min(w, box.clientWidth) * .89 + 'px');
 }
 new ResizeObserver(() => {
   if (S) {
@@ -484,6 +488,7 @@ function sync(force = false) {
     if (playing && movie.paused && !movie.ended) movie.play().catch(() => {});
   }
   syncMusic(force);
+  syncCaptions(force || changed);
   moveNeedle();
 }
 function stop() {
@@ -1074,10 +1079,15 @@ async function queue(kind) {
   if (!button || button.disabled) return;
   button.disabled = true;
   try {
+    const creative = kind === 'export' ? readCreativeExport() : null;
+    const burnCaptions = !!$('#exportCaptions')?.checked;
+    if (creative && JSON.stringify(S.exportStyle) !== JSON.stringify(creative))
+      edit('Set export treatment', () => { S.exportStyle = creative; }, false);
     await flush();
     const current = project;
     const r = await api(endpoint('/jobs'), 'POST', {
       kind,
+      ...(kind === 'export' ? {burnCaptions, creative} : {}),
       id: button.dataset.id,
       cents: cents(),
       revision: project.revision,
@@ -1131,10 +1141,11 @@ function review(kind) {
  ${S.timelineRef ? '<p>Studio will render the selected timeline range with audio automatically, using the saved edit at submission. No separate export is needed.</p>' : ''}
  <p>Meta receives the prompt and selected references. Estimated cost is ${money(cents())} at $0.08 per second of input and output video. Credit coverage depends on your Meta account.</p>`
      : `<p>${S.shots.length} shots · ${S.song ? S.music.length + ' music clip' + (S.music.length === 1 ? '' : 's') + ' · ' + timecode(track()) + '. This replaces clip audio.' : 'Original clip audio.'} The export ends with the final shot. ${S.song && track() < total() ? 'Silence fills the remaining time.' : ''}</p>
- <p>FFmpeg will create a local H.264 MP4 with AAC audio. No Meta charges.</p>`
+ <p>FFmpeg will create a local H.264 MP4 with AAC audio. No Meta charges.</p>${creativeExportUI()}${captionExportOption()}`
  }
  <div class="actions">${action('close', 'Cancel', '', 'subtle')}<button id="submitJob" class="primary" data-id="${uid()}" data-act="${gen ? 'send' : 'render'}">${gen ? 'Generate · ' + money(cents()) : 'Export MP4'}</button></div>`,
   );
+  if (!gen) initCreativeExport();
 }
 
 function applyZoom(n) {
@@ -1317,7 +1328,7 @@ Object.assign(handlers, {
   help: () =>
     show(
       'Studio guide',
-      `<h3>Start a cut</h3><p>Open Projects to create a video or choose Duplicate under a project to make an independent copy. Import your Suno MP3 or WAV, then add photos and clips. Drag media to a track or select it to see its actions. Open Music to set the start of the song. Choose Storyboard above the timeline to transcribe vocals and create a timed picture track from lyrics.</p><h3>Direct a shot</h3><p>Use + in References to choose or import material. Choose Timeline in References to send the edited composition directly, including soundtrack. Click its reference tile to adjust the range. Click a thumbnail to replace it or its × to detach it. Pause the preview or a video from Media and choose Use frame to attach a single still. Insert tags with @. Continue takes one previous video and returns a new shot. Each input video must be at least 4 seconds, up to 30 seconds combined. A timeline video reference includes its audio. Song reference also sends a separate audio excerpt when enabled.</p><h3>Edit and export</h3><p>Select a clip or music waveform to edit it. Drag edges to trim or drag the body to reorder. On a trimmed clip, drag ↔ Slip to choose a different part of the source at the same length. Hold ${slipKey} and drag for finer control. Right-click for more actions. History restores saved edits. Export plays the music track over the cut.</p>${action('shortcuts', 'Keyboard shortcuts', 'CircleHelp')}<a class="outline" href="https://dev.meta.ai/docs/muse-video" target="_blank" rel="noreferrer">Muse Video 2 guide ${icon('ArrowUpRight')}</a>`,
+      `<h3>Start a cut</h3><p>Open Projects to create a video or choose Duplicate under a project to make an independent copy. Import your Suno MP3 or WAV, then add photos and clips. Drag media to a track or select it to see its actions. Open Music to set the start of the song. Choose Storyboard above the timeline to transcribe vocals and create a timed picture track from lyrics. Use CC above the preview to show or hide captions and the adjacent gear to style them.</p><h3>Direct a shot</h3><p>Use + in References to choose or import material. Choose Timeline in References to send the edited composition directly, including soundtrack. Click its reference tile to adjust the range. Click a thumbnail to replace it or its × to detach it. Pause the preview or a video from Media and choose Use frame to attach a single still. Insert tags with @. Continue takes one previous video and returns a new shot. Each input video must be at least 4 seconds, up to 30 seconds combined. A timeline video reference includes its audio. Song reference also sends a separate audio excerpt when enabled.</p><h3>Edit and export</h3><p>Select a clip or music waveform to edit it. Drag edges to trim or drag the body to reorder. On a trimmed clip, drag ↔ Slip to choose a different part of the source at the same length. Hold ${slipKey} and drag for finer control. Right-click for more actions. History restores saved edits. Export plays the music track over the cut.</p>${action('shortcuts', 'Keyboard shortcuts', 'CircleHelp')}<a class="outline" href="https://dev.meta.ai/docs/muse-video" target="_blank" rel="noreferrer">Muse Video 2 guide ${icon('ArrowUpRight')}</a>`,
     ),
 });
 async function click(e) {

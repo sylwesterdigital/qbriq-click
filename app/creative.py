@@ -1,0 +1,334 @@
+"""Deterministic, bounded, audio-reactive finishing for timeline MP4 exports."""
+import array
+import math
+import random
+import sys
+
+FPS = 24
+RATE = 12000
+FLAGS = ("drift", "pulse", "shake", "colour", "glitch", "bassBoost", "compress", "echo")
+GRADES = ("original", "warm", "cyberpunk", "matrix", "noir")
+SCANS = ("off", "auto", "rows", "columns")
+TRANSITIONS = ("none", "fade", "random", "wipe", "slide")
+NAMES = dict(clean="Clean", drift="Cinematic drift", pulse="Pulse", kinetic="Kinetic",
+             spectral="Spectral", redline="Redline", custom="Custom")
+
+
+def preset(strength, **opts):
+    return dict({key: False for key in FLAGS}, strength=strength, grade="original",
+                scan="off", transition="none", transitionSeconds=.65) | opts
+
+
+PRESETS = {
+    "clean": preset(0),
+    "drift": preset(25, drift=True, transition="fade"),
+    "pulse": preset(50, drift=True, pulse=True, transition="fade"),
+    "kinetic": preset(75, drift=True, pulse=True, shake=True, transition="random", grade="warm"),
+    "spectral": preset(100, drift=True, pulse=True, shake=True, colour=True, glitch=True,
+                       transition="random", grade="cyberpunk"),
+    "redline": preset(135, drift=True, pulse=True, shake=True, colour=True, glitch=True,
+                      transition="random", transitionSeconds=.4, grade="matrix", scan="auto"),
+}
+DEFAULT = dict(PRESETS["clean"], preset="clean", seed=42)
+
+
+def normalize(raw):
+    from model import check
+    check(isinstance(raw, dict), "Invalid creative export settings.")
+    name = raw.get("preset", "clean")
+    check(isinstance(name, str) and name in NAMES, "Choose a creative export preset.")
+    result = dict(PRESETS["pulse"] if name == "custom" else PRESETS[name], preset=name, seed=42)
+    for key, lo, hi in (("seed", 0, 4294967295), ("strength", 10, 150)):
+        if key == "strength" and name == "clean":
+            continue
+        value = raw.get(key, result[key])
+        check(type(value) is int and lo <= value <= hi, "Creative export value is out of range.")
+        result[key] = value
+    if name == "custom":
+        for key in FLAGS:
+            value = raw.get(key, result[key])
+            check(type(value) is bool, "Invalid creative effect option.")
+            result[key] = value
+        for key, allowed in (("grade", GRADES), ("scan", SCANS), ("transition", TRANSITIONS)):
+            value = raw.get(key, result[key])
+            check(isinstance(value, str) and value in allowed, "Invalid creative effect choice.")
+            result[key] = value
+    if name != "clean":
+        value = raw.get("transitionSeconds", result["transitionSeconds"])
+        check(type(value) in (int, float) and math.isfinite(value) and .15 <= value <= 1.5,
+              "Transition duration must be 0.15–1.5 seconds.")
+        result["transitionSeconds"] = value
+    return result
+
+
+def visual(style):
+    return bool(style and (any(style[k] for k in FLAGS[:5]) or style["grade"] != "original"
+                           or style["scan"] != "off" or style["transition"] != "none"))
+
+
+def reactive(style):
+    return bool(style and (any(style[k] for k in ("pulse", "shake", "colour", "glitch"))
+                           or style["scan"] != "off"))
+
+
+def audio_filters(style):
+    if not style:
+        return []
+    gain = style["strength"] / 100
+    filters = []
+    if style["bassBoost"]:
+        filters.append(f"bass=f=95:g={min(9,3.5*gain):.3f}")
+    if style["compress"]:
+        filters.append(f"acompressor=threshold=0.125:ratio={1+2.5*gain:.3f}:attack=15:release=180:makeup=1")
+    if style["echo"]:
+        filters.append(f"aecho=0.85:0.9:90|180:{.14*gain:.3f}|{.07*gain:.3f}")
+    if filters:
+        filters.append("alimiter=limit=0.94:level=0:latency=1")
+    return filters
+
+
+def check_filters(style):
+    """Fail clearly if the host FFmpeg lacks a selected filter; never install packages."""
+    import media
+    available = media.run(["ffmpeg", "-hide_banner", "-filters"], 20).decode(errors="replace")
+    names = {parts[1] for line in available.splitlines() if len(parts := line.split()) >= 3}
+    needed = set()
+    if any(style[k] for k in ("drift","pulse","shake")):
+        needed.add("zoompan")
+    if style["colour"] or style["grade"] == "noir":
+        needed.add("hue")
+    if style["grade"] not in ("original","noir"):
+        needed.add("colorbalance")
+    if style["grade"] != "original":
+        needed.add("eq")
+    if style["glitch"]:
+        needed.update(("chromashift","drawgrid"))
+    if style["scan"] != "off":
+        needed.update(("split","crop","tpad","hstack","vstack"))
+    if style["transition"] != "none":
+        needed.add("xfade")
+    if reactive(style):
+        needed.update(("aresample","lowpass","highpass"))
+    if style["bassBoost"]:
+        needed.add("bass")
+    if style["compress"]:
+        needed.add("acompressor")
+    if style["echo"]:
+        needed.add("aecho")
+    if audio_filters(style):
+        needed.add("alimiter")
+    missing = sorted(needed-names)
+    if missing:
+        raise media.MediaError("This FFmpeg lacks creative filters: " + ", ".join(missing) +
+                               ". Disable those effects or choose Clean.")
+    
+
+def analyse(path, frames):
+    """Measure per-frame RMS loudness and three actual frequency bands, stereo."""
+    import media
+    bands = ("anull", "lowpass=f=180", "highpass=f=180,lowpass=f=2800", "highpass=f=2800")
+    features = []
+    step = RATE // FPS * 2
+    for band in bands:
+        raw = media.ff("-i", path, "-vn", "-af", "aresample=12000," + band,
+                       "-ac", 2, "-ar", RATE, "-f", "s16le", "-")
+        samples = array.array("h", raw)
+        del raw
+        if sys.byteorder != "little":
+            samples.byteswap()
+        db = []
+        for n in range(frames):
+            part = samples[n*step:(n+1)*step]
+            rms = math.sqrt(sum(v*v for v in part) / max(1, step)) / 32768
+            db.append(20 * math.log10(max(1e-8, rms)))
+        del samples
+        ordered = sorted(db)
+        hi = max(-55., ordered[int(.95 * (len(db)-1))])
+        lo = min(hi-8., max(hi-30., ordered[int(.15 * (len(db)-1))]))
+        features.append([max(0., min(1., (x-lo)/(hi-lo))) for x in db])
+    level, bass, mid, top = features
+    accents = [0.] * frames
+    for n in range(frames):
+        p = max(0, n-2)
+        accents[n] = min(1., 1.2*max(0., bass[n]-bass[p]) + .75*max(0., level[n]-level[p])
+                         + .52*max(0., mid[n]-mid[p]) + .48*max(0., top[n]-top[p]))
+    # Fast attack / natural release; no smoothing ahead of the timeline audio.
+    for values in features:
+        previous = 0.
+        for n, value in enumerate(values):
+            previous += (value-previous) * (.65 if value > previous else .19)
+            values[n] = previous
+    return dict(zip(("level", "bass", "mid", "top", "accent"), features + [accents]))
+
+
+def curve(values, variable="on", stride=4):
+    """A balanced, piecewise-linear expression; O(log n) evaluation per frame.
+
+    Sent as a local filtergraph file, never in the OS command-line environment.
+    """
+    if len(values) <= 1:
+        return f"{values[0] if values else 0.:.5f}"
+    points = list(range(0, len(values)-1, stride)) + [len(values)-1]
+    def leaf(i):
+        a,b = points[i:i+2]
+        v = values[a]
+        slope = (values[b]-v)/(b-a)
+        return f"({v:.5f}+({slope:.7f})*({variable}-{a}))"
+    def tree(a,b):
+        if b-a == 1:
+            return leaf(a)
+        pivot = (a+b)//2
+        return f"if(lt({variable},{points[pivot]}),{tree(a,pivot)},{tree(pivot,b)})"
+    return tree(0,len(points)-1)
+
+
+def gate_expression(gates):
+    spans = []
+    for i,value in enumerate(gates):
+        if value and (i == 0 or not gates[i-1]):
+            spans.append([i,i])
+        elif value:
+            spans[-1][1] = i
+    def tree(a,b):
+        if b-a == 1:
+            lo,hi = spans[a]
+            return f"between(n,{lo},{hi})"
+        mid = (a+b)//2
+        return f"if(lt(n,{spans[mid][0]}),{tree(a,mid)},{tree(mid,b)})"
+    return tree(0,len(spans)) if spans else "0"
+
+
+def rng_for(style, shot, salt=0):
+    return random.Random(style["seed"] ^ ((shot+1)*0x9e3779b9) ^ salt)
+
+
+def transition_for(style, shot, previous, count):
+    mode = style["transition"]
+    frames = min(round(style["transitionSeconds"]*FPS), count-1, previous-1)
+    if mode == "none" or frames < 3:
+        return None
+    if mode == "random":
+        mode = rng_for(style, shot, 0x72).choice(("fade", "wipe", "slide", "smooth", "circle"))
+    if mode == "wipe":
+        mode = rng_for(style, shot, 0x17).choice(("wipeleft", "wiperight", "wipeup", "wipedown"))
+    if mode == "slide":
+        mode = rng_for(style, shot, 0x19).choice(("slideleft", "slideright", "slideup", "slidedown"))
+    if mode == "smooth":
+        mode = rng_for(style, shot, 0x20).choice(("smoothleft", "smoothright"))
+    if mode == "circle":
+        mode = "circleopen"
+    return mode, frames
+
+
+def grade_filters(style):
+    k = style["strength"]/100
+    mode = style["grade"]
+    if mode == "original":
+        return []
+    if mode == "noir":
+        return [f"hue=s=0", f"eq=contrast={1+.14*k:.4f}:brightness={-.02*k:.4f}"]
+    coefficients = {"warm": (.17, .025, -.16), "cyberpunk": (-.17, .08, .19),
+                    "matrix": (-.20, .28, -.16)}[mode]
+    r,g,b = [x*k for x in coefficients]
+    return [f"colorbalance=rs={r:.4f}:gs={g:.4f}:bs={b:.4f}:rm={r*.7:.4f}:gm={g*.7:.4f}:bm={b*.7:.4f}",
+            f"eq=contrast={1+.09*k:.4f}:saturation={1+.20*k:.4f}"]
+
+
+def graph(style, features, start, count, shot, dimensions, base, transition=None, ass=False, hold=False):
+    """Fixed-resolution per-shot render; all numeric expressions are generated."""
+    w,h = dimensions
+    k = style["strength"]/100
+    data = {key: values[start:start+count] for key,values in features.items()}
+    def values(key):
+        return data.get(key) or [0.]
+    def env(key, variable="on", stride=4):
+        return curve(values(key), variable, stride)
+    rng = rng_for(style, shot)
+    phase = rng.uniform(0, 6.283)
+    filters = [base, f"trim=end_frame={count}", "setpts=PTS-STARTPTS"]
+    moving = style["drift"] or style["pulse"] or style["shake"]
+    if moving:
+        # Oversample for smoother subpixel movement. Keep source framing and
+        # preserve frame rate even on speed-adjusted video clips.
+        filters.append(f"scale={w*2}:{h*2}:flags=bilinear")
+        z = ["1.0"]
+        if style["drift"]:
+            z.append(f"{.034*k:.5f}*(1.5+sin(on*0.025+{phase:.5f}))")
+        if style["pulse"]:
+            z.append(f"{.10*k:.5f}*({env('bass')})+{.032*k:.5f}*({env('level')})")
+        if style["shake"]:
+            z.append(f"{.027*k:.5f}")
+        x = ["0.5"]
+        y = ["0.5"]
+        if style["drift"]:
+            x.append(f".26*sin(on*0.018+{phase:.5f})")
+            y.append(f".22*cos(on*0.014+{phase:.5f})")
+        if style["shake"]:
+            shake = env("top")
+            x.append(f"{.15*min(1,k):.5f}*({shake})*sin(on*1.41+{phase:.5f})")
+            y.append(f"{.13*min(1,k):.5f}*({shake})*cos(on*1.77+{phase:.5f})")
+        filters.append(f"zoompan=z='{'+'.join(z)}':x='(iw-iw/zoom)*({'+'.join(x)})':"
+                       f"y='(ih-ih/zoom)*({'+'.join(y)})':d=1:s={w}x{h}:fps=24")
+    filters.extend(grade_filters(style))
+    if style["colour"]:
+        hue = f"{12*k:.4f}*sin(n*.022+{phase:.5f})+{21*k:.4f}*({env('mid','n')})"
+        filters.append(f"hue=h='{hue}'")
+    if style["glitch"]:
+        # Short audio-accent-triggered chromatic tears, no strobe or full-frame flash.
+        a, t, l = values("accent"), values("top"), values("level")
+        gates = [0.] * count
+        cooldown = 0
+        for n in range(count):
+            if n < cooldown:
+                continue
+            at = min(n,len(a)-1)
+            energy = max(a[at], .65*t[at]+.35*l[at])
+            if energy > max(.39,.73-.20*k) and rng.random() < .28+.12*min(k,1):
+                span = rng.randint(3, max(3,round(5*k)))
+                for i in range(n,min(count,n+span)):
+                    gates[i] = 1.
+                cooldown = n+max(12,span+8)
+        if any(gates):
+            gate = gate_expression(gates)
+            shift = max(2,round(9*k))
+            filters.extend([f"chromashift=cbh={shift}:crh={-shift}:enable='{gate}'",
+                            f"drawgrid=w=iw:h={max(4,round(8/k))}:t=1:c=black@0.25:enable='{gate}'"])
+    # Normalize before split and stack; tpad is applied after cropping each
+    # band so the temporal history has bounded memory, rather than N full frames.
+    filters.append("format=yuv420p")
+    chains = ["[0:v]"+",".join(filters)+"[motion]"]
+    label = "motion"
+    scan = style["scan"]
+    if scan != "off" and count >= 4:
+        if scan == "auto":
+            scan = rng.choice(("rows","columns"))
+        axis = h if scan == "rows" else w
+        bands = 6
+        bass = values("bass")
+        delay = min(count-1, max(2, round((5+7*sum(bass)/len(bass))*k)), 18)
+        chains.append(f"[{label}]split={bands}"+"".join(f"[s{i}]" for i in range(bands)))
+        for i in range(bands):
+            lo = 2*((axis//2)*i//bands)
+            hi = 2*((axis//2)*(i+1)//bands)
+            width,height,x,y = (w,hi-lo,0,lo) if scan=="rows" else (hi-lo,h,lo,0)
+            d = round(delay*(i if shot%2==0 else bands-1-i)/(bands-1))
+            chains.append(f"[s{i}]crop={width}:{height}:{x}:{y},tpad=start={d}:start_mode=clone[b{i}]")
+        stack = "vstack" if scan == "rows" else "hstack"
+        chains.append("".join(f"[b{i}]" for i in range(bands))+f"{stack}=inputs={bands}[scan]")
+        label = "scan"
+    if transition:
+        name, duration = transition
+        chains.extend([f"[{label}]format=yuv444p,setsar=1,setpts=PTS-STARTPTS,fps=24[incoming]",
+                       f"[1:v]trim=end_frame={duration+1},format=yuv444p,setsar=1,setpts=PTS-STARTPTS,fps=24[outgoing]",
+                       f"[outgoing][incoming]xfade=transition={name}:duration={duration/24:.8f}:offset=0,format=yuv420p[transition]"])
+        label = "transition"
+    # Save the final *picture* frame for the following boundary, before
+    # subtitles, so the prior caption cannot ghost into a new shot.
+    chains.append(f"[{label}]trim=end_frame={count},settb=1/24,setpts=N[bounded]")
+    label = "bounded"
+    if hold:
+        chains.append(f"[{label}]split=2[picture][last]")
+        chains.append(f"[last]select='eq(n,{count-1})'[hold]")
+        label = "picture"
+    chains.append(f"[{label}]"+("ass=filename=captions.ass," if ass else "")+"format=yuv420p[v]")
+    return ";\n".join(chains)+"\n"

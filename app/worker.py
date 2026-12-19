@@ -227,10 +227,20 @@ class Worker:
                     def progress(i, count):
                         self.change(ident, status="rendering", message=f"Shot {i} of {count}")
 
-                    self.event(ident, "Local export started", f"{len(state['shots'])} shots")
+                    from creative import NAMES
+                    finish_style = state.get("exportStyle")
+                    preset = finish_style.get("preset", "clean") if finish_style else "clean"
+                    self.event(ident, "Local export started", f"{len(state['shots'])} shots · {NAMES.get(preset, 'Clean')}")
+
+                    def phase(message):
+                        self.change(ident, status="rendering", message=message)
+                        self.event(ident, message)
+
                     progress(0, len(state["shots"]))
-                    media.render(state, assets, self.store.files, dest, progress)
-                    name = job["name"] + " • full cut"
+                    media.render(state, assets, self.store.files, dest, progress,
+                                 burn_captions=state.get("captionStyle", {}).get("burnIn", False),
+                                 creative_style=finish_style, phase=phase)
+                    name = job["name"] + (" • full cut" if preset == "clean" else " • " + NAMES[preset])
                 else:
                     secret = self.store.vault.decrypt(job["token"]).decode()
                     client = self.client(secret)

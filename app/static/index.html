@@ -11,6 +11,8 @@
     <script defer src="/static/timeline.js"></script>
     <script defer src="/static/tools.js"></script>
     <script defer src="/static/storyboard.js"></script>
+    <script defer src="/static/captions.js"></script>
+    <script defer src="/static/creative.js"></script>
   </head>
   <body>
     <div id="sprite" aria-hidden="true"><!-- icon-sprite --></div>
@@ -19,7 +21,7 @@
     <div id="studio" hidden>
       <header>
         <button class="logo" data-act="projects" title="Project gallery">
-          <img src="/static/mark.svg" alt="" />qbriq<span>.click</span><small class="appVersion">v0.2.9</small>
+          <img src="/static/mark.svg" alt="" />qbriq<span>.click</span><small class="appVersion">v0.2.11</small>
         </button>
         <div class="divider"></div>
         <button data-act="projects" class="subtle projectNav"><i data-i="LayoutGrid"></i>Projects</button
@@ -73,6 +75,10 @@
           >
             <i data-i="ImagePlus"></i><span>Use frame</span>
           </button>
+          <div class="captionToolbar">
+            <button class="icon" id="captionToggle" data-act="captions" aria-pressed="false" aria-label="Toggle captions" title="Toggle captions"><span class="ccGlyph">CC</span></button>
+            <button class="icon captionGear" data-act="captionSettings" aria-label="Caption appearance" title="Caption appearance"><i data-i="Settings"></i></button>
+          </div>
           <button class="subtle compact" data-act="fit" id="fit">Fit <i data-i="ChevronDown"></i></button
           ><button class="icon" data-act="full" title="Full screen"><i data-i="Maximize"></i></button>
         </div>
@@ -85,6 +91,7 @@
               hidden
             ></video>
             <button data-act="addShot" id="blank"><i data-i="Clapperboard"></i>Add a shot</button>
+            <div id="captionOverlay" class="captionOverlay" hidden></div>
           </div>
         </div>
         <div id="transport">

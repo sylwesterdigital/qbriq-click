@@ -2208,3 +2208,74 @@ kbd {
  .captionHeading,.captionRow { grid-template-columns: 59px 59px minmax(0,1fr) 24px; gap: 4px; }
  .captionRow input { padding: 6px 4px; font-size: 12px; }
 }
+
+/* Caption overlay scales with the actual picture frame, including fullscreen. */
+#frame, .captionDemo { container-type: size; }
+.captionToolbar { display:flex; align-items:center; gap:2px; flex:none; }
+.captionToolbar .icon { width:30px; height:30px; padding:4px; }
+.ccGlyph { font:700 10px/1.1 Arial,sans-serif; letter-spacing:.1px; border:1.5px solid currentColor; border-radius:3px; padding:2px 3px; }
+.captionGear svg { width:15px; height:15px; }
+.captionOverlay {
+  position:absolute; z-index:3; pointer-events:none;
+  bottom:var(--cc-visible-bottom,6%); left:50%; transform:translateX(-50%); width:max-content; max-width:var(--cc-visible-width,89%);
+  text-align:center; white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.2;
+  font-family:var(--cc-family,Arial,sans-serif); font-size:calc(var(--cc-size,4.5) * 1cqmin);
+  font-weight:var(--cc-weight,700); font-style:var(--cc-italic,normal); color:var(--cc-color,#fff);
+  -webkit-text-stroke:calc(var(--cc-outline,.208333) * 2cqmin) var(--cc-edge,#000);
+  paint-order:stroke fill; background:var(--cc-background,#0008);
+}
+.captionOverlay.captionBox { padding:.14em .27em; }
+.captionDemo {
+  position:relative; overflow:hidden; aspect-ratio:var(--demo-ratio); height:auto;
+  width:min(100%,var(--demo-width,360px)); margin:0 auto;
+  background:linear-gradient(145deg,#344756,#181921 54%,#57452c); border:1px solid #ffffff18;
+  border-radius:6px;
+}
+.captionDemo img { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
+.captionDemo .captionOverlay { max-width:89%; }
+.captionControls { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:14px 18px; align-items:end; }
+.captionRange span { display:flex; justify-content:space-between; gap:6px; }
+.captionRange output { color:var(--ink); font-variant-numeric:tabular-nums; }
+.captionRange input { width:100%; accent-color:var(--lime); }
+.captionColour input[type=color] { display:block; width:100%; height:32px; padding:3px; cursor:pointer; }
+.captionChecks { display:flex; flex-wrap:wrap; gap:10px 16px; align-items:center; }
+.captionCheck { display:flex !important; flex-direction:row !important; align-items:center; justify-content:flex-start; gap:8px; color:var(--ink); font-size:12px; cursor:pointer; }
+.captionCheck input { accent-color:var(--lime); width:16px; height:16px; flex:none; margin:0; }
+.captionControls .fontFlags { min-height:32px; }
+.exportCaptionOption { padding:10px; border:var(--border); border-radius:5px; margin-top:8px; }
+@media(max-width:1150px) {
+  #view #modeTag { display:none; }
+  #view #frameReference span { display:none; }
+}
+@media(max-width:430px) {
+  #view .bar { gap:4px; }
+  .captionToolbar .icon { width:27px; }
+  .captionControls { gap:12px; }
+}
+
+.creativeExport { border:var(--border); border-radius:8px; padding:13px; display:grid; gap:11px; margin:12px 0; }
+.creativeExport h3 { margin:0; font-size:13px; }
+.creativeExport h4 { font-size:12px; margin:13px 0 8px; }
+.creativeExport h4 .small { margin-left:5px; font-weight:400; }
+.creativeExport p.small { line-height:1.45; margin:0; }
+.creativeExport #finishOptions { display:grid; gap:12px; }
+.finishSelect select { width:100%; font-size:14px; }
+.finishStrength { gap:10px; }
+.finishStrength label { min-width:54px; font-size:12px; }
+.finishStrength input { min-width:40px; flex:1; width:100%; accent-color:var(--lime); }
+.finishStrength output { min-width:38px; text-align:right; color:var(--ink); font-variant-numeric:tabular-nums; }
+.finishSeed { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:10px; align-items:end; }
+.finishSeed input { width:100%; }
+.finishSeed button { height:36px; margin-bottom:0; }
+.finishChecks, .finishGrid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:10px 12px; }
+.finishGrid { margin-top:14px; }
+.finishGrid input,.finishGrid select { min-width:0; width:100%; }
+.finishChecks label { line-height:1.3; }
+#finishCustom { border-top:var(--border); }
+#finishSafety { border-top:var(--border); padding-top:10px; }
+.srOnly { position:absolute; width:1px; height:1px; padding:0; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; }
+@media(max-width:430px) {
+  .creativeExport { padding:10px; }
+  .finishGrid,.finishChecks { gap:10px 8px; }
+  .finishChecks label { font-size:11px; }
+}
