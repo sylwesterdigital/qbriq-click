@@ -7,24 +7,29 @@ const finishPresets={
   clean:finishPreset(0),
   drift:finishPreset(25,{drift:true,transition:'fade'}),
   pulse:finishPreset(50,{drift:true,pulse:true,transition:'fade'}),
-  kinetic:finishPreset(75,{drift:true,pulse:true,shake:true,transition:'random',grade:'warm'}),
-  spectral:finishPreset(100,{drift:true,pulse:true,shake:true,colour:true,glitch:true,transition:'random',grade:'cyberpunk'}),
-  redline:finishPreset(135,{drift:true,pulse:true,shake:true,colour:true,glitch:true,transition:'random',transitionSeconds:.4,grade:'matrix',scan:'auto'}),
+  kinetic:finishPreset(75,{drift:true,pulse:true,transition:'random',grade:'warm'}),
+  spectral:finishPreset(100,{drift:true,pulse:true,colour:true,glitch:true,transition:'random',grade:'cyberpunk'}),
+  redline:finishPreset(135,{drift:true,pulse:true,colour:true,glitch:true,transition:'random',transitionSeconds:.4,grade:'matrix',scan:'auto'}),
 };
 const finishNames={clean:'Clean · original timeline',drift:'Cinematic Drift · subtle',pulse:'Pulse · moderate',
   kinetic:'Kinetic · energetic',spectral:'Spectral · intense',redline:'Redline · extreme',custom:'Custom'};
 const finishDescriptions={
   clean:'Original timing, framing and audio. No creative effects.',
-  drift:'Slow cinematic zoom and pan, with gentle dissolves.',
-  pulse:'Smooth movement and zoom responding to bass and volume. Dissolves at cuts.',
-  kinetic:'Bass-driven zoom, treble-driven shake, warm grading and varied transitions.',
+  drift:'Slow centred cinematic zoom, with gentle dissolves.',
+  pulse:'Smooth, centred zoom responding to bass and volume. Dissolves at cuts.',
+  kinetic:'Stronger centred bass-driven zoom, warm grading and varied transitions.',
   spectral:'Electric cyan grade, midrange hue modulation and audio-triggered chromatic glitch.',
-  redline:'Deep bass pulses, green phosphor grade, shake, glitch and delayed row/column slit-scan. Intense movement.',
+  redline:'Deep centred bass pulses, green phosphor grade, glitch and delayed row/column slit-scan.',
   custom:'Choose and combine the effects below.',
 };
 let finishDraft=null;
 function creativeExportUI() {
-  finishDraft=structuredClone(S.exportStyle||{...finishPresets.clean,preset:'clean',seed:42});
+  const saved=S.exportStyle||{...finishPresets.clean,preset:'clean',seed:42};
+  // Named presets use their current defaults, even when an older project
+  // saved a preset that used to include shake. Preserve explicit custom choices.
+  finishDraft=structuredClone(finishPresets[saved.preset]?
+    {...finishPresets[saved.preset],preset:saved.preset,seed:saved.seed,
+      strength:saved.strength,transitionSeconds:saved.transitionSeconds}:saved);
   return `<section class="creativeExport">
     <div class="row"><h3>Export treatment</h3><div class="spacer"></div><span class="small">Local render</span></div>
     <label class="finishSelect"><span class="srOnly">Creative export preset</span><select id="exportPreset">${Object.entries(finishNames).map(([v,n])=>`<option value="${v}" ${finishDraft.preset===v?'selected':''}>${n}</option>`).join('')}</select></label>
@@ -36,7 +41,7 @@ function creativeExportUI() {
       <div id="finishCustom" hidden>
         <h4>Motion & optical effects</h4>
         <div class="finishChecks">
-          ${[['drift','Slow pan / zoom'],['pulse','Bass & volume pulse'],['shake','Treble shake'],['colour','Colour modulation'],['glitch','Chromatic glitch']].map(([k,n])=>`<label class="captionCheck"><input type="checkbox" id="fin_${k}">${n}</label>`).join('')}
+          ${[['drift','Slow centred zoom'],['pulse','Bass & volume pulse'],['shake','Treble shake (intentional movement)'],['colour','Colour modulation'],['glitch','Chromatic glitch']].map(([k,n])=>`<label class="captionCheck"><input type="checkbox" id="fin_${k}">${n}</label>`).join('')}
         </div>
         <div class="finishGrid">
           <label>Colour grade<select id="fin_grade"><option value="original">Original</option><option value="warm">Cinematic warm</option><option value="cyberpunk">Cyberpunk cyan</option><option value="matrix">Matrix green</option><option value="noir">Noir</option></select></label>

@@ -23,10 +23,10 @@ PRESETS = {
     "clean": preset(0),
     "drift": preset(25, drift=True, transition="fade"),
     "pulse": preset(50, drift=True, pulse=True, transition="fade"),
-    "kinetic": preset(75, drift=True, pulse=True, shake=True, transition="random", grade="warm"),
-    "spectral": preset(100, drift=True, pulse=True, shake=True, colour=True, glitch=True,
+    "kinetic": preset(75, drift=True, pulse=True, transition="random", grade="warm"),
+    "spectral": preset(100, drift=True, pulse=True, colour=True, glitch=True,
                        transition="random", grade="cyberpunk"),
-    "redline": preset(135, drift=True, pulse=True, shake=True, colour=True, glitch=True,
+    "redline": preset(135, drift=True, pulse=True, colour=True, glitch=True,
                       transition="random", transitionSeconds=.4, grade="matrix", scan="auto"),
 }
 DEFAULT = dict(PRESETS["clean"], preset="clean", seed=42)
@@ -234,6 +234,26 @@ def grade_filters(style):
             f"eq=contrast={1+.09*k:.4f}:saturation={1+.20*k:.4f}"]
 
 
+# Smooth only the camera envelope, not the other audio-reactive effects.
+# At 24 fps a 3-frame Gaussian sigma suppresses frame-to-frame bass flutter
+# while still following musical beats. Read across shot boundaries so cuts
+# don't artificially reset the envelope.
+_PULSE_RADIUS = 9
+_PULSE_WEIGHTS = [math.exp(-.5*(offset/3)**2)
+                  for offset in range(-_PULSE_RADIUS, _PULSE_RADIUS+1)]
+_PULSE_WEIGHT_SUM = sum(_PULSE_WEIGHTS)
+
+
+def pulse_envelope(features, start, count):
+    """Soft, bounded bass/volume zoom gain from the mixed soundtrack."""
+    bass, level = features.get("bass", []), features.get("level", [])
+    def sample(values, n):
+        return values[max(0, min(n, len(values)-1))] if values else 0.
+    return [sum(weight*(.065*sample(bass,n+offset)+.020*sample(level,n+offset))
+                for offset,weight in zip(range(-_PULSE_RADIUS, _PULSE_RADIUS+1), _PULSE_WEIGHTS))
+            / _PULSE_WEIGHT_SUM for n in range(start,start+count)]
+
+
 def motion_filter(style, env, phase):
     """Inverse affine mapping with fractional source coordinates.
 
@@ -248,14 +268,14 @@ def motion_filter(style, env, phase):
     if style["drift"]:
         z.append(f"{.034*k:.7f}*(1.5+sin((in-1)*0.025+{phase:.7f}))")
     if style["pulse"]:
-        z.append(f"{.10*k:.7f}*({env('bass','(in-1)')})+{.032*k:.7f}*({env('level','(in-1)')})")
+        z.append(f"{k:.7f}*({env('zoom','(in-1)',stride=1)})")
     if style["shake"]:
         z.append(f"{.027*k:.7f}")
     x = ["0.5"]
     y = ["0.5"]
-    if style["drift"]:
-        x.append(f".26*sin((in-1)*0.018+{phase:.7f})")
-        y.append(f".22*cos((in-1)*0.014+{phase:.7f})")
+    # A zoom always has a fixed optical centre. Independent x/y oscillators
+    # created oval/figure-eight motion, especially when bass changed the crop.
+    # Translation is reserved for the explicitly selected shake effect.
     if style["shake"]:
         shake = env("top", "(in-1)")
         x.append(f"{.15*min(1,k):.7f}*({shake})*sin((in-1)*1.41+{phase:.7f})")
@@ -277,6 +297,8 @@ def graph(style, features, start, count, shot, dimensions, base, transition=None
     w,h = dimensions
     k = style["strength"]/100
     data = {key: values[start:start+count] for key,values in features.items()}
+    if style["pulse"]:
+        data["zoom"] = pulse_envelope(features, start, count)
     def values(key):
         return data.get(key) or [0.]
     def env(key, variable="on", stride=4):

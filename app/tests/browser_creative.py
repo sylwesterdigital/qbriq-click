@@ -38,6 +38,7 @@ class CreativeBrowserTests(unittest.TestCase):
         p.click("#customiseFinish")
         expect(p.locator("#exportPreset")).to_have_value("custom")
         expect(p.locator("#finishCustom")).to_be_visible()
+        expect(p.locator("#fin_shake")).not_to_be_checked()
         p.uncheck("#fin_glitch")
         p.select_option("#fin_scan","columns")
         p.select_option("#fin_grade","warm")

@@ -30,15 +30,15 @@ The thumbnail grid keeps its aspect ratio and column sizing even with large stor
 
 Choose **Export** and an **Export treatment**. Clean is the original exporter. Five creative presets add progressively stronger motion and finishing:
 
-- **Cinematic Drift** – slow zoom/pan and soft crossfades.
-- **Pulse** – bass and volume drive scale while a slow pan animates stills.
-- **Kinetic** – stronger movement, treble-driven shake, warm grading and seeded transitions.
+- **Cinematic Drift** – slow centred zoom and soft crossfades.
+- **Pulse** – smoothed bass and volume drive a centred zoom.
+- **Kinetic** – stronger centred zoom, warm grading and seeded transitions.
 - **Spectral** – cyberpunk cyan, changing hue and accent-triggered chromatic glitch.
-- **Redline** – strong pulse and shake, green phosphor grade, glitch, and temporal row/column slit-scan.
+- **Redline** – strong centred pulse, green phosphor grade, glitch, and temporal row/column slit-scan.
 
 Select **Custom** or **Customise this preset** to combine drift, pulse, shake, colour modulation, glitch, independent grading, horizontal/vertical/automatic slit-scan and transitions. Adjust intensity, transition duration and seed. Bass boost, dynamics compression and short echo are independent opt-in audio finishing controls. Studio saves the choice per project. The same seed gives repeatable treatment choices on the same edit. Clean exports are always available.
 
-The worker mixes the actual edited timeline audio first, then measures stereo RMS volume and filtered bass (below 180 Hz), midrange (180–2800 Hz) and treble (above 2800 Hz). Audio envelopes and transient changes drive the visual effects, including during instrumental passages with no lyrics. Slow drift also works in silence. The temporal scan uses six delayed spatial bands from the current moving image, with spread influenced by bass. This is a bounded row/column implementation inspired by REDLINE; it does not implement the standalone script's radial/fluid scanner or hard strobe. Transitions blend or wipe from the preceding shot's final picture frame into the next shot without stealing time from either clip. Very short cuts stay hard cuts.
+The worker mixes the actual edited timeline audio first, then measures stereo RMS volume and filtered bass (below 180 Hz), midrange (180–2800 Hz) and treble (above 2800 Hz). Audio envelopes and transient changes drive the visual effects, including during instrumental passages with no lyrics. Slow drift also works in silence. Zoom effects keep a fixed optical centre and use a smoothed bass/volume envelope rather than lateral oscillators. Camera shake is available only when explicitly enabled in Custom. The temporal scan uses six delayed spatial bands from the current moving image, with spread influenced by bass. This is a bounded row/column implementation inspired by REDLINE; it does not implement the standalone script's radial/fluid scanner or hard strobe. Transitions blend or wipe from the preceding shot's final picture frame into the next shot without stealing time from either clip. Very short cuts stay hard cuts.
 
 The render remains 24 fps at the project aspect ratio and keeps all clip timings and caption positions. Caption burn-in stays optional and is composited after all effects. The audio track is unchanged apart from normal MP4 encoding unless audio finishing is explicitly enabled. The generated treatment is baked into the exported MP4 in Media; the editable timeline and direct Muse timeline references remain unmodified. Creative effects are applied during export, not rendered live in the timeline monitor. Redline contains pronounced motion and optical glitches; review the output before publishing.
 

@@ -10,7 +10,6 @@ import wave
 import creative
 import media
 import model
-import studio
 
 
 class CreativeExportTests(unittest.TestCase):
@@ -20,6 +19,7 @@ class CreativeExportTests(unittest.TestCase):
             style=creative.normalize({"preset":name})
             self.assertIn(style["grade"],creative.GRADES)
             self.assertEqual(creative.audio_filters(style),[])
+            self.assertFalse(style["shake"], "Camera shake must be an explicit custom effect")
         self.assertFalse(creative.visual(creative.normalize({})))
         self.assertTrue(creative.reactive(creative.normalize({"preset":"redline"})))
         for bad in ({"preset":"unknown"},{"preset":"pulse","seed":-1},{"preset":"redline","strength":1000},
@@ -33,6 +33,7 @@ class CreativeExportTests(unittest.TestCase):
         self.assertIsNone(creative.transition_for(s,1,2,48))
         c=creative.normalize({"preset":"custom","bassBoost":True,"compress":True,"echo":True})
         self.assertEqual(len(creative.audio_filters(c)),4)
+        self.assertTrue(creative.normalize({"preset":"custom","shake":True})["shake"])
 
     @staticmethod
     def music(path):
@@ -142,7 +143,53 @@ class CreativeExportTests(unittest.TestCase):
             self.assertGreaterEqual(len(set(values)),45)
             self.assertLess(max(abs(b-a) for a,b in zip(values,values[1:])),.25)
 
+    def test_zoom_pulse_keeps_fixed_optical_centre(self):
+        # Real fractional-pixel render with both drift and pulse at maximum
+        # strength. The source has a centred white rectangle on black; its
+        # apparent size should change without tracing a circle/figure-eight.
+        w,h,count=640,360,96
+        style=creative.normalize({"preset":"custom","strength":150,
+                                  "drift":True,"pulse":True,"shake":False,
+                                  "transition":"none"})
+        # Abrupt on/off beats plus isolated one-frame spikes challenge the
+        # smoothing, unlike the constant tones used in the audio tests.
+        bass=[float(12 <= n%24 < 20 or n%24 == 4) for n in range(count)]
+        levels=[.4+.4*v for v in bass]
+        features={"bass":bass,"level":levels}
+        with tempfile.TemporaryDirectory() as tmp:
+            script=Path(tmp)/"zoom.ffgraph"
+            script.write_text(creative.graph(style,features,0,count,0,(w,h),
+                                             "setsar=1,fps=24,format=yuv420p"))
+            source=f"color=c=black:s={w}x{h}:r=24:d=4,drawbox=x={w//2-80}:y={h//2-48}:w=160:h=96:color=white:t=fill"
+            result=media.ff("-f","lavfi","-i",source,"-filter_complex_threads",2,
+                            "-filter_complex_script",script,"-map","[v]","-frames:v",count,
+                            "-pix_fmt","gray","-f","rawvideo","-")
+        self.assertEqual(len(result),w*h*count)
+        widths, centres_x, centres_y = [],[],[]
+        for n in range(count):
+            frame=result[n*w*h:(n+1)*w*h]
+            row=frame[(h//2)*w:(h//2+1)*w]
+            col=frame[w//2::w]
+            widths.append(sum(row)/255)
+            centres_x.append(sum(i*v for i,v in enumerate(row))/sum(row))
+            centres_y.append(sum(i*v for i,v in enumerate(col))/sum(col))
+        self.assertGreater(max(widths)-min(widths),5, "Zoom must still visibly pulse")
+        self.assertLess(max(centres_x)-min(centres_x),.35, "Unintended horizontal motion")
+        self.assertLess(max(centres_y)-min(centres_y),.35, "Unintended vertical motion")
+        velocity=[b-a for a,b in zip(widths,widths[1:])]
+        self.assertLess(max(map(abs,velocity)),3., "Abrupt zoom jump")
+        self.assertLess(max(abs(b-a) for a,b in zip(velocity,velocity[1:])),1., "Zoom jerk")
+
+    def test_zoom_envelope_is_continuous_across_shots(self):
+        features={"bass":[0.]*12+[1.]*12+[0.]*12,"level":[.5]*36}
+        whole=creative.pulse_envelope(features,0,36)
+        self.assertEqual(whole[:18],creative.pulse_envelope(features,0,18))
+        self.assertEqual(whole[18:],creative.pulse_envelope(features,18,18))
+        self.assertGreater(max(whole)-min(whole),.04)
+        self.assertLess(max(abs(b-a) for a,b in zip(whole,whole[1:])),.01)
+
     def test_export_options_snapshot_and_default_clean(self):
+        import studio
         with tempfile.TemporaryDirectory() as tmp:
             app=studio.create_app(tmp,False)
             c=app.test_client()
