@@ -118,6 +118,30 @@ class CreativeExportTests(unittest.TestCase):
             self.assertGreater(sum(abs(a-b) for a,b in zip(frame(.25),frame(1.5))),10000)
             self.assertAlmostEqual(media.probe(out)[2],4,places=2)
 
+    def test_drift_uses_fractional_pixel_motion(self):
+        # Track a high-contrast vertical edge across 72 gentle drift frames.
+        # Integer crop-based zoompan produced long identical runs and >1px jumps.
+        # The subpixel sampler must move continuously rather than merely enlarging
+        # and rounding an integer crop at each frame.
+        w,h,count=640,360,72
+        style=creative.normalize({"preset":"drift","strength":25,"seed":42})
+        with tempfile.TemporaryDirectory() as tmp:
+            script=Path(tmp)/"motion.ffgraph"
+            graph=creative.graph(style,{},0,count,0,(w,h),"setsar=1,fps=24,format=yuv420p")
+            self.assertIn("perspective=",graph)
+            self.assertIn("interpolation=cubic",graph)
+            self.assertNotIn("zoompan=",graph)
+            script.write_text(graph)
+            source=f"nullsrc=s={w}x{h}:r=24:d=3,geq=lum=if(lt(X\\,{w//3})\\,16\\,235):cb=128:cr=128"
+            result=media.ff("-f","lavfi","-i",source,"-filter_complex_threads",2,
+                            "-filter_complex_script",script,"-map","[v]","-frames:v",count,
+                            "-pix_fmt","gray","-f","rawvideo","-")
+            self.assertEqual(len(result),w*h*count)
+            values=[sum(255-v for v in result[i*w*h+h//2*w:i*w*h+h//2*w+w])/255 for i in range(count)]
+            self.assertGreater(max(values)-min(values),1.)
+            self.assertGreaterEqual(len(set(values)),45)
+            self.assertLess(max(abs(b-a) for a,b in zip(values,values[1:])),.25)
+
     def test_export_options_snapshot_and_default_clean(self):
         with tempfile.TemporaryDirectory() as tmp:
             app=studio.create_app(tmp,False)

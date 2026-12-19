@@ -487,9 +487,14 @@ def render(state, assets, folder, dest, progress, window=None, burn_captions=Fal
                 script = tmp / "creative.ffgraph"
                 script.write_text(creative.graph(finish_style, features, left-start, count, i,
                                   SIZES[state["ratio"]], filters, transition, ass, hold), encoding="utf-8")
+                # Keep fine fractional-pixel changes through H.264 quantization.
+                # Leave the original Clean encoder and static-grade exports alone.
+                codec = CODEC.copy()
+                if any(finish_style[k] for k in ("drift", "pulse", "shake")):
+                    codec[codec.index("-crf") + 1] = "16"
                 args = [*seek, "-i", folder / item["file"], *extra,
                         "-filter_complex_threads", "2", "-filter_complex_script", script,
-                        "-map", "[v]", "-an", *CODEC, "-r", "24", "-frames:v", count, tmp / f"{i}.mp4"]
+                        "-map", "[v]", "-an", *codec, "-r", "24", "-frames:v", count, tmp / f"{i}.mp4"]
                 if hold:
                     args += ["-map", "[hold]", "-an", "-frames:v", 1, "-c:v", "png", "-threads", "1", "-update", "1", following_hold]
                 ff(*args, cwd=tmp, timeout=min(2400, max(240, count/24*5)))

@@ -1,10 +1,10 @@
-# qbriq.click · v0.2.11
+# qbriq.click · v0.2.12
 
 A single-page music video studio for macOS and Ubuntu. Flask serves the editor and private media. SQLite keeps accounts, edits, prompts, references and render jobs. A separate worker talks to Meta and renders local MP4s with FFmpeg. Frontend libraries, fonts and the sample project ship with the release.
 
-## Updating to v0.2.11
+## Updating to v0.2.12
 
-When the project shows **Saved** and current renders have finished, put the intact `QBRIQ_CLICK_RELEASE_v0.2.11.zip` in `updates/`. The existing watcher picks it up. Refresh Studio after the local service restarts and check the version beside the logo. The watcher stays at v0.1.6.
+When the project shows **Saved** and current renders have finished, put the intact `QBRIQ_CLICK_RELEASE_v0.2.12.zip` in `updates/`. The existing watcher picks it up. Refresh Studio after the local service restarts and check the version beside the logo. The watcher stays at v0.1.6.
 
 ### Creative MP4 exports
 
@@ -22,7 +22,7 @@ The worker mixes the actual edited timeline audio first, then measures stereo RM
 
 The render remains 24 fps at the project aspect ratio and keeps all clip timings and caption positions. Caption burn-in stays optional and is composited after all effects. The audio track is unchanged apart from normal MP4 encoding unless audio finishing is explicitly enabled. The generated treatment is baked into the exported MP4 in Media; the editable timeline and direct Muse timeline references remain unmodified. Creative effects are applied during export, not rendered live in the timeline monitor. Redline contains pronounced motion and optical glitches; review the output before publishing.
 
-All rendering uses the existing FFmpeg worker with bounded thread counts. No C++ compiler, new packages, AI calls or account changes are needed. Creative exports take longer than Clean. The worker logs soundtrack, analysis, shot and mux stages, and checks filter availability before rendering.
+All rendering uses the existing FFmpeg worker with bounded thread counts. No C++ compiler, new packages, AI calls or account changes are needed. Camera motion uses cubic interpolation of fractional source coordinates instead of integer crop positions, including on gentle Cinematic Drift. Motion exports use H.264 CRF 16 to retain subtle changes; existing Clean exports retain CRF 18. Creative exports can take longer and produce larger files than Clean. The worker logs soundtrack, analysis, shot and mux stages, and checks filter availability before rendering.
 
 ### Caption overlay
 
@@ -107,7 +107,7 @@ brew install python@3.12 ffmpeg
 Start in the root of the existing `qbriq-click` clone. Save the original ZIP in `updates/`. Keep its exact filename. Some browsers unpack downloads automatically. If that happens, save the intact ZIP again. The first release includes the watcher.
 
 ```bash
-unzip -p updates/QBRIQ_CLICK_RELEASE_v0.2.11.zip watch-updates.sh > watch-updates.sh
+unzip -p updates/QBRIQ_CLICK_RELEASE_v0.2.12.zip watch-updates.sh > watch-updates.sh
 chmod +x watch-updates.sh
 ./watch-updates.sh --serve
 ```

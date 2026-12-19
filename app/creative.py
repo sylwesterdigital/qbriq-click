@@ -94,7 +94,7 @@ def check_filters(style):
     names = {parts[1] for line in available.splitlines() if len(parts := line.split()) >= 3}
     needed = set()
     if any(style[k] for k in ("drift","pulse","shake")):
-        needed.add("zoompan")
+        needed.add("perspective")
     if style["colour"] or style["grade"] == "noir":
         needed.add("hue")
     if style["grade"] not in ("original","noir"):
@@ -234,6 +234,44 @@ def grade_filters(style):
             f"eq=contrast={1+.09*k:.4f}:saturation={1+.20*k:.4f}"]
 
 
+def motion_filter(style, env, phase):
+    """Inverse affine mapping with fractional source coordinates.
+
+    zoompan quantizes crop dimensions/positions to integer pixels (and to
+    chroma sample boundaries). Even oversampling makes slow moves stair-step.
+    Perspective's frame-evaluated cubic sampler maps each output pixel back
+    into the source at fractional coordinates. All four corners describe
+    an axis-aligned rectangle, so there is no perspective distortion.
+    """
+    k = style["strength"]/100
+    z = ["1.0"]
+    if style["drift"]:
+        z.append(f"{.034*k:.7f}*(1.5+sin((in-1)*0.025+{phase:.7f}))")
+    if style["pulse"]:
+        z.append(f"{.10*k:.7f}*({env('bass','(in-1)')})+{.032*k:.7f}*({env('level','(in-1)')})")
+    if style["shake"]:
+        z.append(f"{.027*k:.7f}")
+    x = ["0.5"]
+    y = ["0.5"]
+    if style["drift"]:
+        x.append(f".26*sin((in-1)*0.018+{phase:.7f})")
+        y.append(f".22*cos((in-1)*0.014+{phase:.7f})")
+    if style["shake"]:
+        shake = env("top", "(in-1)")
+        x.append(f"{.15*min(1,k):.7f}*({shake})*sin((in-1)*1.41+{phase:.7f})")
+        y.append(f"{.13*min(1,k):.7f}*({shake})*cos((in-1)*1.77+{phase:.7f})")
+    # Crop fractions in the same continuous overscan rectangle. Clamp the
+    # subpixel sampling window to the image, with no black border or snapping.
+    inverse = f"(1/({'+'.join(z)}))"
+    fx, fy = f"({'+'.join(x)})", f"({'+'.join(y)})"
+    x0, y0 = f"W*(1-{inverse})*{fx}", f"H*(1-{inverse})*{fy}"
+    x1, y1 = f"({x0})+W*{inverse}", f"({y0})+H*{inverse}"
+    return ("format=yuv444p,perspective="
+            f"x0='{x0}':y0='{y0}':x1='{x1}':y1='{y0}':"
+            f"x2='{x0}':y2='{y1}':x3='{x1}':y3='{y1}':"
+            "sense=source:eval=frame:interpolation=cubic")
+
+
 def graph(style, features, start, count, shot, dimensions, base, transition=None, ass=False, hold=False):
     """Fixed-resolution per-shot render; all numeric expressions are generated."""
     w,h = dimensions
@@ -248,27 +286,7 @@ def graph(style, features, start, count, shot, dimensions, base, transition=None
     filters = [base, f"trim=end_frame={count}", "setpts=PTS-STARTPTS"]
     moving = style["drift"] or style["pulse"] or style["shake"]
     if moving:
-        # Oversample for smoother subpixel movement. Keep source framing and
-        # preserve frame rate even on speed-adjusted video clips.
-        filters.append(f"scale={w*2}:{h*2}:flags=bilinear")
-        z = ["1.0"]
-        if style["drift"]:
-            z.append(f"{.034*k:.5f}*(1.5+sin(on*0.025+{phase:.5f}))")
-        if style["pulse"]:
-            z.append(f"{.10*k:.5f}*({env('bass')})+{.032*k:.5f}*({env('level')})")
-        if style["shake"]:
-            z.append(f"{.027*k:.5f}")
-        x = ["0.5"]
-        y = ["0.5"]
-        if style["drift"]:
-            x.append(f".26*sin(on*0.018+{phase:.5f})")
-            y.append(f".22*cos(on*0.014+{phase:.5f})")
-        if style["shake"]:
-            shake = env("top")
-            x.append(f"{.15*min(1,k):.5f}*({shake})*sin(on*1.41+{phase:.5f})")
-            y.append(f"{.13*min(1,k):.5f}*({shake})*cos(on*1.77+{phase:.5f})")
-        filters.append(f"zoompan=z='{'+'.join(z)}':x='(iw-iw/zoom)*({'+'.join(x)})':"
-                       f"y='(ih-ih/zoom)*({'+'.join(y)})':d=1:s={w}x{h}:fps=24")
+        filters.append(motion_filter(style, env, phase))
     filters.extend(grade_filters(style))
     if style["colour"]:
         hue = f"{12*k:.4f}*sin(n*.022+{phase:.5f})+{21*k:.4f}*({env('mid','n')})"
