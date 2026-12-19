@@ -123,7 +123,7 @@ async function storyboardQueue(kind, button, extra={}) {
     button.disabled=false;
   }
 }
-async function storyboardPanel(jobId=null) {
+async function storyboardPanel(jobId=null, captionsOnly=false) {
   stop();
   const pid = project.id;
   await flush();
@@ -133,40 +133,45 @@ async function storyboardPanel(jobId=null) {
     result=await api(endpoint('/jobs/'+jobId+'/storyboard'));
     if (project.id !== pid) return;
     if (result.kind === 'storyboard') return storyboardResults(result);
-    if (result.result.captions?.length) {
+    captionsOnly=true;
+    if (result.status === 'completed' && result.result.captions?.length) {
       draft={...draft, source:result.source, captions:result.result.captions};
     }
   }
   if (!S.music.length && !draft.captions.length) {
-    show('Lyrics storyboard', '<p>Add an audio clip to the music track first. Then open Storyboard to transcribe the edited soundtrack.</p><div class="actions">'+action('song','Add soundtrack','Music2','primary')+'</div>');
+    show(captionsOnly?'Captions':'Lyrics storyboard', '<p>Add an audio clip to the music track first. Then generate captions from the edited soundtrack.</p><div class="actions">'+action('song','Add soundtrack','Music2','primary')+'</div>');
     return;
   }
   const running=activeJob();
-  const recent=project.jobs.filter(j=>storyboardKinds.includes(j.kind)).slice(0,5);
+  const recent=project.jobs.filter(j=>captionsOnly?['caption','align'].includes(j.kind):storyboardKinds.includes(j.kind)).slice(0,5);
   const refs=S.refs.filter(id=>A[id]?.kind==='image').length;
   const duration=storyboardLength(S.music);
-  show('Lyrics storyboard', `<div id="storyboardEditor" class="stack">
-    <div class="row"><div><strong>Soundtrack</strong><div class="small">${timecode(duration)} · ${S.music.length} audio ${S.music.length===1?'clip':'clips'}</div></div><div class="spacer"></div>
-      <button id="transcribeSong" class="outline" ${running||!duration?'disabled':''}>${icon('AudioLines')}Transcribe vocals</button></div>
-    <p class="small">Muse Voice Transcribe · estimated ${money(Math.ceil(duration/200))} · sends the edited audio to Meta. Singing and estimated phrase boundaries need review.</p>
+  show(captionsOnly?'Captions':'Lyrics storyboard', `<div id="storyboardEditor" class="stack">
+    <div class="captionGenerateBox stack">
+      <div class="row"><div><strong>Edited soundtrack</strong><div class="small">${timecode(duration)} · ${S.music.length} audio ${S.music.length===1?'clip':'clips'}</div></div></div>
+      <div class="row captionActionRow"><button id="transcribeSong" class="primary" ${running||duration<.1||!me.hasKey?'disabled':''}>${icon('AudioLines')}Generate captions · ${money(Math.ceil(duration/200))}</button>${!me.hasKey?action('settings','Add Meta API key','Settings'):''}</div>
+      <p class="small">Muse Voice Transcribe · estimated charge · sends the edited audio to Meta for automatic timestamped transcription. Singing and estimated phrase boundaries need review. No images or video are generated.</p>
+      ${draft.captions.length?'<p class="small">Existing timeline captions remain unchanged until you review and save new ones.</p>':''}
+    </div>
     ${running ? `<div class="note">${esc(running.message||running.status)} · open Results for live progress</div>` : ''}
     ${recent.length ? `<div class="storyRecent">${recent.map(j=>`<button class="subtle compact" data-act="storyboardJob" data-job="${j.id}">${icon(j.status==='completed'?'Check':j.status==='failed'?'TriangleAlert':'Clock')}${esc(storyboardJobName(j))} · ${esc(j.status)}</button>`).join('')}</div>` : ''}
-    ${result?.message ? `<p class="note">${esc(result.message)}. Review before saving or generating.</p>` : ''}
+    ${result?.message ? `<p class="note">${esc(result.message)}${result.status==='completed'?' · Review and apply captions to the timeline.':' · Existing captions have not changed.'}</p>` : ''}
     <div class="storySection">
-      <div class="row"><h3>1 · Timed captions</h3><div class="spacer"></div><button id="captionImport" class="outline compact">${icon('Upload')}SRT / VTT</button><button id="captionExport" class="outline compact">${icon('Download')}SRT</button></div>
+      <div class="row captionActionRow"><h3>${captionsOnly?'Timed captions':'1 · Timed captions'}</h3><div class="spacer"></div><button id="captionImport" class="outline compact">${icon('Upload')}SRT / VTT</button><button id="captionExport" class="outline compact">${icon('Download')}SRT</button></div>
       <input type="file" id="captionFile" accept=".srt,.vtt,text/plain,text/vtt" hidden>
       <div id="storySourceWarning" class="note" hidden>Soundtrack changed since these captions were timed. Review the times before using the current soundtrack. <button id="useCurrentAudio" class="outline compact">Use current audio timing</button></div>
       <div class="captionHeading"><span>Start (s)</span><span>End (s)</span><span>Caption / lyric</span><span></span></div>
       <div id="captionRows">${draft.captions.map(storyboardRow).join('')}</div>
-      <div class="row"><button id="captionAdd" class="outline compact">${icon('Plus')}Add caption</button><div class="spacer"></div><button id="captionSave" class="outline compact">${icon('Save')}Save captions</button></div>
+      <p id="captionEmptyNote" class="small" ${draft.captions.length?'hidden':''}>No timed captions yet. Generate from the soundtrack, import an SRT/VTT file, or add one manually.</p>
+      <div class="row captionActionRow"><button id="captionAdd" class="outline compact">${icon('Plus')}${captionsOnly?'Add at playhead':'Add caption'}</button><div class="spacer"></div><button id="captionSave" class="${captionsOnly?'primary':'outline compact'}">${icon('Save')}${captionsOnly?'Apply to timeline':'Save captions'}</button></div>
     </div>
     <div class="storySection">
-      <div class="row"><h3>2 · Correct with source lyrics <span class="small">(optional)</span></h3><div class="spacer"></div><button id="lyricsImport" class="outline compact">${icon('Upload')}.txt</button></div>
+      <div class="row"><h3>${captionsOnly?'Correct with source lyrics':'2 · Correct with source lyrics'} <span class="small">(optional)</span></h3><div class="spacer"></div><button id="lyricsImport" class="outline compact">${icon('Upload')}.txt</button></div>
       <input type="file" id="lyricsFile" accept=".txt,text/plain" hidden>
       <textarea id="storyLyrics" rows="4" maxlength="24000" placeholder="Paste the original Suno lyrics, without timestamps…">${esc(draft.lyrics||'')}</textarea>
-      <div class="row"><span class="small">Muse Spark corrects wording within the existing time spans. One token-billed request.</span><div class="spacer"></div><button id="alignLyrics" class="outline" ${running?'disabled':''}>Correct captions</button></div>
+      <div class="row"><span class="small">Muse Spark saves the current captions before requesting wording corrections within the existing time spans. One token-billed request.</span><div class="spacer"></div><button id="alignLyrics" class="outline" ${running?'disabled':''}>${captionsOnly?'Apply &amp; correct':'Correct captions'}</button></div>
     </div>
-    <div class="storySection">
+    <div class="storySection" ${captionsOnly?'hidden':''}>
       <h3>3 · Generate storyboard sequence</h3>
       <label>Generation model<select id="storyModel">${Object.entries(storyModels).map(([value,label])=>`<option value="${value}" ${(draft.model||'meta')===value?'selected':''}>${label}</option>`).join('')}</select></label>
       <label>Visual direction<textarea id="storyStyle" rows="3" maxlength="2500" placeholder="Describe the shared visual style">${esc(draft.style)}</textarea></label>
@@ -220,6 +225,7 @@ async function storyboardPanel(jobId=null) {
     generation.disabled=true;
     $('#alignLyrics').disabled=!!running||!d.captions.length||!storyboardSourceMatches(d.source)||!$('#storyLyrics').value.trim();
     $('#captionExport').disabled=!d.captions.length;
+    $('#captionEmptyNote').hidden=!!d.captions.length;
     try {
       validate(d);
       if (!storyboardSourceMatches(d.source)) throw Error('Review timing for the changed soundtrack.');
@@ -232,7 +238,8 @@ async function storyboardPanel(jobId=null) {
   }
   async function saveDraft() {
     const next=readDraft();validate(next,false);
-    edit('Saved storyboard captions',()=>{S.storyboard=next;});
+    if(!storyboardSourceMatches(next.source))throw Error('Review the times and choose Use current audio timing before applying captions.');
+    edit('Saved captions',()=>{S.storyboard=next;});
     draft=structuredClone(next);await flush();
     return next;
   }
@@ -243,10 +250,25 @@ async function storyboardPanel(jobId=null) {
   rows.onclick=(e)=>{const b=e.target.closest('[data-caption-delete]');if(b){b.closest('.captionRow').remove();refresh();}};
   $('#captionAdd').onclick=()=>{
     if(rows.children.length>=600)return tell('Caption limit reached.');
-    const all=readRows(), start=all.length?all.at(-1).end:0, end=Math.min(storyboardLength(draft.source),start+3);
-    if(end-start<.05)return tell('Make room within the soundtrack first.');
-    rows.insertAdjacentHTML('beforeend',storyboardRow({start,end,text:'',estimated:false}));refresh();
-    rows.lastElementChild.querySelector('textarea').focus();
+    const all=readRows();
+    if(captionsOnly) {
+      if(!storyboardSourceMatches(draft.source))return tell('Review changed soundtrack timing first.');
+      const start=Math.round(pos*1000)/1000;
+      const existing=all.findIndex(c=>c.start<=start&&start<c.end);
+      if(existing!==-1) {const field=rows.children[existing].querySelector('textarea');field.focus();field.select();return;}
+      const next=all.findIndex(c=>c.start>start), at=next<0?all.length:next;
+      const end=Math.min(storyboardLength(draft.source),all[at]?.start??Infinity,start+3);
+      if(end-start<.05)return tell('Move the playhead into a gap of at least 0.05 seconds.');
+      const html=storyboardRow({start,end,text:'',estimated:false});
+      if(at===all.length)rows.insertAdjacentHTML('beforeend',html);
+      else rows.children[at].insertAdjacentHTML('beforebegin',html);
+      refresh();rows.children[at].querySelector('textarea').focus();
+    } else {
+      const start=all.length?all.at(-1).end:0, end=Math.min(storyboardLength(draft.source),start+3);
+      if(end-start<.05)return tell('Make room within the soundtrack first.');
+      rows.insertAdjacentHTML('beforeend',storyboardRow({start,end,text:'',estimated:false}));refresh();
+      rows.lastElementChild.querySelector('textarea').focus();
+    }
   };
   $('#captionImport').onclick=()=>$('#captionFile').click();
   $('#captionFile').onchange=async(e)=>{
@@ -272,7 +294,10 @@ async function storyboardPanel(jobId=null) {
       $('#storyLyrics').value=text;refresh();
     }catch(ex){report(ex);}
   };
-  $('#captionSave').onclick=async()=>{try{await saveDraft();tell('Captions saved.');}catch(ex){report(ex);}};
+  $('#captionSave').onclick=async(e)=>{
+    const button=e.currentTarget;button.disabled=true;
+    try{await saveDraft();if(captionsOnly&&button.isConnected)hide();tell('Captions saved to timeline.');}catch(ex){report(ex);}finally{button.disabled=false;}
+  };
   $('#transcribeSong').onclick=()=>storyboardQueue('caption',$('#transcribeSong'),{cents:Math.ceil(duration/200)});
   $('#alignLyrics').onclick=async(e)=>{
     const button=e.currentTarget, lyrics=$('#storyLyrics').value.trim();

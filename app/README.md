@@ -1,10 +1,14 @@
-# qbriq.click · v0.2.17
+# qbriq.click · v0.2.18
 
 A single-page music video studio for macOS and Ubuntu. Flask serves the editor and private media. SQLite keeps accounts, edits, prompts, references and render jobs. A separate worker talks to Meta and renders local MP4s with FFmpeg. Frontend libraries, fonts and the sample project ship with the release.
 
-## Updating to v0.2.17
+## Updating to v0.2.18
 
-When the project shows **Saved** and current renders have finished, put the intact `QBRIQ_CLICK_RELEASE_v0.2.17.zip` in `updates/`. The existing watcher picks it up. Refresh Studio after the local service restarts and check the version beside the logo. The watcher stays at v0.1.6.
+When the project shows **Saved** and current renders have finished, put the intact `QBRIQ_CLICK_RELEASE_v0.2.18.zip` in `updates/`. The existing watcher picks it up. Refresh Studio after the local service restarts and check the version beside the logo. The watcher stays at v0.1.6.
+
+### Generate captions directly from the timeline
+
+Click **Captions** below the Music track (or click the empty caption lane). Choose **Generate captions** to send only the edited soundtrack to the existing Muse Voice Transcribe pipeline, with the estimated charge displayed before submitting. The resulting timestamped captions can be reviewed, edited and applied to the timeline independently of storyboard image/video generation. The original captions remain intact until applied. Use **Add at playhead** for a manual caption, import SRT/VTT, or paste original lyrics to correct transcription with Muse Spark. Click an existing caption event to edit it individually. Use the separate Storyboard button when you want AI-generated pictures or video clips.
 
 ### API key diagnostics
 

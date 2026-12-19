@@ -2370,3 +2370,10 @@ kbd {
 .providerBilling label { display: block; }
 .providerBalance { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
 .providerBalance strong { color: var(--lime); font-size: 23px; font-variant-numeric: tabular-nums; }
+
+/* Caption workflow shares the storyboard editor without exposing generation controls. */
+.storySection[hidden], #captionEmptyNote[hidden] { display: none; }
+.captionGenerateBox { border: var(--border); border-radius: 9px; padding: 12px; gap: 10px; }
+.captionActionRow { flex-wrap: wrap; }
+.captionEditorActions { flex-wrap: wrap; }
+#timelineCaptionText { border: var(--border); background: var(--raised); border-radius: 6px; padding: 10px; resize: vertical; }

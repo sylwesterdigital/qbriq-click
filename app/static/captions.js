@@ -39,8 +39,8 @@ function syncCaptions(force=false) {
     visibleCaptionRows=style.visible?rows:[];
     toggle.classList.toggle('on',style.visible&&!!rows.length);
     toggle.setAttribute('aria-pressed',String(style.visible&&!!rows.length));
-    toggle.title=!S.storyboard?.captions?.length?'Show captions · add captions in Storyboard':
-      !rows.length?'Review caption timings in Storyboard':style.visible?'Hide captions':'Show captions';
+    toggle.title=!S.storyboard?.captions?.length?'Show captions · generate or import captions':
+      !rows.length?'Review caption timings':style.visible?'Hide captions':'Show captions';
   }
   const row=captionAt(visibleCaptionRows,pos);
   const text=row?.text||'';
@@ -49,12 +49,11 @@ function syncCaptions(force=false) {
 }
 function toggleCaptions() {
   if(!S.storyboard?.captions?.length) {
-    tell('Transcribe, import or add captions in Storyboard first.');
-    return storyboardPanel();
+    return storyboardPanel(null,true);
   }
   if(!usableCaptions().length) {
     tell('Review timings for the changed soundtrack before showing captions.');
-    return storyboardPanel();
+    return storyboardPanel(null,true);
   }
   edit(captionOptions().visible?'Hid captions':'Showed captions',()=>{
     S.captionStyle={...captionOptions(),visible:!captionOptions().visible};
@@ -71,7 +70,7 @@ function captionSettings() {
   const check=(id,label,value)=>`<label class="captionCheck"><input type="checkbox" id="${id}" ${value?'checked':''}>${label}</label>`;
   show('Caption appearance',`<form class="stack" id="captionStyleForm">
     <div class="captionDemo" style="--demo-ratio:${S.ratio.replace(':',' / ')};--demo-width:${demoWidth}px">${asset?`<img src="${file(asset.id,true)}" alt="">`:''}<div class="captionOverlay" id="captionDemoText">${esc(sample)}</div></div>
-    ${!rows.length?`<p class="small">${S.storyboard?.captions?.length?'The soundtrack changed. Review the saved caption timing in Storyboard.':'Add timed captions in Storyboard to see them over the video.'}</p>`:''}
+    ${!rows.length?`<p class="small">${S.storyboard?.captions?.length?'The soundtrack changed. Review the saved timing in Captions.':'Click the Captions track to generate or add timed captions.'}</p>`:''}
     <div class="captionChecks">${check('ccVisible','Show on video preview',draft.visible)}${check('ccBurn','Include in MP4 by default',draft.burnIn)}</div>
     <div class="captionControls">
       <label>Font<select id="ccFamily">${[['sans','Sans serif'],['serif','Serif'],['mono','Monospace']].map(([v,n])=>`<option value="${v}" ${draft.family===v?'selected':''}>${n}</option>`).join('')}</select></label>
@@ -115,7 +114,7 @@ function captionSettings() {
 function captionExportOption() {
   const rows=usableCaptions(), has=!!S.storyboard?.captions?.length;
   if(!has)return '';
-  if(!rows.length)return '<p class="note">Caption timings no longer match the soundtrack. Review them in Storyboard to include captions.</p>';
+  if(!rows.length)return '<p class="note">Caption timings no longer match the soundtrack. Review them in Captions to include captions.</p>';
   const count=rows.filter(c=>c.start<total()).length;
   if(!count)return '';
   return `<label class="captionCheck exportCaptionOption"><input id="exportCaptions" type="checkbox" ${captionOptions().burnIn?'checked':''}>Burn in ${count} timed captions using the saved appearance</label>`;
@@ -132,11 +131,11 @@ function captionTrack(len) {
   $('#studio').classList.toggle('hasCaptionTrack',shown);
   if(!shown) { laneEl.replaceChildren(); return; }
   if(saved.length&&!storyboardSourceMatches(S.storyboard.source)) {
-    laneEl.innerHTML='<button class="captionEmpty" data-act="storyboard">Soundtrack changed · review caption timing</button>';
+    laneEl.innerHTML='<button class="captionEmpty" data-act="manageCaptions">Soundtrack changed · review caption timing</button>';
     return;
   }
   if(!saved.length) {
-    laneEl.innerHTML='<button class="captionEmpty" data-act="storyboard">Add or transcribe captions</button>';
+    laneEl.innerHTML='<button class="captionEmpty" data-act="manageCaptions">Generate captions from audio or add manually</button>';
     return;
   }
   laneEl.innerHTML=saved.map((c,i)=>{
@@ -148,7 +147,7 @@ function addTimelineCaption() {
   if(!S.music.length) return tell('Add a soundtrack before adding captions.');
   const draft=storyboardDraft();
   if(!storyboardSourceMatches(draft.source)) {
-    if(draft.captions.length) return storyboardPanel();
+    if(draft.captions.length) return storyboardPanel(null,true);
     draft.source=storyboardSource();
   }
   const existing=captionAt(draft.captions,pos);
@@ -164,7 +163,7 @@ function addTimelineCaption() {
 }
 function timelineCaptionEditor(index, addition=null) {
   const draft=addition?.draft||storyboardDraft();
-  if(!storyboardSourceMatches(draft.source)) return storyboardPanel();
+  if(!storyboardSourceMatches(draft.source)) return storyboardPanel(null,true);
   const rows=draft.captions, row=addition?.row||rows[index];
   if(!row) return;
   const pid=project.id, previous=rows[index-1], next=rows[index+(addition?0:1)];
@@ -172,6 +171,7 @@ function timelineCaptionEditor(index, addition=null) {
   stop();
   seek(row.start,false);
   show(addition?'Add caption':'Edit caption',`<form id="timelineCaptionForm" class="stack">
+    <div class="row captionEditorActions"><button type="button" class="outline" data-act="manageCaptions">${icon('AudioLines')}Generate / manage captions</button></div>
     <label>Caption text<textarea id="timelineCaptionText" maxlength="600" rows="4" required placeholder="Enter lyric or caption">${esc(row.text)}</textarea></label>
     <div class="captionTimes">
       <label>Start (seconds)<input id="timelineCaptionStart" type="number" step=".001" min="${earliest}" max="${latest}" value="${storyboardTime(row.start)}" required></label>
@@ -212,5 +212,6 @@ function timelineCaptionEditor(index, addition=null) {
 }
 Object.assign(handlers,{
   addTimelineCaption,
+  manageCaptions:()=>storyboardPanel(null,true),
   editTimelineCaption:target=>timelineCaptionEditor(+target.dataset.captionIndex),
 });
