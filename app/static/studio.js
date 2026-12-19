@@ -756,6 +756,78 @@ async function cloneProject(button) {
     }
   };
 }
+function providerResult(el, result, elapsed, billing = false) {
+  const status = result.state === 'ok' ? 'accent' : result.state === 'limited' ? 'providerWarning' : 'danger';
+  const fmt = n => Number(n).toLocaleString();
+  const rate = result.rateLimits || {};
+  const rateRows = ['tokens', 'requests'].map(unit => {
+    const remaining = rate['x-ratelimit-remaining-' + unit], limit = rate['x-ratelimit-limit-' + unit];
+    return remaining != null || limit != null
+      ? '<div>' + esc(unit[0].toUpperCase()+unit.slice(1)) + ': ' + (remaining != null ? fmt(remaining) + ' remaining' : 'Remaining unavailable') + (limit != null ? ' / ' + fmt(limit) + ' limit' : '') + '</div>' : '';
+  }).join('');
+  const account = result.account;
+  el.hidden = false;
+  el.innerHTML = `<strong class="${status}">${esc(result.message || 'Connection check failed.')}</strong>
+    <p class="small">${result.source === 'entered' ? 'Entered key (not saved)' : 'Saved key'} · ${elapsed.toFixed(1)} s · ${esc(new Date().toLocaleTimeString())}</p>
+    ${(result.checks || []).map(c => `<div class="providerCheck"><span class="${c.ok ? 'accent' : 'danger'}">${c.ok ? '✓' : '✕'}</span><span>${esc(c.label)}${c.http != null ? ' · HTTP ' + esc(c.http) : ''}${!c.ok ? '<small>' + esc(c.message) + '</small>' : ''}</span></div>`).join('')}
+    ${billing && result.state === 'ok' ? `<div class="providerBalance"><strong>${esc(new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(result.creditCents/100))}</strong><span>Prepaid credits</span></div>${result.ledgerCents > 0 ? '<p>Signed ledger has a positive balance (not available credit).</p>' : ''}` : ''}
+    ${account ? `<p>Key: ${account.keyBlocked ? 'Blocked' : account.keyDisabled ? 'Disabled' : 'Enabled'} · Team: ${account.teamBlocked ? 'Blocked' : 'Enabled'}</p>` : ''}
+    ${!billing && result.modelCount ? `<details class="providerModels"><summary>${fmt(result.modelCount)} models returned</summary><ul>${result.models.map(m=>'<li>'+esc(m)+'</li>').join('')}</ul></details>` : ''}
+    ${!billing && rateRows ? '<div class="providerRates"><strong>Current rate-limit window</strong>' + rateRows + '<small>Rate limits are not account credits.</small></div>' : !billing ? '<p class="small">Rate-limit headers not returned.</p>' : ''}`;
+}
+function wireProviderTest(provider, inputId, saved) {
+  const input = $(inputId), button = $('#' + provider + 'Test'), result = $('#' + provider + 'TestResult');
+  const management = provider === 'xai' ? $('#xaiManagementKey') : null;
+  const balanceButton = management ? $('#xaiBalanceTest') : null;
+  const balanceResult = management ? $('#xaiBalanceResult') : null;
+  let revision = 0, busy = false, billingBusy = false;
+  const refresh = () => {
+    button.disabled = busy || (!saved && !input.value.trim());
+    if(balanceButton) balanceButton.disabled = billingBusy || (!saved && !input.value.trim()) || !management.value.trim();
+  };
+  input.addEventListener('input', () => {
+    revision++;
+    result.hidden = true; result.replaceChildren();
+    if(balanceResult){balanceResult.hidden = true; balanceResult.replaceChildren();}
+    refresh();
+  });
+  async function run(billing) {
+    const token = input.value.trim(), rev = revision, start = performance.now();
+    const target = billing ? balanceResult : result, control = billing ? balanceButton : button;
+    const original = control.textContent;
+    const payload = {token};
+    if(billing) {
+      payload.managementKey = management.value.trim();
+      management.value = '';
+      billingBusy = true;
+    } else busy = true;
+    refresh();
+    control.textContent = billing ? 'Checking…' : 'Testing…';
+    target.hidden = false;
+    target.textContent = billing ? 'Checking the xAI prepaid ledger…' : 'Contacting provider…';
+    try {
+      const response = await api('/api/keys/' + provider + (billing ? '/balance' : '/test'), 'POST', payload);
+      if(target.isConnected && modal.open && revision === rev && input.value.trim() === token)
+        providerResult(target,response,(performance.now()-start)/1000,billing);
+    } catch(e) {
+      if(target.isConnected && modal.open && revision === rev && input.value.trim() === token) {
+        target.innerHTML = '<strong class="danger">'+esc(e.message || 'Connection check failed.')+'</strong>';
+      }
+    } finally {
+      delete payload.managementKey;
+      if(billing) billingBusy = false; else busy = false;
+      control.textContent = original;
+      refresh();
+    }
+  }
+  button.onclick = () => run(false);
+  if(management) {
+    management.addEventListener('input', refresh);
+    balanceButton.onclick = () => run(true);
+    management.addEventListener('keydown', e => { if(e.key === 'Enter') {e.preventDefault(); if(!balanceButton.disabled) balanceButton.click();} });
+  }
+  refresh();
+}
 async function settings() {
   me = await api('/api/me');
   storageDisplay();
@@ -775,16 +847,28 @@ async function settings() {
  </div>
  <form id="keyForm" class="stack"><label>Meta Model API key · <span class="${me.hasKey ? 'accent' : 'faint'}">${me.hasKey ? 'Saved' : 'Not connected'}</span>
  <input type="password" id="key" required autocomplete="off" placeholder="${me.hasKey ? 'Replace your key' : 'Paste your key here'}"></label>
- <p>Encrypted on this server for your account. Only generated clips use your Meta billing. Editing and export run on this machine.</p>
+ <p>Encrypted on this server for your account. Generation uses your Meta billing. Editing and export run on this machine.</p>
+ <div class="row providerActions"><button type="button" class="outline" id="metaTest">Test connection</button><a class="subtle" href="https://dev.meta.ai/" rel="noopener noreferrer" target="_blank">Usage / billing ${icon('ArrowUpRight')}</a></div>
+ <div id="metaTestResult" class="providerResult" hidden role="status" aria-live="polite"></div>
  <div class="row"><a class="subtle" href="https://dev.meta.ai/" rel="noopener noreferrer" target="_blank">Get a key ${icon('ArrowUpRight')}</a><div class="spacer"></div>
  ${me.hasKey ? '<button type="button" class="subtle danger" data-act="forget">Remove</button>' : ''}<button class="primary">Save key</button></div></form>
- <div class="divider"></div>
+ <hr class="providerDivider">
  <form id="xaiKeyForm" class="stack"><label>xAI / Grok API key · <span class="${me.hasXaiKey?'accent':'faint'}">${me.hasXaiKey?'Saved':'Not connected'}</span>
  <input type="password" id="xaiKey" required autocomplete="off" placeholder="${me.hasXaiKey?'Replace your xAI key':'Paste your xAI key'}"></label>
  <p class="small">Used only for selected Grok storyboard generations. Separate from Meta billing.</p>
+ <div class="row providerActions"><button type="button" class="outline" id="xaiTest">Test connection</button></div>
+ <div id="xaiTestResult" class="providerResult" hidden role="status" aria-live="polite"></div>
+ <details class="providerBilling"><summary>Check prepaid credits (optional)</summary>
+ <p>xAI requires a separate Management API key with billing access. This key is used for this check only, not saved. Token usage is available in the xAI Console.</p>
+ <label>Management API key<input type="password" id="xaiManagementKey" autocomplete="off" placeholder="Paste management key"></label>
+ <button type="button" class="outline" id="xaiBalanceTest">Check balance</button>
+ <div id="xaiBalanceResult" class="providerResult" hidden role="status" aria-live="polite"></div>
+ </details>
  <div class="row"><a class="subtle" href="https://console.x.ai/" target="_blank" rel="noopener noreferrer">xAI Console ${icon('ArrowUpRight')}</a><div class="spacer"></div>
  ${me.hasXaiKey?'<button type="button" class="subtle danger" id="forgetXaiKey">Remove</button>':''}<button class="primary">Save xAI key</button></div></form>`,
   );
+  wireProviderTest('meta', '#key', me.hasKey);
+  wireProviderTest('xai', '#xaiKey', me.hasXaiKey);
   const saveXai=async token=>{
     me.hasXaiKey=(await api('/api/xai-key','PUT',{token})).hasXaiKey;
     hide();tell(token?'xAI key saved. Review cost before generating.':'xAI key removed.');

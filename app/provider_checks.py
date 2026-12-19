@@ -1,0 +1,162 @@
+"""User-initiated, non-generative provider diagnostics. Credentials never enter output."""
+import json
+import re
+
+import requests
+
+META = "https://api.meta.ai/v1"
+XAI = "https://api.grok.com/v1"
+MANAGEMENT = "https://management-api.x.ai/v1"
+MAX_RESPONSE = 8 * 1024**2
+ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,199}\Z")
+TEAM = re.compile(r"[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\Z")
+RATE_HEADERS = (
+    "x-ratelimit-limit-tokens", "x-ratelimit-remaining-tokens",
+    "x-ratelimit-limit-requests", "x-ratelimit-remaining-requests",
+)
+
+
+def failure(status):
+    if status == 401:
+        return "Authentication rejected. Check whether the API key is valid."
+    if status == 403:
+        return "Access denied. Check key permissions or account restrictions."
+    if status == 402:
+        return "Provider reports a billing or credit requirement."
+    if status == 404:
+        return "Endpoint unavailable for this key or account."
+    if status == 429:
+        return "Provider rate limit reached. Try again later."
+    if status >= 500:
+        return "Provider temporarily unavailable. Try again later."
+    return "Unexpected provider response."
+
+
+def get(url, token, label):
+    """Only call fixed, documented HTTPS URLs. Never forward authorization on redirects."""
+    result = {"label": label, "ok": False, "http": None}
+    try:
+        with requests.request("GET", url, headers={
+            "Authorization": "Bearer " + token, "Accept": "application/json",
+        }, timeout=(5, 12), allow_redirects=False, stream=True) as response:
+            result["http"] = response.status_code
+            if response.status_code != 200:
+                result["message"] = failure(response.status_code)
+                return result, None, {}
+            body = bytearray()
+            for block in response.iter_content(64 * 1024):
+                if len(body) + len(block) > MAX_RESPONSE:
+                    result["message"] = "Provider response too large to inspect safely."
+                    return result, None, {}
+                body.extend(block)
+            payload = json.loads(body)
+            if not isinstance(payload, dict):
+                raise ValueError("Unexpected JSON shape")
+            headers = {}
+            for field in RATE_HEADERS:
+                value = response.headers.get(field)
+                if isinstance(value, str) and re.fullmatch(r"\d{1,15}", value):
+                    headers[field] = int(value)
+            result.update(ok=True, message="Response received.")
+            return result, payload, headers
+    except requests.Timeout:
+        result["message"] = "Provider connection timed out."
+    except requests.RequestException:
+        result["message"] = "Could not connect securely to the provider."
+    except (ValueError, UnicodeError):
+        result["message"] = "Provider returned an unexpected response format."
+    return result, None, {}
+
+
+def models(payload, secret):
+    """Expose only documented model IDs and aliases, not arbitrary upstream content."""
+    if payload is None or not isinstance(payload.get("data"), list):
+        return None
+    names = set()
+    for entry in payload["data"]:
+        if not isinstance(entry, dict):
+            continue
+        name = entry.get("id")
+        if isinstance(name, str) and ID.fullmatch(name) and secret not in name:
+            names.add(name)
+    return sorted(names)[:500]
+
+
+def team_info(payload, secret):
+    if not payload:
+        return None
+    team = payload.get("team_id")
+    flags = ("api_key_blocked", "api_key_disabled", "team_blocked")
+    # A malformed 200 is not confirmation that an account is enabled.
+    if not isinstance(team, str) or not TEAM.fullmatch(team) or secret in team:
+        return None
+    if not all(type(payload.get(k)) is bool for k in flags):
+        return None
+    return {"teamId": team, "keyBlocked": payload["api_key_blocked"],
+            "keyDisabled": payload["api_key_disabled"], "teamBlocked": payload["team_blocked"]}
+
+
+def not_expected(check, message):
+    if check["ok"]:
+        check.update(ok=False, message=message)
+
+
+def test(provider, token):
+    base = META if provider == "meta" else XAI
+    result = {"provider": provider, "checks": [], "models": [], "modelCount": 0,
+              "state": "error", "message": "Connection check failed.", "rateLimits": {}}
+    account = None
+    if provider == "xai":
+        key, payload, headers = get(base + "/api-key", token, "API key status")
+        account = team_info(payload, token)
+        if account is None:
+            not_expected(key, "Key-status response did not contain the documented account fields.")
+        result["checks"].append(key)
+        if account is not None:
+            result["account"] = account
+    cat, payload, headers = get(base + "/models", token, "Available models")
+    names = models(payload, token)
+    if names is None:
+        not_expected(cat, "Response did not contain a model list.")
+    else:
+        result.update(models=names, modelCount=len(names), rateLimits=headers)
+    result["checks"].append(cat)
+    if account is not None and any(account[k] for k in ("keyBlocked", "keyDisabled", "teamBlocked")):
+        result.update(state="error", message="xAI reports that this key or its team is blocked or disabled.")
+    elif cat["ok"] and names and (provider == "meta" or account is not None):
+        result.update(state="ok", message="Connection verified. Model catalog received.")
+    elif cat["ok"] or account is not None:
+        result.update(state="limited", message="Provider responded, but model access or key status is limited.")
+        if cat["ok"] and not names:
+            result["message"] = "Provider responded, but no models were returned for this key."
+    else:
+        result["message"] = cat["message"]
+    return result
+
+
+def balance(inference_key, management_key):
+    """Resolve the team using the inference key. Use the management key only for this GET."""
+    result = {"state": "error", "checks": []}
+    status, payload, _ = get(XAI + "/api-key", inference_key, "Resolve xAI team")
+    account = team_info(payload, inference_key)
+    if account is None:
+        not_expected(status, "Could not verify the team associated with this API key.")
+        return dict(result, checks=[status], message=status["message"])
+    result["checks"].append(status)
+    team = account["teamId"]
+    check, payload, _ = get(
+        MANAGEMENT + "/billing/teams/" + team + "/prepaid/balance",
+        management_key, "Prepaid balance")
+    result["checks"].append(check)
+    if not check["ok"]:
+        return dict(result, message=check["message"])
+    total = payload.get("total")
+    val = total.get("val") if isinstance(total, dict) else None
+    if not isinstance(val, str) or not re.fullmatch(r"-?\d{1,15}", val):
+        not_expected(check, "Prepaid balance was not present in the response.")
+        return dict(result, message=check["message"])
+    # The documented ledger records purchases as negative amounts and spend as positive.
+    # Never treat a positive ledger as credit; expose the signed total too for clarity.
+    signed = int(val)
+    return dict(result, state="ok", message="Prepaid balance received.", teamId=team,
+                creditCents=max(0, -signed), ledgerCents=signed, currency="USD")

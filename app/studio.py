@@ -18,6 +18,8 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.middleware.proxy_fix import ProxyFix
 import media
 import storyboard
+import provider_checks
+from cryptography.fernet import InvalidToken
 from model import (
     Store,
     BASE,
@@ -65,6 +67,7 @@ def create_app(root=None, public=None):
     if public:
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
     busy = threading.BoundedSemaphore(2)
+    diagnostic_busy = threading.BoundedSemaphore(2)
     limits = defaultdict(deque)
     mutex = threading.Lock()
 
@@ -283,6 +286,50 @@ def create_app(root=None, public=None):
             else:
                 db.execute("DELETE FROM provider_keys WHERE owner=? AND provider=?", (g.user["id"],"xai"))
         return {"hasXaiKey":bool(token)}
+
+    def diagnostic_key(provider, obj):
+        supplied = obj.get("token", "")
+        check(isinstance(supplied, str) and (not supplied or re.fullmatch(r"[!-~]{8,4096}", supplied)),
+              "Enter an API key without spaces.")
+        if supplied:
+            return supplied, "entered"
+        with store.db() as db:
+            if provider == "meta":
+                row = db.execute("SELECT token FROM users WHERE id=?", (g.user["id"],)).fetchone()
+                encrypted = row[0] if row else None
+            else:
+                encrypted = store.provider_key(db, g.user["id"], "xai")
+        check(encrypted, "Enter a key or save one in Workspace first.")
+        try:
+            return store.vault.decrypt(encrypted).decode(), "saved"
+        except (InvalidToken, UnicodeError):
+            raise Problem("Saved key cannot be decrypted. Replace it in Workspace.")
+
+    @app.post("/api/keys/<provider>/test")
+    def test_provider_key(provider):
+        check(provider in ("meta", "xai"), "Unsupported provider.", 404)
+        rate("key-diagnostics", 12, 60)
+        token, source = diagnostic_key(provider, data())
+        check(diagnostic_busy.acquire(blocking=False), "Connection tests are busy. Try again shortly.", 429)
+        try:
+            return dict(provider_checks.test(provider, token), source=source)
+        finally:
+            diagnostic_busy.release()
+
+    @app.post("/api/keys/xai/balance")
+    def xai_balance():
+        rate("key-diagnostics", 12, 60)
+        obj = data()
+        management = obj.get("managementKey")
+        check(isinstance(management, str) and re.fullmatch(r"[!-~]{8,4096}", management),
+              "Enter a separate xAI Management API key without spaces.")
+        token, source = diagnostic_key("xai", obj)
+        check(token != management, "Use a separate Management API key, not the inference key.")
+        check(diagnostic_busy.acquire(blocking=False), "Connection tests are busy. Try again shortly.", 429)
+        try:
+            return dict(provider_checks.balance(token, management), source=source)
+        finally:
+            diagnostic_busy.release()
 
     def project(db, pid):
         row = db.execute(

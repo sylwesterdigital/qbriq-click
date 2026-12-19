@@ -1,10 +1,16 @@
-# qbriq.click · v0.2.16
+# qbriq.click · v0.2.17
 
 A single-page music video studio for macOS and Ubuntu. Flask serves the editor and private media. SQLite keeps accounts, edits, prompts, references and render jobs. A separate worker talks to Meta and renders local MP4s with FFmpeg. Frontend libraries, fonts and the sample project ship with the release.
 
-## Updating to v0.2.14
+## Updating to v0.2.17
 
-When the project shows **Saved** and current renders have finished, put the intact `QBRIQ_CLICK_RELEASE_v0.2.14.zip` in `updates/`. The existing watcher picks it up. Refresh Studio after the local service restarts and check the version beside the logo. The watcher stays at v0.1.6.
+When the project shows **Saved** and current renders have finished, put the intact `QBRIQ_CLICK_RELEASE_v0.2.17.zip` in `updates/`. The existing watcher picks it up. Refresh Studio after the local service restarts and check the version beside the logo. The watcher stays at v0.1.6.
+
+### API key diagnostics
+
+In Workspace, select **Test connection** for Meta or xAI. Leave the password field blank to test the saved key, or enter a replacement to test it without saving. Checks use read-only provider endpoints, show HTTP status, response time, returned model IDs, and any returned rate-limit headers; xAI also reports key/team restrictions. No render or generation request is submitted. The lists reflect the provider response and do not guarantee sufficient credits or access to every generation mode.
+
+For Meta, open the provider's usage/billing dashboard for account credit and token usage. For xAI, expand **Check prepaid credits** and supply a separate Management API key with billing read access. Studio resolves the team from the inference key and reads the prepaid ledger for that team. The management key is used for that request only and is not saved. Token usage and other billing information remain accessible in the xAI Console. Rate-limit token/request counts are not credit balances. No automatic diagnostic calls run in the background.
 
 ### Media panel
 
