@@ -105,9 +105,9 @@ class XaiStoryboardTests(unittest.TestCase):
         class Fake:
             def __init__(self,token): pass
             def prepare(self,m,prefer=None): return xai.API
-            def submit(self,m,q,r,p,d):
-                assert m==xai.IMAGE and q=="hd" and d is None
-                return "image-request"
+            def submit(self,m,q,r,p,d,standard=False):
+                assert m==xai.IMAGE and q=="hd" and d is None and standard
+                return {"url":"https://imgen.x.ai/image.jpg"}
             def poll(self,m,remote):
                 return {"status":"done","data":[{"url":"https://imgen.x.ai/image.jpg"}]}
             def download(self,url,path,m):
@@ -121,11 +121,12 @@ class XaiStoryboardTests(unittest.TestCase):
     def test_image_api_and_video_payload(self):
         self.deny.stop()
         response=Mock(status_code=200)
-        response.json.return_value={"request_id":"r1"}
+        response.json.return_value={"data":[{"url":"https://imgen.x.ai/image.jpg"}]}
         with patch("xai.requests.request",return_value=response) as req:
             client=xai.Client("mock")
-            self.assertEqual(client.submit(xai.IMAGE,"preview","9:16","prompt"),"r1")
-            self.assertEqual(req.call_args.kwargs["json"],dict(model=xai.IMAGE,prompt="prompt",aspect_ratio="9:16",n=1,resolution="1k",quality="low",deferred=True,response_format="url"))
+            self.assertEqual(client.submit(xai.IMAGE,"preview","9:16","prompt"),{"url":"https://imgen.x.ai/image.jpg"})
+            self.assertEqual(req.call_args.kwargs["json"],dict(model=xai.IMAGE,prompt="prompt",aspect_ratio="9:16",n=1,resolution="1k",quality="low",response_format="url"))
+            response.json.return_value={"request_id":"mock-video-request"}
             client.submit(xai.VIDEO,"hd","16:9","prompt",10)
             self.assertEqual(req.call_args.kwargs["json"]["duration"],10)
             self.assertEqual(req.call_args.kwargs["json"]["resolution"],"720p")
@@ -231,7 +232,7 @@ class XaiStoryboardTests(unittest.TestCase):
         self.c.put("/api/xai-key",json={"token":"mock-xai-private-key"})
         self.assertEqual(self.queue(4).status_code,202)
         reply=Mock(status_code=200)
-        reply.json.return_value={"request_id":"r1"}
+        reply.json.return_value={"data":[{"url":"https://imgen.x.ai/image.jpg"}]}
         with patch("xai.requests.request",return_value=reply) as req:
             xai.Client("mock").submit(xai.LEGACY_IMAGE,"hd","16:9","prompt")
             self.assertNotIn("quality",req.call_args.kwargs["json"])

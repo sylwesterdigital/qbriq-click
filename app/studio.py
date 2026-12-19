@@ -833,6 +833,14 @@ def create_app(root=None, public=None):
                     if state["storyboard"].get("model","meta") != "meta":
                         resume_remote = prior["remote"]
                         task = state["storyboardTask"]
+                        # A 404 from polling a saved image ID means the result cannot
+                        # be retrieved. Only explicit user resume authorizes a fresh
+                        # billable synchronous generation; never silently resubmit.
+                        if (resume_remote and not storyboard.xai.video(state["storyboard"]["model"])
+                                and (prior["message"] or "").startswith("xAI HTTP 404")):
+                            resume_remote = None
+                            task.pop("xaiBase", None)
+                            task["xaiStandard"] = True
                         # An old 404 was a rejected request, not an accepted render.
                         # Only on an explicit resume, recheck the alternative official
                         # host and use the standard image request shape when possible.

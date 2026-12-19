@@ -326,7 +326,7 @@ def xai_step(client, worker, job, state, assets, tmp):
             prompt=prompt.replace("one distinct cinematic still","one distinct cinematic moving shot").replace("Compose an image","Compose a video")
             prompt+="\nNatural continuous motion and a coherent camera shot; no printed text."
         worker.change(job["id"],status="submitting",message=f"Submitting xAI {label} {index+1}/{len(shots)}")
-        standard=bool(task.get("xaiStandard")) and not is_video
+        standard=not is_video
         worker.event(job["id"],"Submitting xAI",f"{model} · {index+1}/{len(shots)} · {base} · {'standard' if standard else 'deferred'}")
         args=(model,draft["quality"],state["ratio"],prompt,shot.get("seconds"))
         submitted=client.submit(*args,standard=True) if standard else client.submit(*args)

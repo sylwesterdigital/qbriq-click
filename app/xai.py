@@ -91,7 +91,7 @@ class Client:
         check(isinstance(data, dict), "Invalid xAI response.")
         return data
 
-    def submit(self, model, quality, ratio, prompt, seconds=None, standard=False):
+    def submit(self, model, quality, ratio, prompt, seconds=None, standard=True):
         check(model in MODELS, "Unsupported xAI model.")
         body = dict(model=model, prompt=prompt, aspect_ratio=ratio)
         if video(model):
@@ -103,6 +103,8 @@ class Client:
                         response_format="url")
             if model == IMAGE:
                 body["quality"] = "low" if quality=="preview" else "medium"
+            # Image generation is synchronous: deferred image IDs cannot reliably
+            # be retrieved through GET /images/{request_id}.
             if not standard:
                 body["deferred"] = True
             route="/images/generations"
@@ -116,6 +118,8 @@ class Client:
             url = entry.get("url")
             self.validate_media_url(url)
             return {"url": url}
+        if not video(model) and standard:
+            raise Problem("xAI returned no synchronous image URL. Check provider activity before retrying; no image polling will be attempted.")
         ident=reply.get("request_id")
         check(isinstance(ident,str) and 0<len(ident)<=512, "xAI did not return a request ID. Check its console before retrying.")
         return ident
