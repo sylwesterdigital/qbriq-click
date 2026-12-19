@@ -18,6 +18,7 @@ from werkzeug.exceptions import HTTPException
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.middleware.proxy_fix import ProxyFix
 import media
+import storyboard
 from model import (
     Store,
     BASE,
@@ -640,12 +641,24 @@ def create_app(root=None, public=None):
             project(db, pid)
             return {"items": jobs(db, pid)}
 
+    @app.get("/api/projects/<pid>/jobs/<jid>/storyboard")
+    def storyboard_result(pid, jid):
+        with store.db() as db:
+            project(db, pid)
+            job = db.execute("SELECT * FROM jobs WHERE project=? AND id=?", (pid, jid)).fetchone()
+            check(job and job["kind"] in storyboard.KINDS, "Storyboard job unavailable.", 404)
+            state = json.loads(job["state"])
+            return dict(id=jid, kind=job["kind"], status=job["status"], message=job["message"],
+                        source=storyboard.music(state, mapping(db, pid)), draft=state.get("storyboard"),
+                        plan=state.get("storyboardTask", {}).get("plan", []),
+                        result=state.get("storyboardResult", {}), ratio=state["ratio"])
+
     @app.post("/api/projects/<pid>/jobs")
     def enqueue(pid):
         rate("jobs", 40, 600)
         obj = data()
         kind = obj.get("kind")
-        check(kind in ("muse", "export"), "Unsupported job.")
+        check(kind in ("muse", "export") + storyboard.KINDS, "Unsupported job.")
         check(shutil.disk_usage(store.root).free > 512 * 1024**2, "Server storage is low.", 503)
         with store.db(True) as db:
             row = project(db, pid)
@@ -670,17 +683,35 @@ def create_app(root=None, public=None):
             assets = mapping(db, pid)
             state = normalize(json.loads(row["state"]), assets)
             price = 0
-            if kind == "muse":
+            if kind != "export":
                 check(
                     db.execute("SELECT token FROM users WHERE id=?", (g.user["id"],)).fetchone()[0],
-                    "Add your own Meta API key in Settings.",
-                    400,
+                    "Add your own Meta API key in Settings.", 400,
                 )
-                price = quote(state, assets)
-                check(
-                    type(obj.get("cents")) is int and obj["cents"] == price,
-                    "Review the estimated price before sending.",
-                )
+                if kind == "muse":
+                    price = quote(state, assets)
+                elif kind == "storyboard" and obj.get("resume"):
+                    check(isinstance(obj["resume"], str) and re.fullmatch("[a-f0-9]{32}", obj["resume"]),
+                          "Invalid storyboard job ID.")
+                    prior = db.execute("SELECT * FROM jobs WHERE project=? AND id=? AND kind='storyboard' AND status='failed'",
+                                       (pid, obj["resume"])).fetchone()
+                    check(prior, "Failed storyboard job unavailable.", 404)
+                    old = json.loads(prior["state"])
+                    check(storyboard.music(old, assets) == storyboard.music(state, assets),
+                          "The soundtrack changed. Review the captions again.")
+                    results = old.get("storyboardResult", {}).get("images", [])
+                    plan = old["storyboardTask"]["plan"]
+                    check(len(results) < len(plan) and all(i in assets for i in results),
+                          "No remaining images or missing generated media.")
+                    # A resume is an explicit new request. Reuse completed images, not a previously
+                    # interrupted provider call, and never charge again for already saved images.
+                    state = old
+                    price = len(plan) - len(results)
+                else:
+                    price = storyboard.enqueue_task(kind, state, assets, obj)
+                if price is not None:
+                    check(type(obj.get("cents")) is int and obj["cents"] == price,
+                          "Review the estimated price before sending.")
             else:
                 check(state["shots"], "Add a shot to the timeline first.")
             ident = obj.get("id")
@@ -693,7 +724,10 @@ def create_app(root=None, public=None):
                        VALUES(?,?,?,'waiting',?,?,?,?,?)""",
                 (ident, pid, kind, dumps(state), price, now, now, now),
             )
-            record(db, pid, "Requested Muse video" if kind == "muse" else "Started MP4 export", state)
+            labels = {"muse": "Requested Muse video", "export": "Started MP4 export",
+                      "caption": "Requested vocal transcription", "align": "Requested lyrics correction",
+                      "storyboard": "Requested storyboard images"}
+            record(db, pid, labels[kind], None if kind in storyboard.KINDS else state)
         return {"id": ident}, 202
 
     return app

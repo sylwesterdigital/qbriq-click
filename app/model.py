@@ -119,6 +119,12 @@ def copy_project_records(db, source, name, assets, ids):
         for track in ("shots", "music"):
             for clip in state.get(track, []):
                 clip["id"] = mapped(clip["id"])
+        if state.get("storyboard"):
+            for clip in state["storyboard"]["source"]:
+                clip["id"] = mapped(clip["id"])
+        result = state.get("storyboardResult")
+        if result and "images" in result:
+            result["images"] = [mapped(ident) for ident in result["images"]]
         return state
 
     state = snapshot(source["state"])
@@ -240,6 +246,9 @@ def normalize(raw, assets):
     for ident in s["refs"]:
         media(ident, ("audio", "video", "image"))
     check(len(set(s["refs"])) == len(s["refs"]), "Duplicate reference.")
+    if raw.get("storyboard") is not None:
+        from storyboard import normalize_draft
+        s["storyboard"] = normalize_draft(raw["storyboard"], assets)
     return s
 
 

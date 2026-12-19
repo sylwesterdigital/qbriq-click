@@ -2182,3 +2182,29 @@ kbd {
 .timelineRefRange { position: absolute; pointer-events: none; top: 0; bottom: 0;
   border-block: 2px solid #c3fc68; border-left: 2px solid #c3fc68;
   border-right: 2px solid #c3fc68; border-radius: 6px; }
+
+.storyboardLink { flex-shrink: 0; gap: 5px; font-size: 11px; padding: 5px 8px; }
+.storyboardLink svg { width: 15px; height: 15px; color: #c3fc68; }
+.storySection { border-top: 1px solid #35363d; padding-top: 14px; display: grid; gap: 10px; }
+.storySection h3 { margin: 0; font-size: 14px; font-weight: 650; }
+.storySection textarea { width: 100%; resize: vertical; min-height: 44px; padding: 9px; }
+.captionHeading, .captionRow { display: grid; grid-template-columns: 84px 84px minmax(0,1fr) 28px; gap: 7px; align-items: start; }
+.captionHeading { color: var(--muted); font-size: 11px; }
+.captionRow input { width: 100%; }
+.captionRow textarea { font-size: 12px; }
+.captionRow .estimatedCaption { grid-column: 3; font-size: 10px; color: #deb974; }
+#captionRows { display: grid; gap: 8px; max-height: 340px; overflow-y: auto; }
+.storyCheck { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.storyCheck input { width: 16px; height: 16px; accent-color: #c3fc68; }
+.storyRecent { display: flex; flex-wrap: wrap; gap: 5px; }
+.storyResultGrid { display: grid; grid-template-columns: repeat(auto-fill,minmax(130px,1fr)); gap: 12px; max-height: 480px; overflow: auto; }
+.storyResultGrid article { min-width: 0; padding: 6px; border: 1px solid #373941; border-radius: 7px; }
+.storyResultGrid img, .storyPlaceholder { width: 100%; aspect-ratio: 16/9; object-fit: contain; background: #292b31; border-radius: 5px; }
+.storyPlaceholder { display: grid; place-items: center; color: var(--muted); }
+.storyResultGrid article button { width: 100%; }
+.storyResultGrid article p { font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 5px 0; }
+@media(max-width:650px) {
+ .storyboardLink span { display: none; }
+ .captionHeading,.captionRow { grid-template-columns: 59px 59px minmax(0,1fr) 24px; gap: 4px; }
+ .captionRow input { padding: 6px 4px; font-size: 12px; }
+}

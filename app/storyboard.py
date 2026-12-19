@@ -1,0 +1,269 @@
+"""Lyrics storyboard planning and provider integration. No local model installation."""
+
+import json
+import math
+import shutil
+import time
+
+import media
+from model import LIMIT, Problem, check, dumps, media_add, normalize, number, record, uid
+
+KINDS = ("caption", "align", "storyboard")
+MAX_CAPTIONS = 600
+MAX_TEXT = 600
+PREVIEW_SIZES = {
+    "16:9": (768, 432), "9:16": (432, 768), "4:3": (640, 480),
+    "3:4": (480, 640), "1:1": (512, 512), "21:9": (896, 384),
+}
+DEFAULT_STYLE = "Photorealistic cinematic music video, consistent characters, visual world, palette and lighting."
+
+
+def music(state, assets):
+    return media.soundtrack(state, assets)
+
+
+def length(clips):
+    return round(sum(c["duration"] for c in clips), 3)
+
+
+def captions(raw, duration):
+    check(isinstance(raw, list) and len(raw) <= MAX_CAPTIONS, "Use up to 600 captions.")
+    rows, previous = [], 0
+    for row in raw:
+        check(isinstance(row, dict), "Invalid caption.")
+        start = number(row.get("start"), 0, duration)
+        end = number(row.get("end"), 0, duration)
+        text = row.get("text")
+        check(start >= previous - 0.00001 and end >= start + 0.049,
+              "Caption times must be in order, without overlap, and at least 0.05 seconds long.")
+        check(isinstance(text, str) and 0 < len(text.strip()) <= MAX_TEXT,
+              "Each caption needs text of up to 600 characters.")
+        rows.append(dict(start=start, end=end, text=text.strip(), estimated=row.get("estimated") is True))
+        previous = end
+    return rows
+
+
+def normalize_draft(raw, assets):
+    check(isinstance(raw, dict), "Invalid storyboard.")
+    # Reuse the ordinary timeline validator for the saved soundtrack snapshot.
+    check(isinstance(raw.get("source"), list), "Missing storyboard audio source.")
+    source = normalize({"music": raw["source"]}, assets)["music"]
+    duration = length(source)
+    group = raw.get("group", 1)
+    quality = raw.get("quality", "hd")
+    style = raw.get("style", DEFAULT_STYLE)
+    lyrics = raw.get("lyrics", "")
+    check(type(group) is int and 1 <= group <= 60, "Choose 1–60 captions per image.")
+    check(quality in ("preview", "hd"), "Choose a storyboard resolution.")
+    check(isinstance(style, str) and len(style.strip()) <= 2500, "Visual direction is limited to 2,500 characters.")
+    check(isinstance(lyrics, str) and len(lyrics) <= 24000, "Lyrics are limited to 24,000 characters.")
+    return dict(source=source, captions=captions(raw.get("captions", []), duration), group=group,
+                quality=quality, style=style.strip(), lyrics=lyrics, refs=raw.get("refs") is True,
+                continuity=raw.get("continuity") is True)
+
+
+def plan(draft):
+    """One contiguous image clip per group; first image covers intro, final covers outro."""
+    rows, count, duration = draft["captions"], draft["group"], length(draft["source"])
+    groups = [rows[i:i+count] for i in range(0, len(rows), count)]
+    check(0 < len(groups) <= 180, "Choose a caption grouping that produces 1–180 images.")
+    shots = []
+    for index, group in enumerate(groups):
+        start = groups[index][0]["start"] if index else 0
+        end = groups[index+1][0]["start"] if index+1 < len(groups) else duration
+        check(end-start >= 0.09999, "Image cuts must be at least 0.1 seconds apart. Group more captions.")
+        shots.append(dict(start=start, duration=round(end-start, 3),
+                          text="\n".join(c["text"] for c in group)[:6000]))
+    return shots
+
+
+def price_for_caption(source):
+    # $0.18/hour; round up when representing the estimate in integer USD cents.
+    return math.ceil(length(source) / 200)
+
+
+def enqueue_task(kind, state, assets, obj):
+    source = music(state, assets)
+    check(length(source) >= 0.1, "Add a soundtrack to the timeline first.")
+    if kind == "caption":
+        state["storyboardTask"] = {}
+        return price_for_caption(source)
+    draft = state.get("storyboard")
+    check(draft and draft["captions"], "Review and save some captions first.")
+    check(draft["source"] == source, "The soundtrack changed. Transcribe again or review caption timing.")
+    if kind == "align":
+        lyrics = obj.get("lyrics")
+        check(isinstance(lyrics, str) and 0 < len(lyrics.strip()) <= 24000,
+              "Paste or import up to 24,000 characters of source lyrics.")
+        state["storyboardTask"] = {"lyrics": lyrics.strip()}
+        return None  # token-billed, never display as free
+    shots = plan(draft)
+    if draft["refs"]:
+        images = [i for i in state["refs"] if assets[i]["kind"] == "image"]
+        check(len(images) <= (9 if draft["continuity"] else 10),
+              "Use up to nine visual references with continuity, or ten without.")
+    state["storyboardTask"] = {"plan": shots}
+    state["storyboardResult"] = {"images": []}
+    return len(shots)  # $0.01 per image returned
+
+
+def turn_captions(turns, offset, duration):
+    """Retain detected turn timestamps. Split long turns into estimated phrase timings."""
+    check(isinstance(turns, list), "Meta returned no timestamped transcription.")
+    items = []
+    for turn in turns:
+        if not isinstance(turn, dict):
+            continue
+        start, end, text = turn.get("startMs"), turn.get("endMs"), turn.get("transcript")
+        if type(start) not in (int, float) or type(end) not in (int, float) or not (
+            math.isfinite(start) and math.isfinite(end)
+        ) or not isinstance(text, str) or not text.strip():
+            continue
+        start = round(max(0, min(duration, start / 1000)), 3)
+        end = round(max(0, min(duration, end / 1000)), 3)
+        if end - start < .05:
+            continue
+        items.append((start, end, text.strip()))
+    items.sort(key=lambda x: x[0])
+    rows, last = [], 0
+    for start, end, text in items:
+        start = max(start, last)
+        if end - start < .05:
+            continue
+        words = text.split()
+        # Turn-level timestamps cannot accurately time every lyric line.
+        # For especially long turns use estimated subphrases and mark them for review.
+        parts = [words[i:i+12] for i in range(0, len(words), 12)] if end-start > 8 and len(words) > 12 else [words]
+        for i, part in enumerate(parts):
+            a = start + (end-start) * i / len(parts)
+            b = start + (end-start) * (i+1) / len(parts)
+            if b-a < .05:
+                break
+            rows.append(dict(start=round(offset+a, 3), end=round(offset+b, 3),
+                             text=" ".join(part)[:MAX_TEXT], estimated=len(parts) > 1))
+        last = end
+    return rows
+
+
+def transcribe_step(client, worker, job, state, assets, tmp):
+    source = music(state, assets)
+    duration = length(source)
+    # 540s at 16kHz mono PCM is below the 32 MB and 10 minute API limits.
+    result = state.setdefault("storyboardResult", {"captions": [], "parts": 0})
+    n = result["parts"]
+    steps = math.ceil(duration / 540)
+    check(n < steps, "Transcription has already completed.")
+    start = n*540
+    seconds = min(540, duration-start)
+    worker.event(job["id"], "Preparing soundtrack", f"part {n+1}/{steps}")
+    worker.change(job["id"], status="preparing", message=f"Mixing soundtrack · part {n+1}/{steps}")
+    mixed, wav = tmp / "mix.wav", tmp / "speech.wav"
+    media.write_audio(source, assets, worker.store.files, mixed, start, seconds)
+    media.ff("-i", mixed, "-ac", 1, "-ar", 16000, "-c:a", "pcm_s16le", "-map_metadata", "-1", wav)
+    worker.event(job["id"], "Transcribing with Muse Voice", f"part {n+1}/{steps}")
+    worker.change(job["id"], status="submitting", message=f"Transcribing vocals · part {n+1}/{steps}")
+    response = client.transcribe(wav)
+    rows = result["captions"] + turn_captions(response.get("turns"), start, seconds)
+    check(len(rows) <= MAX_CAPTIONS, "More than 600 captions detected. Use a shorter soundtrack.")
+    result["captions"] = captions(rows, duration)
+    result["parts"] = n+1
+    done = n+1 == steps
+    check(not done or rows, "No timestamped vocals detected. Import SRT/VTT or enter captions manually.")
+    worker.change(job["id"], state=dumps(state), status="completed" if done else "waiting",
+                  due=time.time(), message=f"{len(rows)} captions ready" if done else f"Transcribed part {n+1}/{steps}")
+    worker.event(job["id"], "Transcription saved", f"part {n+1}/{steps} · {len(rows)} captions")
+
+
+def align(client, state):
+    rows = state["storyboard"]["captions"]
+    reply = client.correct_lyrics(rows, state["storyboardTask"]["lyrics"])
+    check(isinstance(reply, list) and len(reply) == len(rows),
+          "Muse Spark did not return one correction per caption. The original captions are unchanged.")
+    fixed = [dict(row, text=text) for row, text in zip(rows, reply)]
+    return {"captions": captions(fixed, length(state["storyboard"]["source"]))}
+
+
+def size_for(draft, ratio):
+    w, h = PREVIEW_SIZES[ratio] if draft["quality"] == "preview" else media.SIZES[ratio]
+    return f"{w}x{h}"
+
+
+def image_prompt(draft, shots, index, references, previous):
+    p = shots[index]
+    text = (draft["style"] or DEFAULT_STYLE) + "\n"
+    if references:
+        text += "Use " + ", ".join(f"@Image{i+1}" for i in range(references)) + " as visual direction for the world and characters.\n"
+    if previous:
+        text += f"Use @Image{references+1} to maintain visual continuity from the previous scene, with a new composition for this scene.\n"
+    text += (f"Create one distinct cinematic still for scene {index+1} of {len(shots)}. "
+             "Interpret the following lyric fragment visually. Compose an image for a music video, avoiding captions or printed lyrics.\n"
+             f"Lyric fragment:\n{p['text']}")
+    return text
+
+
+def image_step(client, worker, job, state, assets, tmp):
+    """One request per step; commit each image before scheduling the next."""
+    draft = state["storyboard"]
+    shots = state["storyboardTask"]["plan"]
+    result = state["storyboardResult"]
+    ids = result["images"]
+    index = len(ids)
+    check(index < len(shots), "Storyboard has already completed.")
+    check(shutil.disk_usage(worker.store.root).free > 512 * 1024**2, "Server storage is low.")
+    with worker.store.db() as db:
+        check(worker.store.used(db, job["owner"]) < LIMIT, "Workspace storage is full.")
+    user_images = [i for i in state["refs"] if assets[i]["kind"] == "image"] if draft["refs"] else []
+    handles = json.loads(job["files"] or "[]")
+    worker.change(job["id"], status="preparing", message=f"Preparing image {index+1}/{len(shots)}")
+    if not handles and user_images:
+        handles = [client.upload(worker.store.files / assets[i]["file"]) for i in user_images]
+        worker.change(job["id"], files=dumps(handles))
+    use_previous = draft["continuity"] and bool(ids)
+    inputs = list(handles)
+    if use_previous:
+        inputs.append(client.upload(worker.store.files / assets[ids[-1]]["file"]))
+    prompt = image_prompt(draft, shots, index, len(handles), use_previous)
+    worker.event(job["id"], "Muse Image 2", f"image {index+1}/{len(shots)} · {size_for(draft, state['ratio'])}")
+    worker.change(job["id"], status="submitting", message=f"Generating image {index+1}/{len(shots)}")
+    output = tmp / "storyboard.webp"
+    client.generate_image(prompt, size_for(draft, state["ratio"]), job["owner"], inputs, output)
+    info = media.ingest(output, "image", worker.store.files, uid(), state["ratio"])
+    info.update(origin="storyboard", name=f"Storyboard {index+1:03d} · " + shots[index]["text"].replace("\n", " ")[:56])
+    try:
+        with worker.store.db(True) as db:
+            check(worker.store.used(db, job["owner"]) + info["size"] <= LIMIT, "Workspace storage is full.")
+            media_add(db, job["project"], info)
+            ids.append(info["id"])
+            done = len(ids) == len(shots)
+            db.execute(
+                "UPDATE jobs SET state=?,status=?,output=?,message=?,due=?,updated=? WHERE id=?",
+                (dumps(state), "completed" if done else "waiting", info["id"],
+                 f"{len(ids)}/{len(shots)} images ready" if done else f"Saved {len(ids)}/{len(shots)} images",
+                 time.time(), time.time(), job["id"]),
+            )
+            if done:
+                record(db, job["project"], f"Generated {len(ids)} storyboard images")
+    except Exception:
+        (worker.store.files / info["file"]).unlink(missing_ok=True)
+        (worker.store.files / (info["id"]+".thumb.jpg")).unlink(missing_ok=True)
+        raise
+    worker.event(job["id"], "Storyboard image saved", f"{len(ids)}/{len(shots)}")
+
+
+def run(client, worker, job, state, assets, tmp):
+    # A synchronous billable POST might have succeeded just before a crash.
+    check(job["status"] != "submitting",
+          "Request interrupted. Check Meta before retrying to avoid another charge.")
+    if job["kind"] == "storyboard":
+        image_step(client, worker, job, state, assets, tmp)
+        return
+    if job["kind"] == "caption":
+        transcribe_step(client, worker, job, state, assets, tmp)
+        return
+    worker.event(job["id"], "Aligning lyrics with Muse Spark")
+    worker.change(job["id"], status="submitting", message="Correcting captions with lyrics")
+    result = align(client, state)
+    state["storyboardResult"] = result
+    worker.change(job["id"], state=dumps(state), status="completed",
+                  message=f"{len(result['captions'])} captions ready")
+    worker.event(job["id"], "Captions ready", f"{len(result['captions'])} captions")

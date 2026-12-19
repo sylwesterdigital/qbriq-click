@@ -1008,11 +1008,11 @@ function jobPanel() {
       .map(
         (
           j,
-        ) => `<div class="event"><div class="row">${j.output ? `<img src="${file(j.output, true)}" alt="">` : ''}<h3>${j.kind === 'export' ? 'MP4 export' : 'Muse Video 2 · ' + money(j.price)}</h3><div class="spacer"></div><small>${when(j.created)}</small></div>
+        ) => `<div class="event"><div class="row">${j.output ? `<img src="${file(j.output, true)}" alt="">` : ''}<h3>${esc(storyboardJobName(j))}</h3><div class="spacer"></div><small>${when(j.created)}</small></div>
  ${j.kind === 'muse' ? `<p>${esc(j.prompt)}</p>` : ''}
  <div class="${j.status === 'failed' ? 'err' : 'accent'}">${esc(j.message || j.status)}</div>
  ${j.remote ? `<small>${esc(j.remote)}</small>` : ''}
- ${j.output ? `<div class="actions"><button data-item="${j.output}" class="outline">Preview</button>${download(j.output)}</div>` : ''}</div>`,
+ ${storyboardKinds.includes(j.kind) ? `<div class="actions"><button class="outline" data-act="storyboardJob" data-job="${j.id}">Open storyboard</button></div>` : j.output ? `<div class="actions"><button data-item="${j.output}" class="outline">Preview</button>${download(j.output)}</div>` : ''}</div>`,
       )
       .join('') || '<p>Generated shots and exports will appear here.</p>',
     true,
@@ -1049,7 +1049,12 @@ async function poll() {
     if (changed) jobsUI();
     if (finished) {
       pending.delete(finished.id);
-      if (!modal.open || body.dataset.jobs) {
+      if (storyboardKinds.includes(finished.kind)) {
+        if ((!modal.open || body.dataset.jobs) && !playing && !deriving && !trimDrag &&
+            document.activeElement !== $('#prompt')) {
+          await storyboardPanel(finished.id);
+        } else tell(finished.status === 'completed' ? 'Storyboard results ready. Open Results.' : 'Storyboard job stopped. Open Results for details.');
+      } else if (!modal.open || body.dataset.jobs) {
         if (
           finished.output &&
           (document.activeElement === $('#prompt') || playing || trimDrag || deriving)
@@ -1312,7 +1317,7 @@ Object.assign(handlers, {
   help: () =>
     show(
       'Studio guide',
-      `<h3>Start a cut</h3><p>Open Projects to create a video or choose Duplicate under a project to make an independent copy. Import your Suno MP3 or WAV, then add photos and clips. Drag media to a track or select it to see its actions. Open Music to set the start of the song.</p><h3>Direct a shot</h3><p>Use + in References to choose or import material. Choose Timeline in References to send the edited composition directly, including soundtrack. Click its reference tile to adjust the range. Click a thumbnail to replace it or its × to detach it. Pause the preview or a video from Media and choose Use frame to attach a single still. Insert tags with @. Continue takes one previous video and returns a new shot. Each input video must be at least 4 seconds, up to 30 seconds combined. A timeline video reference includes its audio. Song reference also sends a separate audio excerpt when enabled.</p><h3>Edit and export</h3><p>Select a clip or music waveform to edit it. Drag edges to trim or drag the body to reorder. On a trimmed clip, drag ↔ Slip to choose a different part of the source at the same length. Hold ${slipKey} and drag for finer control. Right-click for more actions. History restores saved edits. Export plays the music track over the cut.</p>${action('shortcuts', 'Keyboard shortcuts', 'CircleHelp')}<a class="outline" href="https://dev.meta.ai/docs/muse-video" target="_blank" rel="noreferrer">Muse Video 2 guide ${icon('ArrowUpRight')}</a>`,
+      `<h3>Start a cut</h3><p>Open Projects to create a video or choose Duplicate under a project to make an independent copy. Import your Suno MP3 or WAV, then add photos and clips. Drag media to a track or select it to see its actions. Open Music to set the start of the song. Choose Storyboard above the timeline to transcribe vocals and create a timed picture track from lyrics.</p><h3>Direct a shot</h3><p>Use + in References to choose or import material. Choose Timeline in References to send the edited composition directly, including soundtrack. Click its reference tile to adjust the range. Click a thumbnail to replace it or its × to detach it. Pause the preview or a video from Media and choose Use frame to attach a single still. Insert tags with @. Continue takes one previous video and returns a new shot. Each input video must be at least 4 seconds, up to 30 seconds combined. A timeline video reference includes its audio. Song reference also sends a separate audio excerpt when enabled.</p><h3>Edit and export</h3><p>Select a clip or music waveform to edit it. Drag edges to trim or drag the body to reorder. On a trimmed clip, drag ↔ Slip to choose a different part of the source at the same length. Hold ${slipKey} and drag for finer control. Right-click for more actions. History restores saved edits. Export plays the music track over the cut.</p>${action('shortcuts', 'Keyboard shortcuts', 'CircleHelp')}<a class="outline" href="https://dev.meta.ai/docs/muse-video" target="_blank" rel="noreferrer">Muse Video 2 guide ${icon('ArrowUpRight')}</a>`,
     ),
 });
 async function click(e) {

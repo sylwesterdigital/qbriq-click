@@ -10,6 +10,7 @@
     <script defer src="/static/studio.js"></script>
     <script defer src="/static/timeline.js"></script>
     <script defer src="/static/tools.js"></script>
+    <script defer src="/static/storyboard.js"></script>
   </head>
   <body>
     <div id="sprite" aria-hidden="true"><!-- icon-sprite --></div>
@@ -18,7 +19,7 @@
     <div id="studio" hidden>
       <header>
         <button class="logo" data-act="projects" title="Project gallery">
-          <img src="/static/mark.svg" alt="" />qbriq<span>.click</span><small class="appVersion">v0.2.8</small>
+          <img src="/static/mark.svg" alt="" />qbriq<span>.click</span><small class="appVersion">v0.2.9</small>
         </button>
         <div class="divider"></div>
         <button data-act="projects" class="subtle projectNav"><i data-i="LayoutGrid"></i>Projects</button
@@ -202,6 +203,7 @@
       <section id="timeline">
         <div class="bar">
           <h2>Timeline</h2>
+          <button class="outline compact storyboardLink" data-act="storyboard" aria-label="Lyrics storyboard" title="Generate a lyrics storyboard from the soundtrack"><i data-i="Sparkles"></i><span>Storyboard</span></button>
           <div class="divider"></div>
           <button class="icon" data-act="undo" title="Undo · ⌘/Ctrl Z"><i data-i="Undo2"></i></button
           ><button class="icon" data-act="redo" title="Redo · ⌘/Ctrl Shift Z">
