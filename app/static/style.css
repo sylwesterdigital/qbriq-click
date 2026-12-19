@@ -2377,3 +2377,5 @@ kbd {
 .captionActionRow { flex-wrap: wrap; }
 .captionEditorActions { flex-wrap: wrap; }
 #timelineCaptionText { border: var(--border); background: var(--raised); border-radius: 6px; padding: 10px; resize: vertical; }
+
+#storyModelCheckRow[hidden] { display: none; }

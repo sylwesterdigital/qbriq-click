@@ -4,6 +4,8 @@ import tempfile
 import threading
 import unittest
 from playwright.sync_api import sync_playwright, expect
+from unittest.mock import patch
+from test_provider_checks import Reply
 from werkzeug.serving import make_server
 import studio
 
@@ -34,6 +36,15 @@ class XaiStoryboardBrowserTests(unittest.TestCase):
             expect(p.locator("#storyPlan")).to_contain_text("$2.56")
             p.select_option("#storyModel","grok-imagine-image-2.0")
             expect(p.locator("#storyPlan")).to_contain_text("$0.08")
+            p.select_option("#storyModel","grok-imagine-image")
+            expect(p.locator("#storyPlan")).to_contain_text("$0.04")
+            with patch("provider_checks.requests.request",return_value=Reply(
+                    {"models":[{"id":"grok-imagine-image"}]})) as req:
+                p.click("#storyModelCheck")
+                expect(p.locator("#storyModelCheckResult")).to_contain_text("grok-imagine-image available")
+                self.assertEqual(req.call_args.args[0],"GET")
+            p.select_option("#storyModel","grok-imagine-image-2.0")
+            expect(p.locator("#storyModelCheckResult")).to_be_hidden()
             p.click("#generateStoryboard")
             expect(p.locator("#progress")).to_be_visible()
             self.assertTrue(p.evaluate("project.jobs.some(j=>j.kind==='storyboard'&&j.price===8)"))

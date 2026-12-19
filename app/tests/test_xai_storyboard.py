@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from unittest.mock import patch, Mock
 import time
+import json
 
 import media, model, storyboard, studio, worker, xai
 
@@ -68,6 +69,7 @@ class XaiStoryboardTests(unittest.TestCase):
         submits=[]
         class Fake:
             def __init__(self,token): pass
+            def prepare(self,m,prefer=None): return xai.API
             def submit(self,m,q,r,p,d):
                 submits.append((m,q,r,d))
                 return "request-"+str(len(submits))
@@ -102,6 +104,7 @@ class XaiStoryboardTests(unittest.TestCase):
         jid=self.queue(16).json["id"]
         class Fake:
             def __init__(self,token): pass
+            def prepare(self,m,prefer=None): return xai.API
             def submit(self,m,q,r,p,d):
                 assert m==xai.IMAGE and q=="hd" and d is None
                 return "image-request"
@@ -122,7 +125,7 @@ class XaiStoryboardTests(unittest.TestCase):
         with patch("xai.requests.request",return_value=response) as req:
             client=xai.Client("mock")
             self.assertEqual(client.submit(xai.IMAGE,"preview","9:16","prompt"),"r1")
-            self.assertEqual(req.call_args.kwargs["json"],dict(model=xai.IMAGE,prompt="prompt",aspect_ratio="9:16",n=1,resolution="1k",quality="low",deferred=True))
+            self.assertEqual(req.call_args.kwargs["json"],dict(model=xai.IMAGE,prompt="prompt",aspect_ratio="9:16",n=1,resolution="1k",quality="low",deferred=True,response_format="url"))
             client.submit(xai.VIDEO,"hd","16:9","prompt",10)
             self.assertEqual(req.call_args.kwargs["json"]["duration"],10)
             self.assertEqual(req.call_args.kwargs["json"]["resolution"],"720p")
@@ -130,3 +133,106 @@ class XaiStoryboardTests(unittest.TestCase):
             with self.assertRaises(model.Problem):
                 client.download("http://127.0.0.1/file",None,xai.IMAGE)
         self.deny.start()
+
+
+    def test_missing_model_stops_before_paid_submission(self):
+        self.draft(xai.IMAGE)
+        self.c.put("/api/xai-key",json={"token":"mock-xai-private-key"})
+        jid=self.queue(8).json["id"]
+        from test_provider_checks import Reply
+        with patch("xai.requests.request",return_value=Reply({"models":[{"id":xai.LEGACY_IMAGE}]})) as req:
+            self.assertTrue(self.tick(jid))
+            self.assertEqual([c.args[0] for c in req.call_args_list],["GET","GET"])
+        job=self.c.get(self.url+"/jobs/"+jid+"/storyboard").json
+        self.assertEqual(job["status"],"failed")
+        self.assertIn("not verified",job["message"])
+        self.assertIn(xai.LEGACY_IMAGE,job["message"])
+        self.assertIn("No generation submitted",job["message"])
+
+    def test_exact_model_check_supports_legacy_host_and_aliases(self):
+        from test_provider_checks import Reply
+        self.c.put("/api/xai-key",json={"token":"mock-xai-private-key"})
+        with patch("xai.requests.request",side_effect=[
+                Reply({"models":[]}), Reply({"models":[{"id":"dated-image","aliases":[xai.IMAGE]}]})]) as req:
+            r=self.c.post("/api/keys/xai/generation-test",json={"model":xai.IMAGE})
+            self.assertEqual(r.status_code,200)
+            self.assertEqual(r.json["state"],"ok")
+            self.assertEqual(r.json["base"],xai.COMPAT_API)
+            self.assertEqual([c.args for c in req.call_args_list],[
+                ("GET",xai.API+"/image-generation-models"),("GET",xai.COMPAT_API+"/image-generation-models")])
+            self.assertNotIn("mock-xai-private-key",str(r.json))
+
+    def test_404_resume_standard_image_persists_result_and_does_not_resubmit(self):
+        self.draft(xai.IMAGE)
+        self.c.put("/api/xai-key",json={"token":"mock-xai-private-key"})
+        jid=self.queue(8).json["id"]
+        from test_provider_checks import Reply
+        calls=[]
+        image=(model.BASE/"demo/0.jpg").read_bytes()
+        url="https://imgen.x.ai/test-image.jpg"
+        fail_download=[True]
+        def http(method, endpoint, **kw):
+            calls.append((method,endpoint))
+            if method=="GET" and endpoint.endswith("/image-generation-models"):
+                return Reply({"models":[{"id":xai.IMAGE}]})
+            if method=="POST":
+                reply=Mock()
+                if endpoint.startswith(xai.API):
+                    reply.status_code=404
+                    reply.json.return_value={"error":"not-found; mock-xai-private-key"}
+                else:
+                    self.assertEqual(endpoint,xai.COMPAT_API+"/images/generations")
+                    self.assertNotIn("deferred",kw["json"])
+                    self.assertEqual(kw["json"]["response_format"],"url")
+                    reply.status_code=200
+                    reply.json.return_value={"data":[{"url":url}]}
+                return reply
+            self.assertEqual(endpoint,url)
+            self.assertNotIn("headers",kw)
+            if fail_download[0]:
+                return Reply({},status=503)
+            return Reply(raw=image)
+        with patch("xai.requests.request",side_effect=http):
+            self.assertTrue(self.tick(jid))
+            failed=self.c.get(self.url+"/jobs/"+jid+"/storyboard").json
+            self.assertEqual(failed["status"],"failed")
+            self.assertIn("POST api.grok.com/v1/images/generations",failed["message"])
+            self.assertNotIn("mock-xai-private-key",failed["message"])
+            self.assertEqual(sum(m=="POST" for m,u in calls),1)
+            # Exact v0.2.18 failure shape: no recorded endpoint, generic message.
+            with self.store.db(True) as db:
+                old=json.loads(db.execute("SELECT state FROM jobs WHERE id=?",(jid,)).fetchone()[0])
+                old["storyboardTask"].pop("xaiBase",None)
+                db.execute("UPDATE jobs SET state=?,message=? WHERE id=?",
+                           (json.dumps(old),"xAI HTTP 404 · Request rejected. Check xAI Console.",jid))
+            r=self.queue(8,resume=jid)
+            self.assertEqual(r.status_code,202,r.json)
+            jid=r.json["id"]
+            self.assertTrue(self.tick(jid)) # accepted standard result persisted
+            self.assertTrue(self.tick(jid)) # download failure
+            failed=self.c.get(self.url+"/jobs/"+jid+"/storyboard").json
+            self.assertEqual(failed["status"],"failed")
+            self.assertEqual(sum(m=="POST" for m,u in calls),2)
+            fail_download[0]=False
+            r=self.queue(8,resume=jid)
+            self.assertEqual(r.status_code,202,r.json)
+            jid=r.json["id"]
+            self.assertTrue(self.tick(jid)) # saved URL, no additional POST
+            self.assertEqual(sum(m=="POST" for m,u in calls),2)
+            self.assertTrue(self.tick(jid)) # second scene submits
+            self.assertTrue(self.tick(jid))
+            self.assertEqual(sum(m=="POST" for m,u in calls),3)
+            final=self.c.get(self.url+"/jobs/"+jid+"/storyboard").json
+            self.assertEqual(final["status"],"completed")
+            self.assertEqual(len(final["result"]["images"]),2)
+
+    def test_original_image_model_has_verified_lower_cost(self):
+        self.draft(xai.LEGACY_IMAGE,"hd")
+        self.c.put("/api/xai-key",json={"token":"mock-xai-private-key"})
+        self.assertEqual(self.queue(4).status_code,202)
+        reply=Mock(status_code=200)
+        reply.json.return_value={"request_id":"r1"}
+        with patch("xai.requests.request",return_value=reply) as req:
+            xai.Client("mock").submit(xai.LEGACY_IMAGE,"hd","16:9","prompt")
+            self.assertNotIn("quality",req.call_args.kwargs["json"])
+            self.assertEqual(req.call_args.kwargs["json"]["resolution"],"2k")

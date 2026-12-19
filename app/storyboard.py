@@ -300,22 +300,47 @@ def xai_step(client, worker, job, state, assets, tmp):
     shot=shots[index]
     is_video=xai.video(model)
     label="video" if is_video else "image"
+    task=state["storyboardTask"]
     remote=job["remote"]
-    if not remote:
+    ready=task.get("xaiReady")
+    if remote or ready:
+        # Old jobs used the documented global endpoint. New jobs persist the
+        # verified base so a paid request is never polled or replayed elsewhere.
+        client.base=task.get("xaiBase",xai.API)
+    if not remote and not ready:
         check(job["status"]!="submitting","Submission interrupted. Check xAI Console before retrying to avoid another charge.")
         with worker.store.db() as db:
             worker.store.require_space(db,job["owner"])
+        base=task.get("xaiBase")
+        if base not in xai.BASES:
+            worker.change(job["id"],status="preparing",message=f"Checking xAI model access · {model}")
+            worker.event(job["id"],"Checking xAI model access",model)
+            base=client.prepare(model,task.get("xaiPrefer"))
+            check(base in xai.BASES, "Invalid xAI API endpoint.")
+            task["xaiBase"]=base
+            worker.change(job["id"],state=dumps(state))
+            worker.event(job["id"],"xAI model verified",f"{model} · {base}")
+        client.base=base
         prompt=image_prompt(draft,shots,index,0,False)
         if is_video:
             prompt=prompt.replace("one distinct cinematic still","one distinct cinematic moving shot").replace("Compose an image","Compose a video")
             prompt+="\nNatural continuous motion and a coherent camera shot; no printed text."
         worker.change(job["id"],status="submitting",message=f"Submitting xAI {label} {index+1}/{len(shots)}")
-        worker.event(job["id"],"Submitting xAI",f"{model} · {index+1}/{len(shots)}")
-        remote=client.submit(model,draft["quality"],state["ratio"],prompt,shot.get("seconds"))
-        worker.change(job["id"],remote=remote,status="queued",due=time.time()+5,
-                      message=f"xAI {label} {index+1}/{len(shots)} queued",attempts=0)
+        standard=bool(task.get("xaiStandard")) and not is_video
+        worker.event(job["id"],"Submitting xAI",f"{model} · {index+1}/{len(shots)} · {base} · {'standard' if standard else 'deferred'}")
+        args=(model,draft["quality"],state["ratio"],prompt,shot.get("seconds"))
+        submitted=client.submit(*args,standard=True) if standard else client.submit(*args)
+        if isinstance(submitted,dict):
+            # Persist the paid synchronous result before download/import. A resume
+            # can save it without another generation even if the import fails.
+            task["xaiReady"]=submitted
+            worker.change(job["id"],state=dumps(state),status="queued",due=time.time(),
+                          message=f"xAI {label} {index+1}/{len(shots)} ready to download",attempts=0)
+        else:
+            worker.change(job["id"],remote=submitted,status="queued",due=time.time()+5,
+                          message=f"xAI {label} {index+1}/{len(shots)} queued",attempts=0)
         return
-    response=client.poll(model,remote)
+    response={"status":"done","data":[ready]} if ready else client.poll(model,remote)
     status=response.get("status")
     if status in ("pending","queued","in_progress","processing"):
         worker.change(job["id"],status="in_progress",due=time.time()+5,
@@ -350,6 +375,7 @@ def xai_step(client, worker, job, state, assets, tmp):
             worker.store.require_space(db,job["owner"],info["size"])
             media_add(db,job["project"],info)
             ids.append(info["id"])
+            task.pop("xaiReady",None)
             done=len(ids)==len(shots)
             db.execute("""UPDATE jobs SET state=?,status=?,output=?,message=?,remote=NULL,due=?,updated=?,attempts=0
                           WHERE id=?""",(dumps(state),"completed" if done else "waiting",info["id"],

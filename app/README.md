@@ -1,14 +1,20 @@
-# qbriq.click · v0.2.18
+# qbriq.click · v0.2.19
 
 A single-page music video studio for macOS and Ubuntu. Flask serves the editor and private media. SQLite keeps accounts, edits, prompts, references and render jobs. A separate worker talks to Meta and renders local MP4s with FFmpeg. Frontend libraries, fonts and the sample project ship with the release.
 
-## Updating to v0.2.18
+## Updating to v0.2.19
 
-When the project shows **Saved** and current renders have finished, put the intact `QBRIQ_CLICK_RELEASE_v0.2.18.zip` in `updates/`. The existing watcher picks it up. Refresh Studio after the local service restarts and check the version beside the logo. The watcher stays at v0.1.6.
+When the project shows **Saved** and current renders have finished, put the intact `QBRIQ_CLICK_RELEASE_v0.2.19.zip` in `updates/`. The existing watcher picks it up. Refresh Studio after the local service restarts and check the version beside the logo. The watcher stays at v0.1.6.
 
 ### Generate captions directly from the timeline
 
 Click **Captions** below the Music track (or click the empty caption lane). Choose **Generate captions** to send only the edited soundtrack to the existing Muse Voice Transcribe pipeline, with the estimated charge displayed before submitting. The resulting timestamped captions can be reviewed, edited and applied to the timeline independently of storyboard image/video generation. The original captions remain intact until applied. Use **Add at playhead** for a manual caption, import SRT/VTT, or paste original lyrics to correct transcription with Muse Spark. Click an existing caption event to edit it individually. Use the separate Storyboard button when you want AI-generated pictures or video clips.
+
+### xAI generation compatibility
+
+Check the selected xAI model directly in Storyboard using **Check model access**. The same read-only check runs before the first submission of each batch; it checks the provider's image or video model catalog and only sends a generation once the exact selected model is listed. The two provider-published global hosts are checked as needed. No model is substituted or paid request retried automatically.
+
+If an older batch failed on a submission with HTTP 404 before receiving a request ID, an explicit Resume runs a fresh model access check, preferring the other documented host. For images it uses the standard (non-deferred) request shape. Accepted request IDs and synchronous image results remain pinned to their originating host and are reused rather than generated again. Provider 404 errors include method, host and route, without showing raw upstream data. If the model is not listed, use the available model list to select a different model in Storyboard. The additional Grok Imagine Image (original) option is $0.02 per image at 1K or 2K, based on published pricing.
 
 ### API key diagnostics
 

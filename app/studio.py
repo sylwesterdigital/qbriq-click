@@ -316,6 +316,19 @@ def create_app(root=None, public=None):
         finally:
             diagnostic_busy.release()
 
+    @app.post("/api/keys/xai/generation-test")
+    def xai_generation_test():
+        rate("key-diagnostics", 12, 60)
+        obj = data()
+        model_id = obj.get("model")
+        check(model_id in storyboard.xai.MODELS, "Choose a supported xAI generation model.")
+        token, source = diagnostic_key("xai", obj)
+        check(diagnostic_busy.acquire(blocking=False), "Connection tests are busy. Try again shortly.", 429)
+        try:
+            return dict(provider_checks.generation_access(token, model_id), source=source)
+        finally:
+            diagnostic_busy.release()
+
     @app.post("/api/keys/xai/balance")
     def xai_balance():
         rate("key-diagnostics", 12, 60)
@@ -819,6 +832,14 @@ def create_app(root=None, public=None):
                     price = storyboard.batch_price(state["storyboard"],plan[len(results):])
                     if state["storyboard"].get("model","meta") != "meta":
                         resume_remote = prior["remote"]
+                        task = state["storyboardTask"]
+                        # An old 404 was a rejected request, not an accepted render.
+                        # Only on an explicit resume, recheck the alternative official
+                        # host and use the standard image request shape when possible.
+                        if not resume_remote and not task.get("xaiReady") and (prior["message"] or "").startswith("xAI HTTP 404"):
+                            previous_base = task.pop("xaiBase", storyboard.xai.API)
+                            task["xaiPrefer"] = storyboard.xai.COMPAT_API if previous_base == storyboard.xai.API else storyboard.xai.API
+                            task["xaiStandard"] = not storyboard.xai.video(state["storyboard"]["model"])
                 else:
                     price = storyboard.enqueue_task(kind, state, assets, obj)
                 uses_xai = kind == "storyboard" and state.get("storyboard",{}).get("model","meta") != "meta"

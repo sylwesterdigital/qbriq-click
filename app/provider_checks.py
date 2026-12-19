@@ -6,6 +6,8 @@ import requests
 
 META = "https://api.meta.ai/v1"
 XAI = "https://api.grok.com/v1"
+XAI_COMPAT = "https://api.x.ai/v1"
+XAI_BASES = (XAI, XAI_COMPAT)
 MANAGEMENT = "https://management-api.x.ai/v1"
 MAX_RESPONSE = 8 * 1024**2
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,199}\Z")
@@ -160,3 +162,49 @@ def balance(inference_key, management_key):
     signed = int(val)
     return dict(result, state="ok", message="Prepaid balance received.", teamId=team,
                 creditCents=max(0, -signed), ledgerCents=signed, currency="USD")
+
+
+def generation_access(token, model, prefer=None):
+    """Check the exact model against provider-owned inference catalogs, without generation."""
+    order = list(XAI_BASES)
+    if prefer in XAI_BASES:
+        order.remove(prefer)
+        order.insert(0, prefer)
+    route = "/video-generation-models" if model.startswith("grok-imagine-video") else "/image-generation-models"
+    checks, available = [], set()
+    for base in order:
+        host = base.split("://", 1)[1].split("/", 1)[0]
+        status, payload, _ = get(base + route, token, host + " · " + route[1:])
+        checks.append(status)
+        entries = payload.get("models") if payload else None
+        # Older public API deployments may not provide a modality-specific catalog.
+        # A verified exact ID in the general catalog is sufficient in that case.
+        if status["http"] in (404, 405):
+            status, payload, _ = get(base + "/models", token, host + " · models")
+            checks.append(status)
+            entries = payload.get("data") if payload else None
+        if not isinstance(entries, list):
+            not_expected(status, "No documented model catalog in the response.")
+            continue
+        names = set()
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            aliases = entry.get("aliases")
+            candidates = [entry.get("id")] + (aliases if isinstance(aliases, list) else [])
+            names.update(n for n in candidates if isinstance(n, str) and ID.fullmatch(n) and token not in n)
+        available.update(names)
+        status["message"] = "Selected model available." if model in names else "Selected model not listed for this API key."
+        status["ok"] = model in names
+        if model in names:
+            return dict(state="ok", base=base, checks=checks, models=sorted(available)[:500],
+                        modelCount=min(len(available), 500), message=f"{model} available on {host}.")
+    summary = "; ".join(c["label"] + (f" HTTP {c['http']}" if c["http"] is not None else " no response")
+                        for c in checks)
+    missing = f"{model} is not verified for this API key"
+    if available:
+        message = missing + ". Available models: " + ", ".join(sorted(available)[:10]) + "."
+    else:
+        message = missing + ". " + summary + "."
+    return dict(state="error", checks=checks, models=sorted(available)[:500],
+                modelCount=min(len(available), 500), message=message)
