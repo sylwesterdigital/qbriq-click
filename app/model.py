@@ -25,6 +25,9 @@ def storage_size(n):
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users(
  id TEXT PRIMARY KEY, login TEXT UNIQUE NOT NULL, password TEXT, token BLOB, created REAL);
+CREATE TABLE IF NOT EXISTS provider_keys(
+ owner TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ provider TEXT NOT NULL, token BLOB NOT NULL, PRIMARY KEY(owner,provider));
 CREATE TABLE IF NOT EXISTS projects(
  id TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES users, name TEXT, state TEXT,
  revision INTEGER DEFAULT 0, updated REAL);
@@ -406,6 +409,10 @@ class Store:
             db.execute("UPDATE projects SET state=? WHERE id=?", (dumps(state), pid))
         record(db, pid, "Opened sample storyboard" if demo else "Created project", state)
         return pid
+
+    def provider_key(self, db, owner, provider):
+        row = db.execute("SELECT token FROM provider_keys WHERE owner=? AND provider=?", (owner,provider)).fetchone()
+        return row[0] if row else None
 
     def used(self, db, owner):
         return db.execute(

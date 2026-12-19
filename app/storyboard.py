@@ -5,6 +5,7 @@ import math
 import time
 
 import media
+import xai
 from model import Problem, check, dumps, media_add, normalize, number, record, uid
 
 KINDS = ("caption", "align", "storyboard")
@@ -56,9 +57,11 @@ def normalize_draft(raw, assets):
     check(quality in ("preview", "hd"), "Choose a storyboard resolution.")
     check(isinstance(style, str) and len(style.strip()) <= 2500, "Visual direction is limited to 2,500 characters.")
     check(isinstance(lyrics, str) and len(lyrics) <= 24000, "Lyrics are limited to 24,000 characters.")
-    return dict(source=source, captions=captions(raw.get("captions", []), duration), group=group,
-                quality=quality, style=style.strip(), lyrics=lyrics, refs=raw.get("refs") is True,
-                continuity=raw.get("continuity") is True)
+    model = raw.get("model", "meta")
+    check(model in ("meta",) + xai.MODELS, "Unsupported storyboard model.")
+    return dict(**({"model": model} if model != "meta" else {}), source=source, captions=captions(raw.get("captions", []), duration), group=group,
+                quality=quality, style=style.strip(), lyrics=lyrics, refs=model=="meta" and raw.get("refs") is True,
+                continuity=model=="meta" and raw.get("continuity") is True)
 
 
 def plan(draft):
@@ -73,7 +76,27 @@ def plan(draft):
         check(end-start >= 0.09999, "Image cuts must be at least 0.1 seconds apart. Group more captions.")
         shots.append(dict(start=start, duration=round(end-start, 3),
                           text="\n".join(c["text"] for c in group)[:6000]))
+    if xai.video(draft.get("model")):
+        # Match each caption group to 1–15 second generated clips. Longer spans
+        # become successive clips, while fractional timeline spans are trimmed.
+        segments=[]
+        for shot in shots:
+            consumed=0
+            while consumed < shot["duration"] - .00001:
+                duration=round(min(15, shot["duration"]-consumed),3)
+                # Avoid an unplaceable sub-0.1s tail by splitting the prior span.
+                if 0 < shot["duration"]-consumed-15 < .09999:
+                    duration=round(shot["duration"]-consumed-.1,3)
+                segments.append(dict(start=round(shot["start"]+consumed,3),duration=duration,
+                                     text=shot["text"],seconds=max(1,math.ceil(duration-1e-8))))
+                consumed=round(consumed+duration,3)
+        check(len(segments)<=180,"Group fewer cuts or shorten the soundtrack: at most 180 video clips.")
+        return segments
     return shots
+
+
+def batch_price(draft, shots):
+    return xai.price(draft.get("model","meta"), draft["quality"], shots)
 
 
 def price_for_caption(source):
@@ -103,7 +126,7 @@ def enqueue_task(kind, state, assets, obj):
               "Use up to nine visual references with continuity, or ten without.")
     state["storyboardTask"] = {"plan": shots}
     state["storyboardResult"] = {"images": []}
-    return len(shots)  # $0.01 per image returned
+    return batch_price(draft, shots)
 
 
 def turn_captions(turns, offset, duration):
@@ -265,3 +288,76 @@ def run(client, worker, job, state, assets, tmp):
     worker.change(job["id"], state=dumps(state), status="completed",
                   message=f"{len(result['captions'])} captions ready")
     worker.event(job["id"], "Captions ready", f"{len(result['captions'])} captions")
+
+
+def xai_step(client, worker, job, state, assets, tmp):
+    draft=state["storyboard"]
+    model=draft["model"]
+    shots=state["storyboardTask"]["plan"]
+    ids=state["storyboardResult"]["images"]
+    index=len(ids)
+    check(index < len(shots), "Storyboard already complete.")
+    shot=shots[index]
+    is_video=xai.video(model)
+    label="video" if is_video else "image"
+    remote=job["remote"]
+    if not remote:
+        check(job["status"]!="submitting","Submission interrupted. Check xAI Console before retrying to avoid another charge.")
+        with worker.store.db() as db:
+            worker.store.require_space(db,job["owner"])
+        prompt=image_prompt(draft,shots,index,0,False)
+        if is_video:
+            prompt=prompt.replace("one distinct cinematic still","one distinct cinematic moving shot").replace("Compose an image","Compose a video")
+            prompt+="\nNatural continuous motion and a coherent camera shot; no printed text."
+        worker.change(job["id"],status="submitting",message=f"Submitting xAI {label} {index+1}/{len(shots)}")
+        worker.event(job["id"],"Submitting xAI",f"{model} · {index+1}/{len(shots)}")
+        remote=client.submit(model,draft["quality"],state["ratio"],prompt,shot.get("seconds"))
+        worker.change(job["id"],remote=remote,status="queued",due=time.time()+5,
+                      message=f"xAI {label} {index+1}/{len(shots)} queued",attempts=0)
+        return
+    response=client.poll(model,remote)
+    status=response.get("status")
+    if status in ("pending","queued","in_progress","processing"):
+        worker.change(job["id"],status="in_progress",due=time.time()+5,
+                      message=f"xAI rendering {label} {index+1}/{len(shots)}",attempts=0)
+        return
+    if status=="failed":
+        worker.change(job["id"],remote=None)
+        raise Problem("xAI reported generation failure. Review the provider console before resuming.")
+    check(status=="done","Unexpected xAI status. Resume the saved request rather than submitting again.")
+    with worker.store.db() as db:
+        worker.store.require_space(db,job["owner"])
+    entry=response.get("video") if is_video else (response.get("data") or [{}])[0]
+    check(isinstance(entry,dict), "xAI returned no media.")
+    check(entry.get("respect_moderation") is not False,"xAI did not return an approved media result.")
+    output=tmp/("story.mp4" if is_video else "story.jpg")
+    worker.change(job["id"],status="downloading",message=f"Downloading xAI {label} {index+1}/{len(shots)}")
+    client.download(entry.get("url"),output,model)
+    if is_video:
+        v,a,d=media.probe(output)
+        check(v and d>0,"xAI returned an invalid video.")
+        if d<shot["duration"]:
+            # Keep all requested timeline duration even if provider is a frame short.
+            extended=tmp/"extended.mp4"
+            media.ff("-i",output,"-vf",f"tpad=stop_mode=clone:stop_duration={shot['duration']-d+.1:.6f}",
+                     "-an","-t",f"{shot['duration']+.042:.6f}",*media.CODEC,extended)
+            output=extended
+    info=media.ingest(output,label,worker.store.files,uid(),state["ratio"],native=is_video)
+    info.update(origin="storyboard",provider="xai",model=model,
+                name=f"Storyboard {index+1:03d} · "+shot["text"].replace("\n"," ")[:56])
+    try:
+        with worker.store.db(True) as db:
+            worker.store.require_space(db,job["owner"],info["size"])
+            media_add(db,job["project"],info)
+            ids.append(info["id"])
+            done=len(ids)==len(shots)
+            db.execute("""UPDATE jobs SET state=?,status=?,output=?,message=?,remote=NULL,due=?,updated=?,attempts=0
+                          WHERE id=?""",(dumps(state),"completed" if done else "waiting",info["id"],
+                          f"{len(ids)}/{len(shots)} {label} clips ready",time.time(),time.time(),job["id"]))
+            if done:
+                record(db,job["project"],f"Generated {len(ids)} xAI storyboard {label} clips")
+    except Exception:
+        (worker.store.files/info["file"]).unlink(missing_ok=True)
+        (worker.store.files/(info["id"]+".thumb.jpg")).unlink(missing_ok=True)
+        raise
+    worker.event(job["id"],"Storyboard result saved",f"{len(ids)}/{len(shots)}")

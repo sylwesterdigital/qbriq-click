@@ -18,6 +18,7 @@ import requests
 from cryptography.fernet import InvalidToken
 import media
 import storyboard
+import xai
 from model import BASE, Store, ACTIVE, Problem, check, uid, dumps, record, mapping, media_add
 
 API = "https://api.meta.ai/v1"
@@ -192,7 +193,7 @@ class Worker:
         self._last_progress[key] = now
         stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S%z")
         suffix = " · " + detail if detail else ""
-        tag = "EXPORT" if self._job_kind == "export" else "META"
+        tag = "EXPORT" if self._job_kind == "export" else "XAI" if self._job_kind == "xai" else "META"
         print(f"{stamp}  [{tag:<6}] job {ident[:8]} · {stage}{suffix}", flush=True)
 
     def change(self, ident, **values):
@@ -217,6 +218,8 @@ class Worker:
         ident = job["id"]
         self._job_kind = job["kind"]
         state = json.loads(job["state"])
+        if job["kind"] == "storyboard" and state.get("storyboard",{}).get("model","meta") != "meta":
+            self._job_kind = "xai"
         secret = ""
         preserved = self.store.finished_export(ident) if job["kind"] == "export" else None
         try:
@@ -232,6 +235,13 @@ class Worker:
             with tempfile.TemporaryDirectory(dir=self.store.root) as folder:
                 tmp = Path(folder)
                 dest = tmp / "result.mp4"
+                if job["kind"] == "storyboard" and state["storyboard"].get("model","meta") != "meta":
+                    with self.store.db() as db:
+                        credential = self.store.provider_key(db,job["owner"],"xai")
+                    check(credential, "Add your xAI API key in Settings.")
+                    secret = self.store.vault.decrypt(credential).decode()
+                    storyboard.xai_step(xai.Client(secret), self, job, state, assets, tmp)
+                    return True
                 if job["kind"] in storyboard.KINDS:
                     secret = self.store.vault.decrypt(job["token"]).decode()
                     storyboard.run(self.client(secret), self, job, state, assets, tmp)
@@ -385,7 +395,7 @@ class Worker:
         except (requests.RequestException, Transient) as e:
             if job["remote"] and job["attempts"] < 8:
                 count = job["attempts"] + 1
-                self.event(ident, "Meta status check interrupted", f"Retry {count}/8; submission will not repeat")
+                self.event(ident, "Provider status check interrupted", f"Retry {count}/8; submission will not repeat")
                 self.change(
                     ident,
                     attempts=count,
@@ -393,7 +403,7 @@ class Worker:
                     message="Connection lost · retrying status check",
                 )
                 return True
-            error = "Connection lost. Check Meta for a submitted job before retrying."
+            error = "Connection lost. Check the generation provider for a submitted job before retrying."
         except (Problem, media.MediaError) as e:
             error = str(e)
         except InvalidToken:
@@ -407,7 +417,7 @@ class Worker:
                 error += " Retrieve the generated video in Meta."
         except Exception as e:
             logging.error("Worker failure %s in %s", type(e).__name__, ident)
-            error = "Could not complete this job. Check available storage and Meta activity before retrying."
+            error = "Could not complete this job. Check available storage and provider activity before retrying."
         if preserved is not None and preserved.is_file():
             error = "MP4 rendered successfully and kept. Download it or retry saving in Render Jobs. " + error
         if secret:

@@ -777,8 +777,20 @@ async function settings() {
  <input type="password" id="key" required autocomplete="off" placeholder="${me.hasKey ? 'Replace your key' : 'Paste your key here'}"></label>
  <p>Encrypted on this server for your account. Only generated clips use your Meta billing. Editing and export run on this machine.</p>
  <div class="row"><a class="subtle" href="https://dev.meta.ai/" rel="noopener noreferrer" target="_blank">Get a key ${icon('ArrowUpRight')}</a><div class="spacer"></div>
- ${me.hasKey ? '<button type="button" class="subtle danger" data-act="forget">Remove</button>' : ''}<button class="primary">Save key</button></div></form>`,
+ ${me.hasKey ? '<button type="button" class="subtle danger" data-act="forget">Remove</button>' : ''}<button class="primary">Save key</button></div></form>
+ <div class="divider"></div>
+ <form id="xaiKeyForm" class="stack"><label>xAI / Grok API key · <span class="${me.hasXaiKey?'accent':'faint'}">${me.hasXaiKey?'Saved':'Not connected'}</span>
+ <input type="password" id="xaiKey" required autocomplete="off" placeholder="${me.hasXaiKey?'Replace your xAI key':'Paste your xAI key'}"></label>
+ <p class="small">Used only for selected Grok storyboard generations. Separate from Meta billing.</p>
+ <div class="row"><a class="subtle" href="https://console.x.ai/" target="_blank" rel="noopener noreferrer">xAI Console ${icon('ArrowUpRight')}</a><div class="spacer"></div>
+ ${me.hasXaiKey?'<button type="button" class="subtle danger" id="forgetXaiKey">Remove</button>':''}<button class="primary">Save xAI key</button></div></form>`,
   );
+  const saveXai=async token=>{
+    me.hasXaiKey=(await api('/api/xai-key','PUT',{token})).hasXaiKey;
+    hide();tell(token?'xAI key saved. Review cost before generating.':'xAI key removed.');
+  };
+  $('#xaiKeyForm').onsubmit=e=>{e.preventDefault();saveXai($('#xaiKey').value.trim()).catch(report);};
+  if($('#forgetXaiKey'))$('#forgetXaiKey').onclick=()=>saveXai('').catch(report);
   $('#keyForm').onsubmit = (e) => {
     e.preventDefault();
     saveKey($('#key').value.trim()).catch(report);

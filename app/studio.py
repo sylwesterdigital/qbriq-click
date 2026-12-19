@@ -184,10 +184,12 @@ def create_app(root=None, public=None):
             return {"user": None, "local": not public, "version": VERSION}
         with store.db() as db:
             storage = store.storage(db, g.user["id"])
+            xai_key = bool(store.provider_key(db, g.user["id"], "xai"))
         return {
             "user": g.user["login"],
             "local": not public,
             "hasKey": bool(g.user["token"]),
+            "hasXaiKey": xai_key,
             **storage,
             "version": VERSION,
         }
@@ -264,6 +266,23 @@ def create_app(root=None, public=None):
                 (store.vault.encrypt(token.encode()) if token else None, g.user["id"]),
             )
         return {"hasKey": bool(token)}
+
+    @app.put("/api/xai-key")
+    def xai_key():
+        token=data().get("token")
+        check(isinstance(token,str) and (not token or re.fullmatch(r"[!-~]{8,4096}",token)),
+              "Enter your xAI API key without spaces.")
+        with store.db(True) as db:
+            check(not db.execute(f"""SELECT 1 FROM jobs j JOIN projects p ON j.project=p.id
+                   WHERE p.owner=? AND j.kind='storyboard' AND j.status IN {ACTIVE}
+                   AND json_extract(j.state,'$.storyboard.model') LIKE 'grok-%'""",(g.user["id"],)).fetchone(),
+                  "Wait for the active xAI storyboard to finish.",409)
+            if token:
+                db.execute("INSERT OR REPLACE INTO provider_keys(owner,provider,token) VALUES(?,?,?)",
+                           (g.user["id"],"xai",store.vault.encrypt(token.encode())))
+            else:
+                db.execute("DELETE FROM provider_keys WHERE owner=? AND provider=?", (g.user["id"],"xai"))
+        return {"hasXaiKey":bool(token)}
 
     def project(db, pid):
         row = db.execute(
@@ -374,7 +393,8 @@ def create_app(root=None, public=None):
     def jobs(db, pid):
         items = [dict(row) for row in db.execute(
             """SELECT id,kind,status,output,message,price,created,updated,remote,
-            json_extract(state,'$.prompt') AS prompt FROM jobs WHERE project=? ORDER BY created DESC LIMIT 100""",
+            json_extract(state,'$.prompt') AS prompt, json_extract(state,'$.storyboard.model') AS model
+            FROM jobs WHERE project=? ORDER BY created DESC LIMIT 100""",
             (pid,))]
         for item in items:
             if item["kind"] == "export" and item["status"] == "failed":
@@ -728,11 +748,9 @@ def create_app(root=None, public=None):
             assets = mapping(db, pid)
             state = normalize(json.loads(row["state"]), assets)
             price = 0
+            resume_remote = None
             if kind != "export":
-                check(
-                    db.execute("SELECT token FROM users WHERE id=?", (g.user["id"],)).fetchone()[0],
-                    "Add your own Meta API key in Settings.", 400,
-                )
+                # Check the actual snapshotted provider after building/resuming the task.
                 if kind == "muse":
                     price = quote(state, assets)
                 elif kind == "storyboard" and obj.get("resume"):
@@ -751,9 +769,17 @@ def create_app(root=None, public=None):
                     # A resume is an explicit new request. Reuse completed images, not a previously
                     # interrupted provider call, and never charge again for already saved images.
                     state = old
-                    price = len(plan) - len(results)
+                    price = storyboard.batch_price(state["storyboard"],plan[len(results):])
+                    if state["storyboard"].get("model","meta") != "meta":
+                        resume_remote = prior["remote"]
                 else:
                     price = storyboard.enqueue_task(kind, state, assets, obj)
+                uses_xai = kind == "storyboard" and state.get("storyboard",{}).get("model","meta") != "meta"
+                if uses_xai:
+                    check(store.provider_key(db,g.user["id"],"xai"),"Add your own xAI API key in Settings.")
+                else:
+                    check(db.execute("SELECT token FROM users WHERE id=?", (g.user["id"],)).fetchone()[0],
+                          "Add your own Meta API key in Settings.",400)
                 if price is not None:
                     check(type(obj.get("cents")) is int and obj["cents"] == price,
                           "Review the estimated price before sending.")
@@ -777,9 +803,9 @@ def create_app(root=None, public=None):
             )
             now = time.time()
             db.execute(
-                """INSERT INTO jobs(id,project,kind,status,state,price,created,updated,due)
-                       VALUES(?,?,?,'waiting',?,?,?,?,?)""",
-                (ident, pid, kind, dumps(state), price, now, now, now),
+                """INSERT INTO jobs(id,project,kind,status,state,price,created,updated,due,remote)
+                       VALUES(?,?,?,'waiting',?,?,?,?,?,?)""",
+                (ident, pid, kind, dumps(state), price, now, now, now, resume_remote),
             )
             labels = {"muse": "Requested Muse video", "export": "Started MP4 export",
                       "caption": "Requested vocal transcription", "align": "Requested lyrics correction",

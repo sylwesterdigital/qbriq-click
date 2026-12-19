@@ -1,4 +1,4 @@
-# qbriq.click · v0.2.15
+# qbriq.click · v0.2.16
 
 A single-page music video studio for macOS and Ubuntu. Flask serves the editor and private media. SQLite keeps accounts, edits, prompts, references and render jobs. A separate worker talks to Meta and renders local MP4s with FFmpeg. Frontend libraries, fonts and the sample project ship with the release.
 
@@ -220,3 +220,7 @@ The Media panel and Workspace settings show media used across all projects and t
 ### Export recovery (v0.2.15)
 
 Before queuing an export and again before rendering, Studio estimates the MP4 size from timeline duration and checks both workspace quota and scratch space (all shots, final mux, PCM and working headroom). The estimate is deliberately conservative; CRF encoding is unchanged, so the exact size varies with content. Completed local MP4s are atomically moved into private recoverable storage before import. If importing fails, Render Jobs offers Download MP4, Retry saving (no re-render) or Remove retained copy. Retrying an older failed export uses the saved original job snapshot; it must re-render if no retained file exists. A pending retained export must be resolved before another export in the same workspace. No Meta request is made for local exports.
+
+### xAI storyboards (v0.2.16)
+
+In Workspace, add a separate xAI API key. In Storyboard choose Meta Muse Image 2, Grok Imagine Image 2.0, Grok Imagine Video 1.5 Lite, or Grok Imagine Video 1.5. xAI models generate from caption text and shared visual direction; visual references and previous-image continuity remain Meta-only in this release. Image 2.0 offers 1K/low ($0.04/image) or 2K/medium ($0.08/image); video offers 480p or 720p, with Lite estimated at $0.02/$0.03 per second and 1.5 at $0.08/$0.14 per second. Generated duration rounds up to whole seconds, with longer scenes split into 15-second-or-shorter requests, and clips are placed at exact caption group timings. Generated video is requested without audio to preserve the edited soundtrack. Estimates are based on the published model rates, not a live account balance. Each request ID is saved before polling, and a known interrupted request is resumed without paying for a second submission. Completed media is imported individually. Captions/transcription and lyrics correction remain Meta-powered.

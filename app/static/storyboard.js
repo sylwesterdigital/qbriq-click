@@ -1,5 +1,38 @@
 'use strict';
 // Lyrics storyboard. Drafts use the same saved edit/undo mechanism as the timeline.
+const storyModels = {
+  meta:'Muse Image 2 · Meta',
+  'grok-imagine-image-2.0':'Grok Imagine Image 2.0 · xAI',
+  'grok-imagine-video-1.5-lite':'Grok Imagine Video 1.5 Lite · xAI',
+  'grok-imagine-video-1.5':'Grok Imagine Video 1.5 · xAI',
+};
+const storyVideo=model=>model?.startsWith('grok-imagine-video-');
+function storyPrice(d,plan) {
+  if(d.model==='grok-imagine-image-2.0')return plan.length*(d.quality==='preview'?4:8);
+  if(storyVideo(d.model)) {
+    const lite=d.model.endsWith('-lite'), rate=lite?(d.quality==='preview'?2:3):(d.quality==='preview'?8:14);
+    return plan.reduce((n,s)=>n+s.seconds*rate,0);
+  }
+  return plan.length;
+}
+function storyPlan(d) {
+  const plan=[], duration=storyboardLength(d.source);
+  for(let i=0;i<d.captions.length;i+=d.group) {
+    const start=i?d.captions[i].start:0, end=d.captions[i+d.group]?.start??duration;
+    const seconds=Math.round((end-start)*1000)/1000;
+    if(seconds<.09999)throw Error('Group more captions. Cuts must be at least 0.1 s apart.');
+    if(!storyVideo(d.model)) {plan.push({duration:seconds});continue;}
+    let used=0;
+    while(used<seconds-.00001) {
+      let len=Math.round(Math.min(15,seconds-used)*1000)/1000;
+      if(seconds-used-15>0&&seconds-used-15<.09999)len=Math.round((seconds-used-.1)*1000)/1000;
+      plan.push({duration:len,seconds:Math.max(1,Math.ceil(len-1e-8))});
+      used=Math.round((used+len)*1000)/1000;
+    }
+  }
+  if(plan.length>180)throw Error('At most 180 shots. Adjust grouping or shorten the soundtrack.');
+  return plan;
+}
 const storyboardKinds = ['caption', 'align', 'storyboard'];
 const storyboardDefaults = 'Photorealistic cinematic music video, consistent characters, visual world, palette and lighting.';
 const storyboardSizes = {
@@ -15,7 +48,7 @@ const storyboardTime = (n) => String(Math.round(n*1000)/1000);
 const storyboardJobName = (j) => ({
   caption: 'Vocal transcription · ' + money(j.price),
   align: 'Lyrics correction · Muse Spark',
-  storyboard: 'Storyboard · ' + money(j.price),
+  storyboard: (storyModels[j.model]||'Storyboard') + ' · ' + money(j.price),
   export: 'MP4 export',
   muse: 'Muse Video 2 · ' + money(j.price),
 })[j.kind] || j.kind;
@@ -66,7 +99,8 @@ function storyboardDraft() {
 }
 async function storyboardQueue(kind, button, extra={}) {
   if (button.disabled || activeJob()) return tell('Wait for the current job to finish.');
-  if (!me.hasKey) return tell('Add your Meta API key in Workspace settings first.');
+  const useXai=kind==='storyboard'&&(extra.model||S.storyboard?.model||'meta')!=='meta';
+  if (useXai ? !me.hasXaiKey : !me.hasKey) return tell('Add your '+(useXai?'xAI':'Meta')+' API key in Workspace settings first.');
   const pid = project.id;
   button.disabled = true;
   const old = button.innerHTML;
@@ -80,7 +114,7 @@ async function storyboardQueue(kind, button, extra={}) {
     });
     if (project.id !== pid) return;
     pending.add(r.id); hide(); await poll();
-    tell(kind === 'storyboard' ? 'Storyboard queued. Images are saved individually.' :
+    tell(kind === 'storyboard' ? 'Storyboard queued. Results are saved individually.' :
       kind === 'caption' ? 'Transcribing the edited soundtrack…' : 'Correcting the captions…');
   } catch(e) {
     report(e);
@@ -133,15 +167,16 @@ async function storyboardPanel(jobId=null) {
       <div class="row"><span class="small">Muse Spark corrects wording within the existing time spans. One token-billed request.</span><div class="spacer"></div><button id="alignLyrics" class="outline" ${running?'disabled':''}>Correct captions</button></div>
     </div>
     <div class="storySection">
-      <h3>3 · Generate image sequence</h3>
+      <h3>3 · Generate storyboard sequence</h3>
+      <label>Generation model<select id="storyModel">${Object.entries(storyModels).map(([value,label])=>`<option value="${value}" ${(draft.model||'meta')===value?'selected':''}>${label}</option>`).join('')}</select></label>
       <label>Visual direction<textarea id="storyStyle" rows="3" maxlength="2500" placeholder="Describe the shared visual style">${esc(draft.style)}</textarea></label>
-      <div class="row"><label>Captions per image<input id="storyGroup" type="number" min="1" max="60" step="1" value="${draft.group}"></label>
-        <label>Image resolution<select id="storyQuality"><option value="preview" ${draft.quality==='preview'?'selected':''}>Preview · ${storyboardSizes[S.ratio][0]}</option><option value="hd" ${draft.quality==='hd'?'selected':''}>HD · ${storyboardSizes[S.ratio][1]}</option></select></label></div>
+      <div class="row"><label><span id="storyGroupLabel">Captions per image</span><input id="storyGroup" type="number" min="1" max="60" step="1" value="${draft.group}"></label>
+        <label><span id="storyQualityLabel">Image resolution</span><select id="storyQuality"><option value="preview" ${draft.quality==='preview'?'selected':''}>Preview · ${storyboardSizes[S.ratio][0]}</option><option value="hd" ${draft.quality==='hd'?'selected':''}>HD · ${storyboardSizes[S.ratio][1]}</option></select></label></div>
       <label class="storyCheck"><input id="storyRefs" type="checkbox" ${draft.refs?'checked':''}> Use selected visual references (${refs})</label>
       <label class="storyCheck"><input id="storyContinuity" type="checkbox" ${draft.continuity?'checked':''}> Carry visual continuity from the previous image</label>
       <div id="storyPlan" class="note" role="status"></div>
       <div class="actions"><button class="subtle" data-act="close">Close</button><button id="generateStoryboard" class="primary" ${running?'disabled':''}>${icon('Sparkles')}Generate images</button></div>
-      <p class="small">Muse Image 2 · $0.01 per image at either resolution. Review results and replace the picture track in one undoable edit. The music track stays unchanged.</p>
+      <p class="small" id="storyProviderNote"></p>
     </div>
   </div>`,true);
   body.dataset.storyboard='editor';
@@ -153,9 +188,10 @@ async function storyboardPanel(jobId=null) {
       text:el.querySelector('textarea').value.trim(),estimated:el.dataset.estimated==='true'};
   });
   function readDraft() {
-    return {...draft, captions:readRows(), group:$('#storyGroup').valueAsNumber,
+    const model=$('#storyModel').value;
+    return {...draft, model, captions:readRows(), group:$('#storyGroup').valueAsNumber,
       quality:$('#storyQuality').value, style:$('#storyStyle').value.trim(), lyrics:$('#storyLyrics').value,
-      refs:$('#storyRefs').checked, continuity:$('#storyContinuity').checked};
+      refs:model==='meta'&&$('#storyRefs').checked, continuity:model==='meta'&&$('#storyContinuity').checked};
   }
   function validate(d, needsRows=true) {
     if (d.captions.length>600) throw Error('Use up to 600 captions.');
@@ -170,7 +206,16 @@ async function storyboardPanel(jobId=null) {
     if (d.style.length>2500) throw Error('Visual direction is too long.');
   }
   function refresh() {
-    const d=readDraft();
+    const d=readDraft(), video=storyVideo(d.model), x=d.model!=='meta';
+    $('#storyGroupLabel').textContent=video?'Captions per scene':'Captions per image';
+    $('#storyQualityLabel').textContent=video?'Video resolution':'Image resolution';
+    const options=$('#storyQuality').options;
+    options[0].textContent=video?'480p · preview':x?'1K · low':('Preview · '+storyboardSizes[S.ratio][0]);
+    options[1].textContent=video?'720p · HD':x?'2K · medium':('HD · '+storyboardSizes[S.ratio][1]);
+    $('#storyRefs').disabled=$('#storyContinuity').disabled=x;
+    $('#storyProviderNote').textContent=x
+      ? 'xAI · text-driven generation from caption groups. Visual references and previous-image continuity are currently Meta-only. Video scenes over 15 seconds are split into shorter clips. Costs are estimates; check your xAI credits before generating.'
+      : 'Muse Image 2 · $0.01 per image. Review the results and replace the picture track in one undoable edit. The soundtrack stays unchanged.';
     $('#storySourceWarning').hidden=storyboardSourceMatches(d.source);
     generation.disabled=true;
     $('#alignLyrics').disabled=!!running||!d.captions.length||!storyboardSourceMatches(d.source)||!$('#storyLyrics').value.trim();
@@ -178,17 +223,10 @@ async function storyboardPanel(jobId=null) {
     try {
       validate(d);
       if (!storyboardSourceMatches(d.source)) throw Error('Review timing for the changed soundtrack.');
-      const count=Math.ceil(d.captions.length/d.group);
-      if (count>180) throw Error('Group more captions to make at most 180 images.');
       if (d.refs&&refs>(d.continuity?9:10)) throw Error('Use fewer visual references (9 with continuity, 10 without).');
-      let last=0;
-      for(let i=d.group;i<d.captions.length;i+=d.group) {
-        if(d.captions[i].start-last<.09999) throw Error('Group more captions. Image cuts must be at least 0.1 s apart.');
-        last=d.captions[i].start;
-      }
-      if(storyboardLength(d.source)-last<.09999) throw Error('The final image is too short. Group more captions.');
-      note.textContent=`${d.captions.length} captions → ${count} images · ${timecode(storyboardLength(d.source))} · estimated ${money(count)}`;
-      generation.innerHTML=icon('Sparkles')+`Generate ${count} ${count===1?'image':'images'} · ${money(count)}`;
+      const plan=storyPlan(d), count=plan.length, price=storyPrice(d,plan), noun=video?'video clips':'images';
+      note.textContent=`${d.captions.length} captions → ${count} ${noun} · ${timecode(storyboardLength(d.source))} · estimated ${money(price)}`;
+      generation.innerHTML=icon('Sparkles')+`Generate ${count} ${noun} · ${money(price)}`;
       generation.disabled=!!running;
     } catch (e) {note.textContent=e.message;generation.innerHTML=icon('Sparkles')+'Generate images';}
   }
@@ -243,28 +281,30 @@ async function storyboardPanel(jobId=null) {
   };
   generation.onclick=async()=>{
     generation.disabled=true;
-    try{const d=await saveDraft();generation.disabled=false;await storyboardQueue('storyboard',generation,{cents:Math.ceil(d.captions.length/d.group)});}catch(ex){report(ex);generation.disabled=false;}
+    try{const d=await saveDraft();generation.disabled=false;await storyboardQueue('storyboard',generation,{model:d.model,cents:storyPrice(d,storyPlan(d))});}catch(ex){report(ex);generation.disabled=false;}
   };
   refresh();
 }
 function storyboardResults(job) {
   const images=job.result.images||[], plan=job.plan||[], complete=images.length===plan.length && plan.length>0;
   const valid=storyboardSourceMatches(job.source), running=activeJob();
+  const model=job.draft?.model||'meta', noun=storyVideo(model)?'video clips':'images', kind=storyVideo(model)?'video':'image';
+  const remaining=storyPrice(job.draft||{model:'meta',quality:'hd'},plan.slice(images.length));
   show('Storyboard results',`<div class="stack">
-    <div class="row"><h3>${images.length} of ${plan.length} images</h3><div class="spacer"></div><span class="small">${esc(job.message||job.status)}</span></div>
-    ${!valid?'<div class="note">The soundtrack changed. These images remain in Media, but their original timing must match the soundtrack before applying.</div>':''}
+    <div class="row"><h3>${images.length} of ${plan.length} ${noun}</h3><div class="spacer"></div><span class="small">${esc(job.message||job.status)}</span></div>
+    ${!valid?'<div class="note">The soundtrack changed. These results remain in Media, but their original timing must match the soundtrack before applying.</div>':''}
     <div class="storyResultGrid">${plan.map((p,i)=>`<article>${images[i]? `<button data-item="${images[i]}" title="Preview scene ${i+1}"><img loading="lazy" src="${file(images[i],true)}" alt=""></button>`:'<div class="storyPlaceholder">'+icon('Image')+'</div>'}
       <div class="small">${timecode(p.start)} – ${timecode(p.start+p.duration)}</div><p>${esc(p.text)}</p></article>`).join('')}</div>
-    <p>${complete ? 'Replace the '+S.shots.length+' current picture clips with this timed sequence. Your soundtrack and media stay unchanged. Undo restores the previous cut.' : 'Completed images are saved in Media. A failed batch can resume its remaining images after you check Meta for the interrupted request.'}</p>
+    <p>${complete ? 'Replace the '+S.shots.length+' current picture clips with this timed sequence. Your soundtrack and media stay unchanged. Undo restores the previous cut.' : 'Completed results are saved in Media. Check the provider for interrupted requests before resuming. A known xAI request ID will be reused without resubmitting that scene.'}</p>
     <div class="actions"><button class="outline" data-act="storyboard">Back to captions</button><div class="spacer"></div>
-    ${complete?`<button id="applyStoryboard" class="primary" ${valid?'':'disabled'}>${icon('Film')}Place ${images.length} images on timeline</button>`:
-      job.status==='failed'&&valid?`<button id="resumeStoryboard" class="primary" ${running?'disabled':''}>Resume ${plan.length-images.length} images · ${money(plan.length-images.length)}</button>`:''}</div>
+    ${complete?`<button id="applyStoryboard" class="primary" ${valid?'':'disabled'}>${icon('Film')}Place ${images.length} ${noun} on timeline</button>`:
+      job.status==='failed'&&valid?`<button id="resumeStoryboard" class="primary" ${running?'disabled':''}>Resume ${plan.length-images.length} ${noun} · up to ${money(remaining)}</button>`:''}</div>
     </div>`,true);
   body.dataset.storyboard='results';cleanup=()=>delete body.dataset.storyboard;
   const apply=$('#applyStoryboard');
   if (apply) apply.onclick=()=>{
     if(!storyboardSourceMatches(job.source))return tell('The soundtrack changed.');
-    if(!images.every(id=>A[id]?.kind==='image'))return tell('Reload this project to see the generated images.');
+    if(!images.every(id=>A[id]?.kind===kind))return tell('Reload this project to see the generated media.');
     hide();stop();
     edit('Placed lyrics storyboard',()=>{
       S.shots=plan.map((p,i)=>({id:images[i],start:0,duration:p.duration}));
@@ -273,7 +313,7 @@ function storyboardResults(job) {
     tell('Storyboard placed on the picture track.');
   };
   const resume=$('#resumeStoryboard');
-  if(resume)resume.onclick=()=>storyboardQueue('storyboard',resume,{resume:job.id,cents:plan.length-images.length});
+  if(resume)resume.onclick=()=>storyboardQueue('storyboard',resume,{resume:job.id,model,cents:remaining});
 }
 Object.assign(handlers,{
   storyboard:()=>storyboardPanel(),
