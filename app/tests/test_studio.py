@@ -425,6 +425,22 @@ class StudioTests(unittest.TestCase):
             self.assertEqual(rgb[2] > rgb[0], blue, (t, rgb))
         self.assertTrue((folder / item["file"]).is_file())
 
+    def test_export_selected_range(self):
+        self.state["shots"] = self.state["shots"][:2]
+        for shot in self.state["shots"]:
+            shot["duration"] = 0.5
+        self.save()
+        payload = dict(id=model.uid(), kind="export", revision=1, cents=0,
+                       exportRange=dict(start=6, frames=12))
+        invalid = dict(payload, exportRange=dict(start=20, frames=12))
+        self.assertEqual(self.c.post(self.url + "/jobs", json=invalid).status_code, 400)
+        self.assertEqual(self.c.post(self.url + "/jobs", json=payload).status_code, 202)
+        worker.Worker(self.store).step()
+        job = self.job()
+        self.assertEqual(job["status"], "completed", job)
+        _, _, duration = media.probe(self.store.files / (job["output"] + ".mp4"))
+        self.assertAlmostEqual(duration, 0.5, places=1)
+
     def test_export(self):
         self.state["shots"] = self.state["shots"][:2]
         for s in self.state["shots"]:

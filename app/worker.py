@@ -252,6 +252,8 @@ class Worker:
                     finish_style = state.get("exportStyle")
                     preset = finish_style.get("preset", "clean") if finish_style else "clean"
                     name = job["name"] + (" • full cut" if preset == "clean" else " • " + NAMES[preset])
+                    if state.get("exportRange"):
+                        name += " • test range"
                     if not preserved.is_file():
                         def progress(i, count):
                             self.store.require_disk()
@@ -265,7 +267,7 @@ class Worker:
                         progress(0, len(state["shots"]))
                         media.render(state, assets, self.store.files, dest, progress,
                                      burn_captions=state.get("captionStyle", {}).get("burnIn", False),
-                                     creative_style=finish_style, phase=phase)
+                                     creative_style=finish_style, phase=phase, window=state.get("exportRange"))
                         # Publish the complete mux atomically before any quota/import checks.
                         # An interrupted worker can resume from this file without rendering.
                         dest.replace(preserved)

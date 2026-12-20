@@ -1238,13 +1238,14 @@ async function queue(kind) {
   try {
     const creative = kind === 'export' ? readCreativeExport() : null;
     const burnCaptions = !!$('#exportCaptions')?.checked;
+    const exportRange = kind === 'export' ? readExportRange() : null;
     if (creative && JSON.stringify(S.exportStyle) !== JSON.stringify(creative))
       edit('Set export treatment', () => { S.exportStyle = creative; }, false);
     await flush();
     const current = project;
     const r = await api(endpoint('/jobs'), 'POST', {
       kind,
-      ...(kind === 'export' ? {burnCaptions, creative} : {}),
+      ...(kind === 'export' ? {burnCaptions, creative, exportRange} : {}),
       id: button.dataset.id,
       cents: cents(),
       revision: project.revision,
@@ -1298,11 +1299,11 @@ function review(kind) {
  ${S.timelineRef ? '<p>Studio will render the selected timeline range with audio automatically, using the saved edit at submission. No separate export is needed.</p>' : ''}
  <p>Meta receives the prompt and selected references. Estimated cost is ${money(cents())} at $0.08 per second of input and output video. Credit coverage depends on your Meta account.</p>`
      : `<p>${S.shots.length} shots · ${S.song ? S.music.length + ' music clip' + (S.music.length === 1 ? '' : 's') + ' · ' + timecode(track()) + '. This replaces clip audio.' : 'Original clip audio.'} The export ends with the final shot. ${S.song && track() < total() ? 'Silence fills the remaining time.' : ''}</p>
- <p>FFmpeg will create a local H.264 MP4 with AAC audio. No Meta charges.</p>${creativeExportUI()}${captionExportOption()}`
+ <p>FFmpeg will create a local H.264 MP4 with AAC audio. No Meta charges.</p>${exportRangeUI()}${creativeExportUI()}${captionExportOption()}`
  }
  <div class="actions">${action('close', 'Cancel', '', 'subtle')}<button id="submitJob" class="primary" data-id="${uid()}" data-act="${gen ? 'send' : 'render'}">${gen ? 'Generate · ' + money(cents()) : 'Export MP4'}</button></div>`,
   );
-  if (!gen) initCreativeExport();
+  if (!gen) { initCreativeExport(); initExportRange(); }
 }
 
 function applyZoom(n) {

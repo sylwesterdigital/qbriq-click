@@ -130,3 +130,40 @@ function readCreativeExport() {
   }
   return structuredClone(style);
 }
+
+// Independent frame-aligned export range; never changes the project timeline.
+function exportRangeUI(){
+  const frames=Math.max(1,Math.round(total()*24));
+  return `<section class="creativeExport"><h3>Export range</h3>
+    <label class="captionCheck"><input type="checkbox" id="testExport">Test export · selected range only</label>
+    <div id="exportRangeControls" hidden>
+      <label>IN <output id="exportInLabel"></output><input aria-label="Export start" id="exportIn" type="range" min="0" max="${frames-1}" value="0" step="1"></label>
+      <label>OUT <output id="exportOutLabel"></output><input aria-label="Export end" id="exportOut" type="range" min="1" max="${frames}" value="${frames}" step="1"></label>
+      <div class="exportRangeTrack"><div id="exportRangeFill"></div><i id="exportInNeedle"></i><i id="exportOutNeedle"></i></div>
+      <p class="small" id="exportRangeLength"></p><p class="small">Effects begin at IN; temporal effects do not include earlier frames.</p>
+    </div></section>`;
+}
+function initExportRange(){
+  const toggle=$('#testExport'), a=$('#exportIn'), b=$('#exportOut');
+  const max=Number(b.max);
+  function update(changed){
+    if(+a.value>=+b.value){if(changed===a)a.value=+b.value-1;else b.value=+a.value+1;}
+    const start=+a.value,end=+b.value;
+    $('#exportInLabel').textContent=(start/24).toFixed(2)+' s';
+    $('#exportOutLabel').textContent=(end/24).toFixed(2)+' s';
+    $('#exportRangeLength').textContent=((end-start)/24).toFixed(2)+' s · '+(end-start)+' frames';
+    $('#exportRangeFill').style.left=(100*start/max)+'%';
+    $('#exportRangeFill').style.width=(100*(end-start)/max)+'%';
+    $('#exportInNeedle').style.left=(100*start/max)+'%';
+    $('#exportOutNeedle').style.left=(100*end/max)+'%';
+    $('#exportRangeControls').hidden=!toggle.checked;
+    $('#submitJob').textContent=toggle.checked?'Test Export MP4':'Export MP4';
+  }
+  a.oninput=()=>update(a);b.oninput=()=>update(b);toggle.onchange=()=>update();update();
+}
+function readExportRange(){
+  if(!$('#testExport')?.checked)return null;
+  const start=+$('#exportIn').value,end=+$('#exportOut').value;
+  if(!Number.isInteger(start)||!Number.isInteger(end)||start<0||end<=start||end>Math.round(total()*24))throw Error('Choose a valid export range.');
+  return {start,frames:end-start};
+}

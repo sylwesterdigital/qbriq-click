@@ -446,7 +446,7 @@ class Store:
               + (retained[0][1] if retained else "") + ". Resolve it in Render Jobs before another export.", 409)
         # CRF output is content-dependent. Estimate generously without forcing a bitrate cap.
         # Include all video parts, the final mux and intermediate PCM/audio, plus headroom.
-        seconds = sum(s["duration"] for s in state["shots"])
+        seconds = state["exportRange"]["frames"] / 24 if state.get("exportRange") else sum(s["duration"] for s in state["shots"])
         style = state.get("exportStyle") or {}
         per_second = 2_000_000 if style.get("resolution") == "1080p" or style.get("preset") == "redline" else 1_250_000
         estimate = math.ceil(seconds * per_second) + 16 * 1024**2

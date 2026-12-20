@@ -873,6 +873,13 @@ def create_app(root=None, public=None):
                 # Export settings are snapshotted. Existing clients and timeline
                 # references continue to use the original clean renderer.
                 state["exportStyle"] = normalize_export_style(obj.get("creative", {}))
+                cut = obj.get("exportRange")
+                if cut is not None:
+                    check(isinstance(cut, dict) and type(cut.get("start")) is int
+                          and type(cut.get("frames")) is int and cut["start"] >= 0
+                          and cut["frames"] > 0 and cut["start"] + cut["frames"] <= round(sum(s["duration"] for s in state["shots"]) * 24),
+                          "Choose a valid export range.")
+                    state["exportRange"] = {"start": cut["start"], "frames": cut["frames"]}
                 store.require_export_space(db, g.user["id"], state)
             ident = obj.get("id")
             check(
@@ -887,7 +894,7 @@ def create_app(root=None, public=None):
             labels = {"muse": "Requested Muse video", "export": "Started MP4 export",
                       "caption": "Requested vocal transcription", "align": "Requested lyrics correction",
                       "storyboard": "Requested storyboard images"}
-            record(db, pid, labels[kind], None if kind in storyboard.KINDS else state)
+            record(db, pid, "Started test MP4 export" if kind == "export" and state.get("exportRange") else labels[kind], None if kind in storyboard.KINDS or (kind == "export" and state.get("exportRange")) else state)
         return {"id": ident}, 202
 
     return app

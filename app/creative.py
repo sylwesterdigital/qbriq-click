@@ -44,7 +44,7 @@ def art_filters(style):
         "art_lag":[f"lagfun=decay={.80+.195*k:.4f}"],
         "art_jet":[f"pseudocolor=preset=turbo:opacity={k:.4f}"],
         "art_pseudo":[f"pseudocolor=preset=plasma:opacity={k:.4f}"],
-        "art_difference":[f"tblend=all_mode=difference:all_opacity={k:.4f}","tpad=start=1:start_mode=clone"],
+        "art_difference":["format=yuv444p","tblend=all_mode=difference",f"lutyuv=y='clip(16+val*{1+7*k:.4f},16,235)':u=128:v=128","tpad=start=1:start_mode=add:color=black"],
         "art_xor":[f"tblend=all_mode=xor:all_opacity={k:.4f}","tpad=start=1:start_mode=clone"],
         "art_rainbow":["hue=h='n*5'",f"tmix=frames={2+round(12*k)}"],
         "art_color":[f"colorchannelmixer=rr={1-k:.4f}:rg={k:.4f}:gg={1-k:.4f}:gb={k:.4f}:bb={1-k:.4f}:br={k:.4f}"],
