@@ -34,7 +34,7 @@ class CreativeExportTests(unittest.TestCase):
         self.assertIsNone(creative.transition_for(s,1,2,48))
         c=creative.normalize({"preset":"custom","bassBoost":True,"compress":True,"echo":True})
         self.assertEqual(len(creative.audio_filters(c)),4)
-        self.assertTrue(creative.normalize({"preset":"custom","shake":True})["shake"])
+        self.assertTrue(creative.normalize({"preset":"custom","shake":True,"pulse":False})["shake"])
 
     @staticmethod
     def music(path):
@@ -188,6 +188,13 @@ class CreativeExportTests(unittest.TestCase):
         velocity=[b-a for a,b in zip(widths,widths[1:])]
         self.assertLess(max(map(abs,velocity)),3., "Abrupt zoom jump")
         self.assertLess(max(abs(b-a) for a,b in zip(velocity,velocity[1:])),1., "Zoom jerk")
+
+    def test_pulse_excludes_other_camera_motion(self):
+        s=creative.normalize(dict(preset="custom",pulse=True,drift=True,shake=True,engine="redline"))
+        self.assertFalse(s["drift"])
+        self.assertFalse(s["shake"])
+        self.assertTrue(creative.post_style(s)["pulse"])
+        self.assertFalse(creative.normalize(dict(preset="redline"))["drift"])
 
     def test_zoom_envelope_is_continuous_across_shots(self):
         features={"bass":[0.]*12+[1.]*12+[0.]*12,"level":[.5]*36}

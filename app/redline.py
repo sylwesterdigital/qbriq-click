@@ -41,7 +41,7 @@ def render_args(binary, style, size, count, start, shot, features):
             str((style["seed"] ^ ((shot+1)*0x9e3779b9)) & 0xffffffff),
             str(style["strength"]/100), style["scan"], str(style["scanDepth"]),
             str(style["scanRate"]/100), str(int(reference)), str(int(grade)),
-            str(int(style["colour"])), str(int(style["drift"])), str(int(style["pulse"])),
+            str(int(style["colour"])), "0", "0",
             str(int(style["glitch"])), str(features)]
 
 

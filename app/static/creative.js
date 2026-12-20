@@ -6,10 +6,10 @@ const finishPreset=(strength,extra={})=>({...Object.fromEntries(finishFlags.map(
 const finishPresets={
   clean:finishPreset(0),
   drift:finishPreset(25,{drift:true,transition:'fade'}),
-  pulse:finishPreset(50,{drift:true,pulse:true,transition:'fade'}),
-  kinetic:finishPreset(75,{drift:true,pulse:true,transition:'random',grade:'warm'}),
-  spectral:finishPreset(100,{drift:true,pulse:true,colour:true,glitch:true,transition:'random',grade:'cyberpunk'}),
-  redline:finishPreset(135,{drift:true,colour:true,glitch:true,engine:'redline',resolution:'1080p',grade:'redline',scan:'auto'}),
+  pulse:finishPreset(50,{pulse:true,transition:'fade'}),
+  kinetic:finishPreset(75,{pulse:true,transition:'fade',grade:'warm'}),
+  spectral:finishPreset(100,{pulse:true,colour:true,glitch:true,transition:'fade',grade:'cyberpunk'}),
+  redline:finishPreset(135,{colour:true,glitch:true,engine:'redline',resolution:'1080p',grade:'redline',scan:'auto'}),
 };
 const finishNames={clean:'Clean · original timeline',drift:'Cinematic Drift · subtle',pulse:'Pulse · moderate',
   kinetic:'Kinetic · energetic',spectral:'Spectral · intense',redline:'Redline · extreme',custom:'Custom'};
@@ -17,7 +17,7 @@ const finishDescriptions={
   clean:'Original timing, framing and audio. No creative effects.',
   drift:'Slow centred cinematic zoom, with gentle dissolves.',
   pulse:'Smooth, centred zoom responding to bass and volume. Dissolves at cuts.',
-  kinetic:'Stronger centred bass-driven zoom, warm grading and varied transitions.',
+  kinetic:'Stronger centred bass-driven zoom, warm grading and dissolves.',
   spectral:'Electric cyan grade, midrange hue modulation and audio-triggered chromatic glitch.',
   redline:'Reference REDLINE mixer: vermilion/black and CRT palettes, rhythmic micro-edits, vandalizer tears and true wave, radial and fluid slit-scan. Full HD by default.',
   custom:'Choose and combine the effects below.',
@@ -45,7 +45,7 @@ function creativeExportUI() {
         <h4>Motion & optical effects</h4>
         <label>Render engine<select id="fin_engine"><option value="standard">Standard</option><option value="redline">REDLINE reference mixer</option></select></label>
         <div class="finishChecks">
-          ${[['drift','Centred reframing / micro-edits'],['pulse','Bass & volume pulse'],['shake','Treble shake (intentional movement)'],['colour','Colour modulation'],['glitch','Chromatic glitch']].map(([k,n])=>`<label class="captionCheck"><input type="checkbox" id="fin_${k}">${n}</label>`).join('')}
+          ${[['drift','Centred slow zoom (without pulse)'],['pulse','Bass & volume pulse'],['shake','Treble shake (intentional movement)'],['colour','Colour modulation'],['glitch','Chromatic glitch']].map(([k,n])=>`<label class="captionCheck"><input type="checkbox" id="fin_${k}">${n}</label>`).join('')}
         </div>
         <div class="finishGrid">
           <label>Colour grade<select id="fin_grade"><option value="original">Original source colours</option><option value="redline">REDLINE · vermilion / CRT / silver</option><option value="warm">Cinematic warm</option><option value="cyberpunk">Cyberpunk cyan</option><option value="matrix">Matrix green</option><option value="noir">Noir</option></select></label>
@@ -80,7 +80,9 @@ function initCreativeExport() {
     $('#fin_resolution').value=s.resolution;
     $('#fin_scanDepth').value=s.scanDepth;
     $('#fin_scanRate').value=s.scanRate;
+    if(s.pulse){s.drift=false;s.shake=false;}
     for(const f of finishFlags)$('#fin_'+f).checked=s[f];
+    for(const f of ['drift','shake'])$('#fin_'+f).disabled=!!s.pulse;
     for(const f of ['grade','scan','transition','engine'])$('#fin_'+f).value=s[f];
   }
   function read() {
@@ -91,6 +93,8 @@ function initCreativeExport() {
     s.resolution=$('#fin_resolution').value;
     if(s.preset==='custom'){
       for(const f of finishFlags)s[f]=$('#fin_'+f).checked;
+      if(s.pulse){s.drift=false;s.shake=false;}
+      for(const f of ['drift','shake']){ $('#fin_'+f).checked=s[f]; $('#fin_'+f).disabled=!!s.pulse; }
       for(const f of ['grade','scan','transition','engine'])s[f]=$('#fin_'+f).value;
       s.transitionSeconds=$('#finishSeconds').valueAsNumber;
       s.scanDepth=$('#fin_scanDepth').valueAsNumber;

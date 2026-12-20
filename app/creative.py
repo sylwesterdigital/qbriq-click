@@ -22,11 +22,11 @@ def preset(strength, **opts):
 PRESETS = {
     "clean": preset(0),
     "drift": preset(25, drift=True, transition="fade"),
-    "pulse": preset(50, drift=True, pulse=True, transition="fade"),
-    "kinetic": preset(75, drift=True, pulse=True, transition="random", grade="warm"),
-    "spectral": preset(100, drift=True, pulse=True, colour=True, glitch=True,
-                       transition="random", grade="cyberpunk"),
-    "redline": preset(135, drift=True, colour=True, glitch=True, engine="redline",
+    "pulse": preset(50, pulse=True, transition="fade"),
+    "kinetic": preset(75, pulse=True, transition="fade", grade="warm"),
+    "spectral": preset(100, pulse=True, colour=True, glitch=True,
+                       transition="fade", grade="cyberpunk"),
+    "redline": preset(135, colour=True, glitch=True, engine="redline",
                       resolution="1080p", grade="redline", scan="auto"),
 }
 DEFAULT = dict(PRESETS["clean"], preset="clean", seed=42)
@@ -66,6 +66,8 @@ def normalize(raw):
         check(type(value) in (int, float) and math.isfinite(value) and .15 <= value <= 1.5,
               "Transition duration must be 0.15–1.5 seconds.")
         result["transitionSeconds"] = value
+    if result["pulse"]:
+        result.update(drift=False, shake=False)
     return result
 
 
@@ -91,7 +93,7 @@ def post_style(style):
         return style
     out = dict(style, scan="off")
     if reference(style):
-        out.update(drift=False, pulse=False, glitch=False)
+        out.update(glitch=False)
         if out["grade"] in ("redline","matrix","cyberpunk"):
             out["colour"] = False
         if out["grade"] == "redline":
@@ -315,18 +317,18 @@ def motion_filter(style, env, phase):
     """
     k = style["strength"]/100
     z = ["1.0"]
-    if style["drift"]:
+    if style["drift"] and not style["pulse"]:
         z.append(f"{.034*k:.7f}*(1.5+sin((in-1)*0.025+{phase:.7f}))")
     if style["pulse"]:
         z.append(f"{k:.7f}*({env('zoom','(in-1)',stride=1)})")
-    if style["shake"]:
+    if style["shake"] and not style["pulse"]:
         z.append(f"{.027*k:.7f}")
     x = ["0.5"]
     y = ["0.5"]
     # A zoom always has a fixed optical centre. Independent x/y oscillators
     # created oval/figure-eight motion, especially when bass changed the crop.
     # Translation is reserved for the explicitly selected shake effect.
-    if style["shake"]:
+    if style["shake"] and not style["pulse"]:
         shake = env("top", "(in-1)")
         x.append(f"{.15*min(1,k):.7f}*({shake})*sin((in-1)*1.41+{phase:.7f})")
         y.append(f"{.13*min(1,k):.7f}*({shake})*cos((in-1)*1.77+{phase:.7f})")
@@ -334,7 +336,7 @@ def motion_filter(style, env, phase):
     # subpixel sampling window to the image, with no black border or snapping.
     inverse = f"(1/({'+'.join(z)}))"
     fx, fy = f"({'+'.join(x)})", f"({'+'.join(y)})"
-    x0, y0 = f"W*(1-{inverse})*{fx}", f"H*(1-{inverse})*{fy}"
+    x0, y0 = f"(W-1)*(1-{inverse})*{fx}", f"(H-1)*(1-{inverse})*{fy}"
     x1, y1 = f"({x0})+W*{inverse}", f"({y0})+H*{inverse}"
     return ("format=yuv444p,perspective="
             f"x0='{x0}':y0='{y0}':x1='{x1}':y1='{y0}':"
