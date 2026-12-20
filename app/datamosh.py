@@ -37,12 +37,17 @@ def render(index, folder, counts, style):
     raw, edited, result = (folder / n for n in ('mosh.m4v','mosh-edited.m4v','mosh.mp4'))
     cuts, resets = set(), {0}
     offset = 0
+    strength = style['strength']
     for count in counts:
-        if offset and count >= 3:
-            cuts.add(offset)
-            recovery = min(count-1, max(2, round(24 * style['strength']/50)))
-            resets.add(offset+recovery)
+        if strength > 0 and count >= 3:
+            recovery = max(3, round(24 * strength / 50))
+            first = 0 if offset else min(6, max(1, count // 4))
+            for local in range(first, count - 1, recovery + 4):
+                cuts.add(offset + local)
+                if local + recovery < count:
+                    resets.add(offset + local + recovery)
         offset += count
+    resets -= cuts
     keys = ','.join(f'{i/24:.9f}' for i in sorted(cuts | resets))
     timeout = min(3600, max(240, offset/24*12))
     media.ff('-f','concat','-safe','1','-i',index,'-an','-c:v','mpeg4','-q:v','2',

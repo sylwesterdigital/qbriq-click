@@ -6,7 +6,7 @@
     "app/README.md": "b215aa953c3e5fd986d4b1a2c1faa3c8ce4cd239c276263d77c6dc776b6e0066",
     "app/caption_overlay.py": "2a5898d7fbb64839612c323b18f384310cefb502b062d737cd3eddd2ae20f492",
     "app/creative.py": "b58a4444f08dbd4f87c9a36a75da58f77f99474f436c96df02b7d34b614729c1",
-    "app/datamosh.py": "5667c75502cc7d1f4b66f5a770d83c565406e350b9252e1cba01f8adc89851ce",
+    "app/datamosh.py": "b622e4b191e4fd6ceef4269e7f721dad17b490597fb5bdefa221ce393efa750a",
     "app/demo/0.jpg": "4798369cff156eaffacdbdf4e022bed8554eb6bd952fb95423e4d209095a5497",
     "app/demo/1.jpg": "06b48f736728234be3cbbab3aa46c6480ae45f26bd6af77fa5c3d0039a71893a",
     "app/demo/2.jpg": "01e4aefc2a71a082c9bc97fae6dc22631de0f80bc3eb18e6f26c5966aae7ef16",
@@ -28,7 +28,7 @@
     "app/static/OFL.txt": "5b9321a4298cfeb6b34354164a1c3afc3db114569984c502b9b35d988fd58c57",
     "app/static/Three.txt": "8b378ebe60e2fe500158cb0ac71cb5e8b7d92953c2abcc63a0eb90499653b5bc",
     "app/static/captions.js": "078cf2f38cbfeec9efc80202ae0c10698d9b088bb36b8213398dc1e2f2cdede7",
-    "app/static/creative.js": "5de4b62e0149390c485b5d5e2946b07c2250819b915e9cfd91c31ca9fbcf216e",
+    "app/static/creative.js": "ab125f4c4af57b85aeb454d105d870135745c8b8b5823d745b71c5132055b444",
     "app/static/icons.svg": "7305bc6b46ab61a4fe1545321e16f10499a17f12ff4b245921e169e35c06e7e3",
     "app/static/index.html": "3fc393e9a785044f59affb475d0429cc94168e506b04d027285e1ec5b450b49d",
     "app/static/mark.svg": "da49551824ccc6ed02baeab040d4f89a91a950b18a4b2756966ef8e47fd5dec7",
@@ -65,11 +65,11 @@
     "app/tests/test_timeline_reference.py": "f76d263fd32bdb97c33a6c09b16eaa43c09ae7b11793c825af3e760079d8bcf0",
     "app/tests/test_xai_storyboard.py": "fc8451c77671b551ede869aa0c4bd24fecc56c196bc09b4b53223885c5152fda",
     "app/tools/build_release.py": "432f850967bded2d4c78b904003926908c5b2294c720793789981956b46c16d4",
-    "app/version.json": "ff2fba94fe6c546bf709c2a3bfd67201b9bd3971dcc8a2825171fbc371bd9247",
+    "app/version.json": "c315efd54c63a6e909e88afb2e39b7887a43d28e268ec680c943c1f3db51d9c6",
     "app/worker.py": "77c5c253cdc1effa428497e0d149300efc7f0b298b42743bc64a45c2336eadc9",
     "app/xai.py": "889ee370d0bba72898bdc8905acfbff88a90a0cdebce2c2571c774644d96ae3d",
     "watch-updates.sh": "a0480e89d2eff40fe793ed9b027d30cf5f6ea5e99df59174f5df8e265142bfb8"
   },
-  "version": "0.2.35",
+  "version": "0.2.36",
   "watcher": "0.1.6"
 }

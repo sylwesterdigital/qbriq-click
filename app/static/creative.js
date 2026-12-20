@@ -20,7 +20,7 @@ const finishDescriptions={
   pulse:'Smooth, centred zoom responding to bass and volume. Dissolves at cuts.',
   kinetic:'Stronger centred bass-driven zoom, warm grading and dissolves.',
   spectral:'Electric cyan grade, midrange hue modulation and audio-triggered chromatic glitch.',
-  datamosh:'Real predictive-frame motion transfer across cuts. Intensity controls recovery time; no zoom or shake. Full HD by default.',
+  datamosh:'Real predictive-frame motion transfer within clips and across cuts. Intensity controls recovery time; no zoom or shake. Full HD by default.',
   redline:'Reference REDLINE mixer: vermilion/black and CRT palettes, rhythmic micro-edits, vandalizer tears and true wave, radial and fluid slit-scan. Full HD by default.',
   custom:'Choose and combine the effects below.',
 };
