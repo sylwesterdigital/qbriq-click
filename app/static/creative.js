@@ -24,6 +24,12 @@ const finishDescriptions={
   redline:'Reference REDLINE mixer: vermilion/black and CRT palettes, rhythmic micro-edits, vandalizer tears and true wave, radial and fluid slit-scan. Full HD by default.',
   custom:'Choose and combine the effects below.',
 };
+const artNames={art_bitplane:'Bitplane',art_echo:'Temporal echo',art_lag:'Lag trails',art_jet:'Jet colour',art_pseudo:'Pseudocolour',art_difference:'Temporal difference',art_xor:'Temporal XOR',art_rainbow:'Rainbow trails',art_color:'Channel remix'};
+for(const [key,name] of Object.entries(artNames)){
+  finishPresets[key]=finishPreset(75,{resolution:'1080p'});
+  finishNames[key]='Art School · '+name;
+  finishDescriptions[key]=name+' · native FFmpeg treatment. Intensity adjusts the effect; no added camera movement. Temporal effects reset at shot boundaries.';
+}
 let finishDraft=null;
 function creativeExportUI() {
   const saved=S.exportStyle||{...finishPresets.clean,preset:'clean',seed:42};
@@ -74,7 +80,7 @@ function initCreativeExport() {
     $('#finishDescription').textContent=finishDescriptions[s.preset];
     $('#finishOptions').hidden=s.preset==='clean';
     $('#finishCustom').hidden=!custom;
-    $('#customiseFinish').hidden=custom||s.preset==='datamosh';
+    $('#customiseFinish').hidden=custom||s.preset==='datamosh'||s.preset in artNames;
     $('#finishStrength').value=s.strength||50;
     $('#finishStrengthValue').textContent=(s.strength||50)+'%';
     $('#finishSeed').value=s.seed;

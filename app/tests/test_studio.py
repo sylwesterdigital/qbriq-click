@@ -35,6 +35,14 @@ class StudioTests(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
+    def test_version_badge_matches_backend(self):
+        response = self.c.get("/")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(f'class="appVersion">v{model.VERSION}</small>', response.get_data(as_text=True))
+        self.assertIn(f'/static/studio.js?v={model.VERSION}', response.get_data(as_text=True))
+        self.assertTrue(response.cache_control.no_store)
+        self.assertEqual(self.c.get("/api/health").json["version"], model.VERSION)
+
     def test_accounts_and_ownership(self):
         other = self.app.test_client()
         self.assertEqual(other.post("/api/projects", json={"name": "evil"}).status_code, 403)

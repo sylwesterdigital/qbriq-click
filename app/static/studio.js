@@ -160,6 +160,7 @@ function gate(register = false) {
 }
 async function init() {
   me = await api('/api/me');
+  if (me.version) $$('.appVersion').forEach(el => { el.textContent = 'v' + me.version; });
   if (!me.user) return gate();
   $('.avatar').textContent = me.user === 'local' ? 'L' : me.user.slice(0, 2);
   const all = (await api('/api/projects')).items;

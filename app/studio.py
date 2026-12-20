@@ -162,12 +162,13 @@ def create_app(root=None, public=None):
     page = (
         (static / "index.html")
         .read_text(encoding="utf-8")
+        .replace("__QBRIQ_VERSION__", VERSION)
         .replace("<!-- icon-sprite -->", (static / "icons.svg").read_text(encoding="utf-8"))
     )
 
     @app.get("/")
     def index():
-        return page
+        return page, 200, {"Cache-Control": "no-store"}
 
     @app.get("/sample.jpg")
     def artwork():

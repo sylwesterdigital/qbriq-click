@@ -30,6 +30,26 @@ PRESETS = {
     "redline": preset(135, colour=True, glitch=True, engine="redline",
                       resolution="1080p", grade="redline", scan="auto"),
 }
+ART_NAMES = {"art_bitplane":"Bitplane", "art_echo":"Temporal echo", "art_lag":"Lag trails", "art_jet":"Jet colour", "art_pseudo":"Pseudocolour", "art_difference":"Temporal difference", "art_xor":"Temporal XOR", "art_rainbow":"Rainbow trails", "art_color":"Channel remix"}
+NAMES.update(ART_NAMES)
+PRESETS.update({name:preset(75,resolution="1080p") for name in ART_NAMES})
+
+def art_filters(style):
+    name=style["preset"]
+    k=min(1.,style["strength"]/150)
+    bit=2**max(0,min(7,round(7*k)))
+    return {
+        "art_bitplane":[f"lutyuv=y='if(bitand(val,{bit}),235,16)':u='if(bitand(val,{bit}),240,16)':v='if(bitand(val,{bit}),240,16)'"],
+        "art_echo":[f"tmix=frames={2+round(14*k)}"],
+        "art_lag":[f"lagfun=decay={.80+.195*k:.4f}"],
+        "art_jet":[f"pseudocolor=preset=turbo:opacity={k:.4f}"],
+        "art_pseudo":[f"pseudocolor=preset=plasma:opacity={k:.4f}"],
+        "art_difference":[f"tblend=all_mode=difference:all_opacity={k:.4f}","tpad=start=1:start_mode=clone"],
+        "art_xor":[f"tblend=all_mode=xor:all_opacity={k:.4f}","tpad=start=1:start_mode=clone"],
+        "art_rainbow":["hue=h='n*5'",f"tmix=frames={2+round(12*k)}"],
+        "art_color":[f"colorchannelmixer=rr={1-k:.4f}:rg={k:.4f}:gg={1-k:.4f}:gb={k:.4f}:bb={1-k:.4f}:br={k:.4f}"],
+    }.get(name,[])
+
 DEFAULT = dict(PRESETS["clean"], preset="clean", seed=42)
 
 
@@ -103,7 +123,7 @@ def post_style(style):
 
 
 def visual(style):
-    return bool(style and (reference(style) or style["resolution"] == "1080p" or any(style[k] for k in FLAGS[:5]) or style["grade"] != "original"
+    return bool(style and (reference(style) or style["preset"] in ART_NAMES or style["resolution"] == "1080p" or any(style[k] for k in FLAGS[:5]) or style["grade"] != "original"
                            or style["scan"] != "off" or style["transition"] != "none"))
 
 
@@ -139,7 +159,7 @@ def check_filters(style):
             raise media.MediaError("REDLINE requires FFmpeg's h264_metadata bitstream filter for correct colour tags.")
     original_style = style
     style = post_style(style)
-    needed = set()
+    needed = {f.split("=",1)[0] for f in art_filters(style)}
     if any(style[k] for k in ("drift","pulse","shake")):
         needed.add("perspective")
     if style["colour"] or style["grade"] == "noir":
@@ -363,6 +383,7 @@ def graph(style, features, start, count, shot, dimensions, base, transition=None
     if moving:
         filters.append(motion_filter(style, env, phase))
     filters.extend(grade_filters(style))
+    filters.extend(art_filters(style))
     if style["colour"]:
         hue = f"{12*k:.4f}*sin(n*.022+{phase:.5f})+{21*k:.4f}*({env('mid','n')})"
         filters.append(f"hue=h='{hue}'")
