@@ -9,16 +9,18 @@ const finishPresets={
   pulse:finishPreset(50,{pulse:true,transition:'fade'}),
   kinetic:finishPreset(75,{pulse:true,transition:'fade',grade:'warm'}),
   spectral:finishPreset(100,{pulse:true,colour:true,glitch:true,transition:'fade',grade:'cyberpunk'}),
+  datamosh:finishPreset(75,{resolution:'1080p'}),
   redline:finishPreset(135,{colour:true,glitch:true,engine:'redline',resolution:'1080p',grade:'redline',scan:'auto'}),
 };
 const finishNames={clean:'Clean · original timeline',drift:'Cinematic Drift · subtle',pulse:'Pulse · moderate',
-  kinetic:'Kinetic · energetic',spectral:'Spectral · intense',redline:'Redline · extreme',custom:'Custom'};
+  kinetic:'Kinetic · energetic',spectral:'Spectral · intense',redline:'Redline · extreme',datamosh:'Datamosh · motion transfer',custom:'Custom'};
 const finishDescriptions={
   clean:'Original timing, framing and audio. No creative effects.',
   drift:'Slow centred cinematic zoom, with gentle dissolves.',
   pulse:'Smooth, centred zoom responding to bass and volume. Dissolves at cuts.',
   kinetic:'Stronger centred bass-driven zoom, warm grading and dissolves.',
   spectral:'Electric cyan grade, midrange hue modulation and audio-triggered chromatic glitch.',
+  datamosh:'Real predictive-frame motion transfer across cuts. Intensity controls recovery time; no zoom or shake. Full HD by default.',
   redline:'Reference REDLINE mixer: vermilion/black and CRT palettes, rhythmic micro-edits, vandalizer tears and true wave, radial and fluid slit-scan. Full HD by default.',
   custom:'Choose and combine the effects below.',
 };
@@ -72,7 +74,7 @@ function initCreativeExport() {
     $('#finishDescription').textContent=finishDescriptions[s.preset];
     $('#finishOptions').hidden=s.preset==='clean';
     $('#finishCustom').hidden=!custom;
-    $('#customiseFinish').hidden=custom;
+    $('#customiseFinish').hidden=custom||s.preset==='datamosh';
     $('#finishStrength').value=s.strength||50;
     $('#finishStrengthValue').textContent=(s.strength||50)+'%';
     $('#finishSeed').value=s.seed;

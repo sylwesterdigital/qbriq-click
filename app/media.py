@@ -557,17 +557,17 @@ def render(state, assets, folder, dest, progress, window=None, burn_captions=Fal
                 break
         index = tmp / "parts.txt"
         index.write_text("".join(f"file '{name}'\nduration {count / 24:.9f}\n" for name, count in parts))
+        mosh = bool(finish_style and finish_style["preset"] == "datamosh")
+        if mosh:
+            import datamosh
+            if phase: phase("DATAMOSH · transferring predictive motion across cuts")
+            mosh_video = datamosh.render(index, tmp, [count for _, count in parts], finish_style)
         if not music.exists():
             write_audio(score or state["shots"], assets, folder, music, start / 24, frames / 24)
         if phase:
             phase("Muxing video and soundtrack")
         ff(
-            "-f",
-            "concat",
-            "-safe",
-            "1",
-            "-i",
-            index,
+            *(["-i", mosh_video] if mosh else ["-f", "concat", "-safe", "1", "-i", index]),
             "-i",
             music,
             "-map",

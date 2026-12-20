@@ -11,7 +11,7 @@ GRADES = ("original", "warm", "cyberpunk", "matrix", "noir", "redline")
 SCANS = ("off", "auto", "rows", "columns", "wave", "radial", "fluid")
 TRANSITIONS = ("none", "fade", "random", "wipe", "slide")
 NAMES = dict(clean="Clean", drift="Cinematic drift", pulse="Pulse", kinetic="Kinetic",
-             spectral="Spectral", redline="Redline", custom="Custom")
+             spectral="Spectral", redline="Redline", datamosh="Datamosh", custom="Custom")
 
 
 def preset(strength, **opts):
@@ -26,6 +26,7 @@ PRESETS = {
     "kinetic": preset(75, pulse=True, transition="fade", grade="warm"),
     "spectral": preset(100, pulse=True, colour=True, glitch=True,
                        transition="fade", grade="cyberpunk"),
+    "datamosh": preset(75, resolution="1080p"),
     "redline": preset(135, colour=True, glitch=True, engine="redline",
                       resolution="1080p", grade="redline", scan="auto"),
 }

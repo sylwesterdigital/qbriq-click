@@ -15,7 +15,7 @@ import model
 
 class CreativeExportTests(unittest.TestCase):
     def test_presets_validation_and_seed(self):
-        self.assertEqual(len(creative.PRESETS),6)
+        self.assertEqual(len(creative.PRESETS),7)
         for name in creative.PRESETS:
             style=creative.normalize({"preset":name})
             self.assertIn(style["grade"],creative.GRADES)
