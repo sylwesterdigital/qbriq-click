@@ -43,6 +43,20 @@ class StudioTests(unittest.TestCase):
         self.assertTrue(response.cache_control.no_store)
         self.assertEqual(self.c.get("/api/health").json["version"], model.VERSION)
 
+    def test_stage_inherits_account(self):
+        first = self.c.get('/stage/api/bootstrap').json
+        self.assertEqual(first['user']['username'], self.c.get('/api/me').json['user'])
+        headers = {'X-CSRF-Token': first['csrf']}
+        self.assertEqual(self.c.put('/stage/api/settings', json={'strength': .2}, headers=headers).status_code, 200)
+        self.assertEqual(self.c.post('/stage/api/register', json={}, headers=headers).status_code, 403)
+        self.c.post('/api/logout')
+        self.assertEqual(self.c.get('/stage/api/bootstrap').status_code, 401)
+        self.assertEqual(self.c.post('/api/auth/register', json={'login':'stage-other','password':'test-password-0'}).status_code, 200)
+        second = self.c.get('/stage/api/bootstrap').json
+        self.assertNotEqual(first['user']['id'], second['user']['id'])
+        self.assertEqual(second['settings']['strength'], 1)
+        self.assertEqual(self.c.put('/stage/api/settings', json={'strength': .3}, headers=headers).status_code, 403)
+
     def test_accounts_and_ownership(self):
         other = self.app.test_client()
         self.assertEqual(other.post("/api/projects", json={"name": "evil"}).status_code, 403)

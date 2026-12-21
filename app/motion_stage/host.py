@@ -69,6 +69,28 @@ def create_app(test_config=None):
             return fn(*a,**kw)
         return wrapped
     @app.before_request
+    def inherit_qbriq_identity():
+        identity = request.environ.get('qbriq.stage.identity')
+        if not identity:
+            return error('Sign in through QBRIQ Studio.', 401)
+        if request.path in ('/api/login', '/api/register', '/api/logout'):
+            return error('Accounts are managed by QBRIQ Studio.', 403)
+        account_id, login = identity
+        # Stable, server-verified QBRIQ ID; never link legacy profiles by username.
+        key = 'qbriq:' + account_id
+        conn = db()
+        conn.execute('INSERT OR IGNORE INTO users(username,password) VALUES(?,?)',
+                     (key, '!disabled'))
+        row = conn.execute('SELECT id FROM users WHERE username=?', (key,)).fetchone()
+        conn.commit()
+        if session.get('qbriq_account') != account_id or session.get('uid') != row['id']:
+            session.clear()
+            session['qbriq_account'] = account_id
+            session['uid'] = row['id']
+            session['csrf'] = secrets.token_hex(24)
+        g.qbriq_identity = (account_id, login)
+
+    @app.before_request
     def csrf():
         if request.path == '/api/speech/transcribe' and request.method == 'POST':
             request.max_content_length=400*1024
@@ -101,28 +123,7 @@ def create_app(test_config=None):
     @app.get('/api/bootstrap')
     def bootstrap():
         session.setdefault('csrf',secrets.token_hex(24)); session.setdefault('guest_motion',secrets.token_hex(24)); user=current_user()
-        return jsonify(csrf=session['csrf'], user={'id':user['id'],'username':user['username']} if user else None,settings={**DEFAULTS,**(clean_settings(json.loads(user['settings'])) if user else {})})
-    @app.post('/api/register')
-    def register():
-        data=payload(); username=data.get('username'); password=data.get('password')
-        if not isinstance(username,str) or not isinstance(password,str): return error('Enter username and password.')
-        username=username.strip()
-        if not 3<=len(username)<=40 or not 8<=len(password)<=128: return error('Username: 3–40 characters. Password: 8–128 characters.')
-        try:
-            cur=db().execute('INSERT INTO users(username,password) VALUES(?,?)',(username,generate_password_hash(password))); db().commit()
-        except sqlite3.IntegrityError: return error('Username already taken.',409)
-        guest=session.get('guest_motion');session.clear();session['guest_motion']=guest or secrets.token_hex(24);session['uid']=cur.lastrowid;session['csrf']=secrets.token_hex(24)
-        return bootstrap()
-    @app.post('/api/login')
-    def login():
-        data=payload(); u=data.get('username'); p=data.get('password')
-        if not isinstance(u,str) or not isinstance(p,str) or len(p)>128: return error('Invalid credentials.',401)
-        user=db().execute('SELECT * FROM users WHERE username=?',(u.strip(),)).fetchone()
-        if not user or not check_password_hash(user['password'],p): return error('Invalid credentials.',401)
-        guest=session.get('guest_motion');session.clear();session['guest_motion']=guest or secrets.token_hex(24);session['uid']=user['id'];session['csrf']=secrets.token_hex(24);return bootstrap()
-    @app.post('/api/logout')
-    def logout():
-        guest=session.get('guest_motion');session.clear();session['guest_motion']=guest or secrets.token_hex(24);return bootstrap()
+        return jsonify(csrf=session['csrf'], user={'id':g.qbriq_identity[0],'username':g.qbriq_identity[1]} if user else None,settings={**DEFAULTS,**(clean_settings(json.loads(user['settings'])) if user else {})})
     @app.put('/api/settings')
     @auth
     def settings():

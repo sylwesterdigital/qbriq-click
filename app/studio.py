@@ -907,9 +907,10 @@ def create_app(root=None, public=None):
     def stage_gate(environ, start_response):
         with app.request_context(environ):
             with store.db() as db:
-                authorized = db.execute("SELECT 1 FROM users WHERE id=?", (session.get("user"),)).fetchone()
+                authorized = db.execute("SELECT id, login FROM users WHERE id=?", (session.get("user"),)).fetchone()
             if not authorized:
                 return Response("Open 3D Stage from your signed-in QBRIQ workspace.", status=401)(environ, start_response)
+        environ["qbriq.stage.identity"] = (authorized["id"], authorized["login"])
         return motion(environ, start_response)
     app.wsgi_app = DispatcherMiddleware(app.wsgi_app, {"/stage": stage_gate})
     return app
