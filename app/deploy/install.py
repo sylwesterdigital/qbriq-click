@@ -93,6 +93,8 @@ Environment=QBRIQ_PUBLIC=1
 Environment=QBRIQ_DATA={DATA}
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=HOME={DATA}
+Environment=PATH={LIVE}/.venv/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PERSONAS_WHISPER_BIN={LIVE}/.venv/bin/whisper
 ExecStart={LIVE}/.venv/bin/{run}
 Restart=always
 RestartSec=4
@@ -527,6 +529,7 @@ def prepare_release(stage, ver):
             marker.is_file() and marker.read_text() == digest,
             "Existing version differs or is incomplete. Inspect " + str(dest),
         )
+        run(dest / ".venv/bin/whisper", "--help", timeout=90)
         return dest
     shutil.copytree(stage / "app", dest)
     try:
@@ -547,6 +550,12 @@ def prepare_release(stage, ver):
             dest / "requirements.txt",
             timeout=400,
         )
+        progress("Installing CPU Whisper speech recognition")
+        run(py, "-m", "pip", "install", "--disable-pip-version-check",
+            "--index-url", "https://download.pytorch.org/whl/cpu", "torch", timeout=450)
+        run(py, "-m", "pip", "install", "--disable-pip-version-check",
+            "openai-whisper==20250625", timeout=450)
+        run(env / "bin/whisper", "--help", timeout=90)
         progress("Running deployment regression tests as QBRIQ service account")
         account = pwd.getpwnam(APP)
         run(

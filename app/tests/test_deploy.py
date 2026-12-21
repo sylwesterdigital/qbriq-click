@@ -11,6 +11,11 @@ from deploy import install
 
 
 class DeployTests(unittest.TestCase):
+    def test_whisper_service_environment(self):
+        service = install.unit(False)
+        self.assertIn(f"Environment=PERSONAS_WHISPER_BIN={install.LIVE}/.venv/bin/whisper", service)
+        self.assertIn(f"Environment=PATH={install.LIVE}/.venv/bin:", service)
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

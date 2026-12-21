@@ -1503,6 +1503,10 @@ Object.assign(handlers, {
         .join(''),
     );
   },
+  about: async () => {
+    const info = await api("/api/about");
+    show("About qbriq.click · v" + info.version, `<pre class="aboutText">${esc(info.about)}</pre><h3>Release history</h3><pre class="aboutText">${esc(info.changelog)}</pre>`, true);
+  },
   help: () =>
     show(
       'Studio guide',

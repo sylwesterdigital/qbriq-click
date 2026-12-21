@@ -1,5 +1,5 @@
 """Local Whisper CLI adapter; no remote transcription or retained audio."""
-import os, shutil, subprocess, tempfile, threading, base64, wave, io
+import sys, os, shutil, subprocess, tempfile, threading, base64, wave, io
 from pathlib import Path
 from flask import request, jsonify
 
@@ -8,7 +8,7 @@ LANGS = {'en','pl','de','fr','es'}
 
 def executable():
     configured=os.environ.get('PERSONAS_WHISPER_BIN')
-    path=os.environ.get('PATH','')+os.pathsep+os.pathsep.join(['/opt/homebrew/bin','/usr/local/bin',str(Path.home()/'.local/bin')])
+    path=os.environ.get('PATH','')+os.pathsep+os.pathsep.join([str(Path(sys.executable).parent),'/opt/homebrew/bin','/usr/local/bin',str(Path.home()/'.local/bin')])
     return shutil.which(configured or 'whisper',path=path)
 
 def decode_audio(value):
@@ -22,7 +22,7 @@ def decode_audio(value):
 def install(app,error):
     @app.get('/api/speech/status')
     def speech_status():
-        cli=executable();return jsonify(available=bool(cli),engine='OpenAI Whisper CLI',model=os.environ.get('PERSONAS_WHISPER_MODEL','base'),message='Local Whisper found' if cli else 'Whisper CLI not found. Set PERSONAS_WHISPER_BIN or install openai-whisper.')
+        cli=executable();return jsonify(available=bool(cli),engine='OpenAI Whisper CLI',model=os.environ.get('PERSONAS_WHISPER_MODEL','base'),message='Local Whisper found' if cli else 'Speech runtime unavailable. The managed deployment must provision Whisper.')
     @app.post('/api/speech/transcribe')
     def transcribe():
         data=request.get_json(silent=True)

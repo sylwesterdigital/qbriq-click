@@ -43,6 +43,13 @@ class StudioTests(unittest.TestCase):
         self.assertTrue(response.cache_control.no_store)
         self.assertEqual(self.c.get("/api/health").json["version"], model.VERSION)
 
+    def test_about_release(self):
+        response = self.c.get("/api/about")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["version"], model.VERSION)
+        self.assertIn("## v" + model.VERSION + "\n", response.json["changelog"])
+        self.assertIn("3D and motion performance", response.json["about"])
+
     def test_stage_inherits_account(self):
         first = self.c.get('/stage/api/bootstrap').json
         self.assertEqual(first['user']['username'], self.c.get('/api/me').json['user'])

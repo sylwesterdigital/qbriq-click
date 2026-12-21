@@ -182,6 +182,11 @@ def create_app(root=None, public=None):
         active = beat.exists() and time.time() - beat.stat().st_mtime < 30
         return {"ok": True, "worker": active, "version": VERSION, "project": "qbriq-click"}
 
+    @app.get("/api/about")
+    def about():
+        return {"version": VERSION, "about": (BASE / "ABOUT.md").read_text(encoding="utf-8"),
+                "changelog": (BASE / "CHANGELOG.md").read_text(encoding="utf-8")}
+
     @app.get("/api/me")
     def me():
         if g.user is None:

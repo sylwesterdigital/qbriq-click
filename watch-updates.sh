@@ -9,7 +9,7 @@ for python in python3.12 python3.13 python3.14 python3.11 python3.10 python3; do
 from __future__ import annotations
 import argparse, codecs, datetime, fcntl, hashlib, json, os, re, secrets, selectors, shlex, shutil, signal, stat, subprocess, sys, tempfile, time, urllib.request, zipfile
 from pathlib import Path
-VERSION='0.1.6'
+VERSION='0.1.8'
 ROOT=Path(sys.argv[1]).resolve()
 ARGS=sys.argv[2:]
 os.chdir(ROOT)
@@ -108,6 +108,14 @@ def unpack(archive,stage):
                 dest.chmod(0o755 if name.endswith('.sh') else 0o644)
             meta=json.loads((stage/'app/version.json').read_bytes())
             require(meta['project']==m['project'] and meta['version']==ver,'App version mismatch')
+            if vt(ver)>=vt('0.2.41'):
+                require({'app/ABOUT.md','app/CHANGELOG.md'}<=set(names),'Missing About or release history')
+                notes=(stage/'app/CHANGELOG.md').read_text(encoding='utf-8')
+                require(notes.splitlines()[2]=='## v'+ver if len(notes.splitlines())>3 else False,'Missing current release notes')
+                changes=notes.split('## v'+ver+'\n',1)[1].split('\n## ',1)[0]
+                require(any(line.startswith('- ') and len(line)>3 for line in changes.splitlines()),'Empty release notes')
+                for line in changes.splitlines():
+                    if line.startswith('- '):say('Release '+ver+' · '+line[2:])
             new=(stage/WATCH).read_bytes()
             w=watcher_version(new)
             require(w==m['watcher'] and vt(w)>=vt(VERSION),'Watcher downgrade or wrong version')
@@ -360,10 +368,9 @@ def main():
                         new=unpack(archive,stage)
                         ok('Manifest, checksums and syntax verified')
                         if args.dry_run:return 0
-                        if args.serve or (STATE/'venv/bin/python').exists():
-                            step('Running offline regression suite')
-                            call(['bash',stage/'app/run.sh','--test'],env={'QBRIQ_VENV':str(STATE/'venv')},timeout=600)
-                        ok('Offline regression suite passed') if (args.serve or (STATE/'venv/bin/python').exists()) else say('Offline suite skipped (no local runtime)','WARN')
+                        step('Running offline regression suite (provisioning runtime if needed)')
+                        call(['bash',stage/'app/run.sh','--test'],env={'QBRIQ_VENV':str(STATE/'venv')},timeout=900)
+                        ok('Offline regression suite passed')
                         stop()
                         install(stage,new)
                         m=new
