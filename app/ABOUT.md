@@ -1,28 +1,83 @@
 # ABOUT — qbriq.click
 
-## Purpose
+## Executive overview
+
 qbriq.click is a browser-based audiovisual production studio for music videos, AI-assisted storyboards, editing, experimental video processing and motion-driven 3D performance. It combines a local macOS workflow with a hosted Ubuntu service. The following inventory describes implemented code, not a certification of every feature in production.
 
-## Projects and media
-Create, rename, duplicate and delete independent projects; autosave edits, restore history and undo changes. Import images, video and audio, browse thumbnails, preview and download assets, extract clips, still frames and audio. Workspace storage quotas and project limits apply. A sample project, Red Signal, is included. Suno audio can be imported as files; there is no Suno account integration.
 
-## Timeline and editing
-Picture and music tracks, playback, scrubbing, frame stepping, zoom, clip ordering, splitting, duplication, trimming, source slipping, speed and soundtrack offset controls. Reference ranges and export ranges are independent of the editable timeline. Project aspect ratios support landscape, portrait and other formats. Drawing, camera and screen capture and Object Stage provide additional source material.
+## 01 — Product scope and production workflow
 
-## AI production
-Meta Muse video creation, continuation and editing with numbered image, video and audio references, previous shots, timeline ranges and song excerpts. xAI Grok Imagine image and video storyboard generation, model access checks, provider host compatibility and asynchronous job recovery. User-supplied encrypted API keys, connection diagnostics, cost estimates, explicit generation confirmation and xAI prepaid balance lookup using a separate management key. Provider access, pricing and availability depend on the account and external services.
+QBRIQ is a project-oriented audiovisual authoring environment. A typical production begins with an imported score, progresses through timed lyrics, visual concepts and generated or imported shots, and ends with an edited picture track and locally rendered master. The same project can contain hand-drawn references, screen recordings, extracted frames and motion-stage captures. AI generation is optional: editing, local media preparation and rendering are independent of paid generation services.
 
-## Captions and storyboards
-Transcribe the edited soundtrack with Muse Voice Transcribe, correct lyrics with Muse Spark, import SRT/VTT, manually edit timed events, export SRT and style preview captions or burn them into MP4. Generate caption-driven image/video storyboards, group captions, use visual references and continuity, review partial results and place generated images on the timeline without replacing the soundtrack.
+The local Studio and hosted Studio share the application code but not automatically their project data. The browser is the editing surface; the server owns durable project state and media; the background worker performs long-running jobs. The application is not a general-purpose DAW, a collaborative multi-user timeline or a replacement for a professional skeletal animation package.
 
-## Rendering and creative effects
-Local FFmpeg H.264/AAC MP4 rendering, 24 fps, 720p/1080p class output, optional captions and audio finishing. IN/OUT markers support short test exports. Six creative treatments plus Clean: Cinematic Drift, Pulse, Kinetic, Spectral, Redline and Datamosh. Nine Art School adaptations: Bitplane, Temporal Echo, Lag Trails, Jet Colour, Pseudocolour, Temporal Difference, Temporal XOR, Rainbow Trails and Channel Remix. Custom settings include grade, temporal scan, seed, intensity and transitions. Redline uses a C++17 temporal processing engine with slit scans, tearing, RGB displacement and audio-reactive edits. Datamosh manipulates predictive frames within and across clips. Temporal Difference uses monochrome frame differences. Export jobs support recovery and retained downloads.
+## 02 — Workspace, project lifecycle and media management
 
-## 3D and motion performance
-Full-window 3D Stage incorporates WebXR Personas: webcam, uploaded video and project video inputs; body, face, hand and multi-person tracking; GLB/FBX avatars, retargeting, motion recording and replay, action mixing, accessories, secondary physics, interactive environments, particles, audio and speech controls. Rendered stills can be saved to project media. The original primitive-based Object Stage remains separate. The motion stage inherits the QBRIQ session and stores user-specific data; legacy standalone profiles are not automatically migrated. Browser permissions, WebGL and external tracking model availability affect operation. Local speech uses Whisper; timeline caption transcription is a separate provider-based workflow.
+- Create, name, rename, duplicate and delete projects. Duplication copies project content into an independent edit; history supports restoring a previous edit or reusing its prompt. Undo and redo apply to editing operations.
+- Autosave prompt changes after approximately 2.2 seconds of inactivity, on blur or page hiding; explicit save is also available. Project data includes timeline, prompts, references, captions and caption appearance.
+- Media browsing includes thumbnail grid, filters, scroll retention, previews and downloads. Assets can be reused across operations within a project. Extract a shorter video range, a still frame or an audio track without overwriting the source.
+- Import JPG, PNG, WebP and the first frame of GIF (24 MiB per upload); MP4, MOV, WebM, M4V and MKV (250 MiB, five minutes); MP3, WAV, M4A, AAC, FLAC, OGG and AIFF (128 MiB, twenty minutes). These are documented default limits, not provider guarantees.
+- The documented timeline ceiling is 180 clips and twenty minutes per track. Default media quotas are 20 GiB locally and 2 GiB per hosted account. Video ingestion normalizes supported dimensions and 24 fps; later upscaling cannot recover lost source detail.
+- Red Signal supplies an editable demonstration with four stills and a synthesized 96 BPM score. Suno material is imported as ordinary audio files, not through an account connector.
 
-## Accounts, architecture and operations
-Flask HTTP application, SQLite persistent records, private media storage, separate background worker, browser JavaScript and FFmpeg. Hosted accounts use authenticated sessions and user-scoped access; local loopback mode uses a convenience workspace and must not be publicly exposed. Hosted and local data are separate. The watcher validates release manifests, hashes and syntax, provisions runtime dependencies, runs offline regressions, installs releases, restarts local services and coordinates Ubuntu deployment and GitHub publication. Ubuntu uses nginx, Gunicorn, systemd, TLS, versioned releases, health checks and code rollback. Deployment provisions Whisper and CPU PyTorch. Rollback is not a full data restore; SQLite backups do not include media. Release history records changes, not proof of successful installation.
+## 03 — Non-destructive editing and reference authoring
 
-## Administrative records
-The About view and release history are available to signed-in workspace users; no separate administrator role is introduced. Operational logs remain on the host. See CHANGELOG.md for release history and README.md for detailed workflows and limits. Live browser tracking, provider calls and Ubuntu deployment require environment-specific verification.
+- Picture and music tracks have independent ordering and gap closure. Select, drag, trim, split, duplicate, copy/paste and remove clips. Exact source timing and duration are available through clip controls. Playback speed ranges from 0.25× to 4×.
+- Slip editing changes the source interval while retaining the timeline boundaries and speed. Freeze-frame insertion creates a resizable still; reverse playback renders a local derivative with source audio when available. Original assets are retained.
+- Playback supports scrubbing, frame and second stepping, zoom and keyboard shortcuts. Music can be appended, replaced or offset. With a score, the edited music drives the output; without it, clip audio is retained.
+- Capture the current timeline or media frame as an image reference. Numbered tags can be inserted into prompts, replaced or removed. A selected timeline range can be rendered as a video reference independently of the final export.
+- Draw provides temporary strokes that can be captured as media. Camera and screen capture support snapshots and recordings subject to browser permissions. Object Stage retains primitive-based WebGL scene authoring and still capture separately from Motion Stage.
+
+## 04 — AI generation, provider controls and job lifecycle
+
+- Meta Muse supports Create, Continue and Edit. Attach numbered image, video and audio references; the previous video in Continue is separate from numbered video references. Song excerpts follow the edited soundtrack and are explicitly enabled.
+- Documented Muse Video 2 constraints: 4–30 whole seconds, 720p, six aspect ratios (16:9, 9:16, 4:3, 3:4, 1:1, 21:9); up to five video references and thirty seconds combined, including previous video. Continue returns new footage rather than the whole sequence.
+- xAI Grok Imagine supports image and video storyboard generation, exact model access checks, provider-host compatibility and asynchronous result recovery. Model access checks do not silently substitute another model. Accepted request IDs remain tied to their originating host.
+- Connection diagnostics report HTTP status, latency, available model IDs and returned rate-limit information. xAI prepaid balance lookup uses a separate management key for the request only. Rate limits are not credit balances. Prices and access remain provider-dependent.
+- Paid generation requires confirmation with estimated cost. User API keys are encrypted at rest. Jobs expose results, history and recovery; an ambiguous upstream submission without a saved ID may require review to avoid duplicate charges.
+
+## 05 — Lyrics, captions and storyboard production
+
+- Generate captions from the edited soundtrack alone through Muse Voice Transcribe. Review timestamps and text before applying; existing captions remain intact until application. Manual events, SRT/VTT import and SRT export are supported.
+- Muse Spark corrects recognized text against supplied lyrics while preserving caption intervals. This is not word-level forced alignment; sung vocals and instrumental mixes may require manual correction.
+- Caption styling includes font family, bold/italic, size, text colour, outline width/colour and background colour/opacity. Preview visibility and export burn-in are independent. Style persists with the project and follows aspect ratio.
+- Storyboards group 1–60 captions per image, up to 180 images per batch, with visual direction, optional references and continuity. Review partial results and resume remaining work. Placing images on the timeline replaces the picture track in an undoable operation while preserving the score; first and last images cover instrumental gaps.
+
+## 06 — Rendering and experimental audiovisual processing
+
+- Local MP4 output uses H.264/AAC at 24 fps. Output follows project aspect ratio, with 720p and 1080p class creative resolutions. Picture duration determines output length; a short score is padded with silence. Captions are optionally composited after effects. No paid provider call is required for local rendering.
+- IN and OUT export markers isolate a test interval without changing the edit. Temporal effects initialize at the selected start. Full export remains available.
+- Clean preserves the conventional edit. Cinematic Drift adds slow centred reframing and soft transitions; Pulse uses smoothed bass/volume; Kinetic strengthens motion and warm grading; Spectral uses cyan/hue and chromatic accents. These are not whole-camera shake effects.
+- Redline is a C++17 reference-engine adaptation with stereo spectrum analysis, carbon/vermilion/cold CRT/silver print palettes, interpolated row/column/wave/radial/fluid time maps, macroblock tearing, temporal smear, RGB displacement and grain. It preserves shot order and duration rather than shuffling the edit. The compiler and temporal cache are runtime considerations.
+- Datamosh manipulates predictive frames inside clips and across transitions. Strength influences recovery duration. Results depend on source motion and encoding; a static source is not guaranteed to exhibit conspicuous artifacts.
+- Art School adaptations: Bitplane isolates bit-level image structure; Temporal Echo mixes recent frames; Lag Trails retains fading temporal detail; Jet Colour and Pseudocolour remap intensity; Temporal Difference shows monochrome adjacent-frame changes; Temporal XOR combines temporal samples bitwise; Rainbow Trails combines hue changes with temporal mixing; Channel Remix remaps colour channels. These are native adaptations, not a claim to reproduce every upstream script.
+- Custom treatments expose grade, scan mode, spread (1–32 frames), coverage, resolution, seed, transitions and optional audio finishing (bass boost, compression, echo). Seeded operations are repeatable on the same edit. Export recovery and retained downloads are separate from provider generation recovery.
+
+## 07 — 3D and motion performance
+
+The full-window Motion Stage embeds the Personas engine inside QBRIQ authentication. It is a browser-side motion and avatar performance workspace, not a separate account service. The following subsystem inventory describes the incorporated engine; live hardware and imported rig compatibility require verification.
+
+- Inputs: webcam, local video, project video and synthetic motion demo; independent body, face and hand tracking, mirror, smoothing, confidence gating, inference rate cap and neutral-face calibration. MediaPipe inference runs in the browser, with GPU preference and CPU fallback. Video transport and slow playback support motion capture from existing footage.
+- Behaviour: live mirror, delayed echo (0–3 seconds), responsive gesture-triggered blends and hold pose. Gesture recognition is heuristic, not emotional inference. Tracking loss can hold or blend toward idle motion.
+- Retargeting: 33 pose landmarks, 21 landmarks per hand, face expression coefficients, independent head yaw/pitch/roll, torso and pelvis rotation, palm orientation, finger flexion/spread and fist correction. Missing or occluded landmarks use confidence-based fallbacks. Imported rigs require compatible bones and facial morph targets for full expression support.
+- Avatar assets: built-in humanoid, GLB/FBX import, rig mapping and diagnostics, texture repair, saved avatar library, embedded actions and action mixing. GLB with embedded textures is preferred. Multi-person tracking supports assigning avatars to tracked subjects; identity continuity is approximate.
+- Stage geometry: orbit/zoom, framing, skeleton diagnostics, root translation, shared floor contact, experimental source-floor calibration and jump estimation, free vertical motion. Grounding is not full foot-lock inverse kinematics.
+- Performance capture: motion recording, pause/resume, replay, saved recording library and transitions between actions. Motion recordings are distinct from original source video and from the main QBRIQ timeline. Rendered stills can be transferred to project media; a complete motion-stage-to-timeline video export is not asserted here.
+- Physics and effects: playground interactions, secondary motion, hair and spring response, reactive waist belt/spikes/hoops, hand particle wand with spark or smoke trails, audio-reactive spectrum, snowfall and Christmas trees. Accessory dimensions, colours and response are adjustable; some effects target the primary avatar only. Particle smoke is not fluid simulation.
+- Interface: floating collapsible inspectors, source preview, camera and tracking diagnostics, avatar controls, recorder, playground and Fun effects. User-specific settings, presets, avatars and recordings use the QBRIQ session. Legacy standalone profiles are not migrated automatically.
+- Speech: microphone and local speech transcription through server-side Whisper are distinct from Muse timeline captions. Browser permissions and external model/CDN availability remain dependencies. The integrated stage does not require a separate watcher or login.
+
+## 08 — Architecture, data protection and administrative operations
+
+- Flask serves the browser application and JSON API; SQLite stores account, project and job records; private filesystem storage holds media. A separate worker performs provider polling and local rendering. Three.js/WebGL powers the stages; FFmpeg handles media normalization and output.
+- Hosted accounts use hashed passwords, authenticated sessions, user-scoped access and encrypted provider keys. The operator controls the encryption key. Local loopback mode is a convenience workspace, not a public authentication boundary. There is no separate administrator role, email verification or self-service password recovery in the documented implementation.
+- Backups must include the database, WAL state, media and persistent encryption/session keys. Code rollback is not a full data restore. Provider-side retention is independent of local deletion. Basic throttling and quotas do not replace production monitoring or abuse controls.
+- The watcher verifies manifest, hashes and syntax; provisions runtime dependencies; executes offline regression tests; installs releases; restarts services; and coordinates GitHub publication and Ubuntu deployment. Hosted deployment uses nginx, Gunicorn, systemd, TLS, versioned releases and health checks. Whisper and CPU PyTorch are provisioned by deployment code.
+- Release notes are mandatory for new releases and recorded in the watcher log. The About inventory describes implemented code, not proof of successful deployment. Operational logs remain host-side; provider calls, real browser tracking and actual Ubuntu operation require environment-specific verification.
+
+## 09 — Documentation and verification boundaries
+
+This inventory is maintained with the codebase. CHANGELOG.md records release changes. README.md provides detailed QBRIQ workflows and limits; motion_stage/README.md preserves the upstream Personas technical history, including historical standalone instructions that do not apply to the integrated authentication or deployment. The automated tests use fixtures and simulated provider responses; their results must not be represented as live service certification.
+
+### Import diagnostics
+Uploads display transfer percentage, elapsed time and server processing stages, with persistent failure messages. Video imports are converted to browser-compatible MP4 and limited to five minutes.

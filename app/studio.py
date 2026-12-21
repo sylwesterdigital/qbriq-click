@@ -66,6 +66,8 @@ def create_app(root=None, public=None):
     )
     if public:
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
+    uploads = {}
+    upload_lock = threading.Lock()
     busy = threading.BoundedSemaphore(2)
     diagnostic_busy = threading.BoundedSemaphore(2)
     limits = defaultdict(deque)
@@ -561,6 +563,14 @@ def create_app(root=None, public=None):
             download_name=re.sub(r"[^A-Za-z0-9 ._-]", "_", item["name"])[:90] + Path(name).suffix,
         )
 
+    @app.get("/api/projects/<pid>/media-progress/<token>")
+    def upload_progress(pid, token):
+        with store.db() as db:
+            project(db, pid)
+        with upload_lock:
+            stage = uploads.get((g.user["id"], pid, token))
+        return {"stage": stage or "Waiting for server to receive upload"}
+
     @app.post("/api/projects/<pid>/media")
     def upload(pid):
         rate("upload", 80, 600)
@@ -569,7 +579,15 @@ def create_app(root=None, public=None):
             ratio = json.loads(row["state"])["ratio"]
             store.require_space(db, g.user["id"])
         check(busy.acquire(blocking=False), "Media processing is busy. Please retry shortly.", 429)
+        token = request.args.get("token", "")
+        key = (g.user["id"], pid, token)
+        def progress(stage):
+            if re.fullmatch(r"[a-f0-9]{32}", token):
+                with upload_lock:
+                    uploads[key] = stage
+            app.logger.info("Media import %s: %s", pid, stage)
         try:
+            progress("Receiving and validating upload")
             file = request.files.get("file")
             check(file and file.filename, "Choose a media file.")
             ext = Path(file.filename).suffix.lower().lstrip(".")
@@ -584,7 +602,8 @@ def create_app(root=None, public=None):
                     f"Empty file or over {media.LIMITS[kind]} MiB.",
                     413,
                 )
-                info = media.ingest(path, kind, store.files, uid(), ratio)
+                info = media.ingest(path, kind, store.files, uid(), ratio, progress=progress)
+            progress("Saving to project library")
             info.update(name=Path(file.filename).stem.strip()[:85] or "Untitled", origin="upload")
             try:
                 with store.db(True) as db:
@@ -597,7 +616,12 @@ def create_app(root=None, public=None):
                 (store.files / (info["id"] + ".thumb.jpg")).unlink(missing_ok=True)
                 raise
             return info, 201
+        except Exception as exc:
+            app.logger.warning("Media import failed: %s", type(exc).__name__)
+            raise
         finally:
+            with upload_lock:
+                uploads.pop(key, None)
             busy.release()
 
     @app.post("/api/projects/<pid>/extract-audio")

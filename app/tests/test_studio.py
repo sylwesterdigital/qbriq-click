@@ -43,12 +43,20 @@ class StudioTests(unittest.TestCase):
         self.assertTrue(response.cache_control.no_store)
         self.assertEqual(self.c.get("/api/health").json["version"], model.VERSION)
 
+    def test_upload_progress_unknown(self):
+        response = self.c.get(self.url + "/media-progress/" + "a" * 32)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Waiting", response.json["stage"])
+
     def test_about_release(self):
         response = self.c.get("/api/about")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json["version"], model.VERSION)
         self.assertIn("## v" + model.VERSION + "\n", response.json["changelog"])
         self.assertIn("3D and motion performance", response.json["about"])
+        self.assertIn("Documentation and verification boundaries", response.json["about"])
+        self.assertIn("Temporal XOR", response.json["about"])
+        self.assertGreater(len(response.json["about"]), 12000)
 
     def test_stage_inherits_account(self):
         first = self.c.get('/stage/api/bootstrap').json

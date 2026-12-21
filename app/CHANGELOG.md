@@ -1,5 +1,15 @@
 # Release history
 
+## v0.2.43
+- Added upload percentage, elapsed time, server-side processing stages and persistent import failure messages.
+- Added authenticated project-scoped import progress polling and server stage logging.
+- Report FFmpeg processing timeouts explicitly; preserve existing media conversion and validation.
+
+## v0.2.42
+- Replaced the brief About summary with a detailed administrative feature inventory covering nine functional and operational areas.
+- Documented individual editing tools, provider constraints, rendering algorithms, motion tracking and accessory subsystems, data protection and verification boundaries.
+- Render About and release history as structured headings and lists instead of raw Markdown.
+
 ## v0.2.41
 - Added comprehensive ABOUT inventory and authenticated in-app About and release history view.
 - Added versioned release notes to the watcher log and mandatory release-note validation for subsequent releases.

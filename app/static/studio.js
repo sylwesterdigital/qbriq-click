@@ -108,6 +108,14 @@ function hide() {
   body.replaceChildren();
   picking = null;
 }
+function renderAbout(source) {
+  return String(source).split(/\n\s*\n/).map(block => block.split("\n").map(line => {
+    const heading = line.match(/^(#{1,3}) (.*)$/);
+    if (heading) { const level = heading[1].length + 1; return `<h${level}>${esc(heading[2])}</h${level}>`; }
+    if (line.startsWith("- ")) return `<div class="aboutBullet">${esc(line.slice(2))}</div>`;
+    return line.trim() ? `<p>${esc(line)}</p>` : "";
+  }).join("")).join("");
+}
 function show(title, html, wide = false) {
   cleanup();
   cleanup = () => {};
@@ -1062,6 +1070,44 @@ function browse(mode) {
   input.value = '';
   input.click();
 }
+function uploadWithProgress(pid, file, note) {
+  return new Promise((resolve, reject) => {
+    const token = uid(), base = '/api/projects/' + pid;
+    const xhr = new XMLHttpRequest(), form = new FormData();
+    form.append('file', file);
+    const start = Date.now();
+    let stage = 'Uploading 0%', sent = false, finished = false, polling = false;
+    const show = () => { note.textContent = file.name + ' — ' + stage + ' · ' + Math.floor((Date.now()-start)/1000) + 's'; };
+    const timer = setInterval(async () => {
+      show();
+      if (!sent || polling || finished) return;
+      polling = true;
+      try {
+        const r = await api(base + '/media-progress/' + token);
+        if (!finished) { stage = r.stage; show(); }
+      } catch (_) { /* upload response remains authoritative */ }
+      finally { polling = false; }
+    }, 1000);
+    const finish = (error, item) => {
+      finished = true; clearInterval(timer);
+      if (error) reject(Error(error)); else resolve(item);
+    };
+    xhr.open('POST', base + '/media?token=' + token);
+    xhr.setRequestHeader('X-Qbriq', 'studio');
+    xhr.timeout = 900000;
+    xhr.upload.onprogress = e => { if (e.lengthComputable) stage = 'Uploading ' + Math.round(e.loaded/e.total*100) + '%'; show(); };
+    xhr.upload.onload = () => { sent = true; stage = 'Waiting for server processing'; show(); };
+    xhr.onload = () => {
+      let data; try { data = JSON.parse(xhr.responseText); } catch (_) {}
+      if (xhr.status >= 200 && xhr.status < 300 && data?.id) finish(null, data);
+      else finish(data?.error || 'Import failed (HTTP ' + xhr.status + '). Check server logs.');
+    };
+    xhr.onerror = () => finish('Network connection lost during import. Check the library before retrying.');
+    xhr.ontimeout = () => finish('Import response timed out. Check the library before retrying.');
+    xhr.onabort = () => finish('Import interrupted.');
+    show(); xhr.send(form);
+  });
+}
 async function uploadFiles(files, mode = null) {
   if (!files.length) return;
   const pid = project.id,
@@ -1073,9 +1119,7 @@ async function uploadFiles(files, mode = null) {
   try {
     for (const f of files) {
       note.textContent = 'Importing ' + f.name + '…';
-      const form = new FormData();
-      form.append('file', f);
-      const item = await api('/api/projects/' + pid + '/media', 'POST', form);
+      const item = await uploadWithProgress(pid, f, note);
       if (pid !== project.id) continue;
       A[item.id] = item;
       project.assets.unshift(item);
@@ -1095,8 +1139,11 @@ async function uploadFiles(files, mode = null) {
     if (ids.length && mode !== 'replace')
       tell(ids.length === 1 ? 'Added ' + A[ids[0]].name : 'Imported ' + ids.length + ' files');
     return ids;
+  } catch (e) {
+    note.textContent = 'Import failed: ' + e.message;
+    throw e;
   } finally {
-    note.hidden = true;
+    if (!note.textContent.startsWith('Import failed:')) note.hidden = true;
     refreshStorage();
   }
 }
@@ -1505,7 +1552,7 @@ Object.assign(handlers, {
   },
   about: async () => {
     const info = await api("/api/about");
-    show("About qbriq.click · v" + info.version, `<pre class="aboutText">${esc(info.about)}</pre><h3>Release history</h3><pre class="aboutText">${esc(info.changelog)}</pre>`, true);
+    show("About qbriq.click · v" + info.version, `<article class="aboutText">${renderAbout(info.about)}</article><h3>Release history</h3><article class="aboutText">${renderAbout(info.changelog)}</article>`, true);
   },
   help: () =>
     show(

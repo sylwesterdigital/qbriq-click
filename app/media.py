@@ -58,6 +58,8 @@ def run(args, timeout=240, cwd=None):
             stderr = stderr.decode("utf-8", "replace")
         if any(message in stderr.lower() for message in ("no space left on device", "disk quota exceeded")):
             raise MediaError("Physical disk or filesystem quota exhausted while processing media.") from exc
+        if isinstance(exc, subprocess.TimeoutExpired):
+            raise MediaError(f"Media processing timed out after {timeout} seconds.") from exc
         raise MediaError(
             "Could not process this media. Check its format, length and file size."
         ) from exc
@@ -148,8 +150,9 @@ def waveform(path):
     return [int(100 * (x / peak) ** 0.64) for x in peaks]
 
 
-def ingest(path, kind, folder, ident, ratio, native=False):
+def ingest(path, kind, folder, ident, ratio, native=False, progress=lambda stage: None):
     """Never serve original untrusted files. Re-encode to browser-friendly formats."""
+    progress("Inspecting media format and duration")
     v, a, d = probe(path)
     if kind == "video" and not v and a:
         kind = "audio"
@@ -165,6 +168,7 @@ def ingest(path, kind, folder, ident, ratio, native=False):
     dest = folder / f"{ident}.{ext}"
     thumb = folder / f"{ident}.thumb.jpg"
     try:
+        progress("Converting media to browser-compatible format")
         if kind == "image":
             ff(
                 *source(path),
@@ -213,10 +217,12 @@ def ingest(path, kind, folder, ident, ratio, native=False):
             else:
                 audio = ["-c:a", "libmp3lame", "-b:a", "256k", "-ar", "48000", "-ac", "2"]
             ff(*source(path), *CLEAN, "-vn", "-map", "0:a:0", "-t", "1200", *audio, dest)
+        progress("Validating converted media")
         video, sound, duration = probe(dest)
         if kind != "image" and duration < 0.08:
             raise MediaError("This recording is empty.")
         if kind != "audio":
+            progress("Generating thumbnail")
             ff(
                 "-i",
                 dest,
@@ -228,6 +234,7 @@ def ingest(path, kind, folder, ident, ratio, native=False):
                 "3",
                 thumb,
             )
+        progress("Generating waveform" if kind == "audio" else "Finalising media")
         return dict(
             id=ident,
             kind=kind,

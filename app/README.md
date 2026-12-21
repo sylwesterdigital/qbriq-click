@@ -1,10 +1,10 @@
-# qbriq.click · v0.2.41
+# qbriq.click · v0.2.43
 
 A single-page music video studio for macOS and Ubuntu. Flask serves the editor and private media. SQLite keeps accounts, edits, prompts, references and render jobs. A separate worker talks to Meta and renders local MP4s with FFmpeg. Frontend libraries, fonts and the sample project ship with the release.
 
-## Updating to v0.2.41
+## Updating to v0.2.43
 
-When the project shows **Saved** and current renders have finished, put the intact `QBRIQ_CLICK_RELEASE_v0.2.41.zip` in `updates/`. The existing watcher picks it up. Refresh Studio after the local service restarts and check the version beside the logo. The watcher updates to v0.1.8. See ABOUT.md and CHANGELOG.md for the feature inventory and release history.
+When the project shows **Saved** and current renders have finished, put the intact `QBRIQ_CLICK_RELEASE_v0.2.43.zip` in `updates/`. The existing watcher picks it up. Refresh Studio after the local service restarts and check the version beside the logo. The watcher updates to v0.1.8. See ABOUT.md and CHANGELOG.md for the feature inventory and release history.
 
 ### Generate captions directly from the timeline
 

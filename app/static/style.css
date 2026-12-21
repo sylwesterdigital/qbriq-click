@@ -2382,4 +2382,8 @@ kbd {
 
 #exportRangeControls label{display:block;margin:10px 0} #exportRangeControls input[type=range]{display:block;width:100%} .exportRangeTrack{position:relative;height:12px;background:#555;border-radius:3px;margin:12px 5px} #exportRangeFill{position:absolute;height:100%;background:#999} .exportRangeTrack i{position:absolute;top:-5px;height:22px;width:3px;background:#fff;transform:translateX(-50%)}
 
-.aboutText { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; line-height: 1.65; }
+.aboutText { overflow-wrap: anywhere; font: inherit; line-height: 1.65; }
+.aboutText h2, .aboutText h3, .aboutText h4 { margin: 1.5em 0 .6em; }
+.aboutText p { margin: .6em 0; }
+.aboutBullet { position: relative; padding-left: 1.2em; margin: .45em 0; }
+.aboutBullet::before { content: "•"; position: absolute; left: 0; }
