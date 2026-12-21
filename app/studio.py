@@ -897,4 +897,19 @@ def create_app(root=None, public=None):
             record(db, pid, "Started test MP4 export" if kind == "export" and state.get("exportRange") else labels[kind], None if kind in storyboard.KINDS or (kind == "export" and state.get("exportRange")) else state)
         return {"id": ident}, 202
 
+    # Mount the original motion engine under an isolated URL and cookie scope.
+    from motion_stage.host import create_app as create_motion_stage
+    from werkzeug.middleware.dispatcher import DispatcherMiddleware
+    from werkzeug.wrappers import Response
+    motion = create_motion_stage({"STAGE_INSTANCE": str(store.root / "motion-stage"),
+        "SESSION_COOKIE_NAME": "qbriq_motion", "SESSION_COOKIE_PATH": "/stage",
+        "SESSION_COOKIE_SECURE": public, "TRUSTED_HOSTS": app.config["TRUSTED_HOSTS"]})
+    def stage_gate(environ, start_response):
+        with app.request_context(environ):
+            with store.db() as db:
+                authorized = db.execute("SELECT 1 FROM users WHERE id=?", (session.get("user"),)).fetchone()
+            if not authorized:
+                return Response("Open 3D Stage from your signed-in QBRIQ workspace.", status=401)(environ, start_response)
+        return motion(environ, start_response)
+    app.wsgi_app = DispatcherMiddleware(app.wsgi_app, {"/stage": stage_gate})
     return app

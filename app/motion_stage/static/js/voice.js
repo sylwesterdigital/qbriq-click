@@ -1,0 +1,34 @@
+const clamp=(v,l=0,h=1)=>Math.max(l,Math.min(h,v));
+export function audioShape(wave,spectrum,sampleRate){
+ let energy=0;for(const x of wave)energy+=x*x;
+ const rms=Math.sqrt(energy/Math.max(1,wave.length));
+ const jaw=clamp((rms-.012)*8);let low=0,high=0;
+ const hz=sampleRate/(2*spectrum.length);
+ for(let i=1;i<spectrum.length;i++){const f=i*hz;if(f>=180&&f<1000)low+=spectrum[i];if(f>=1000&&f<3500)high+=spectrum[i];}
+ return {rms,jaw,round:jaw*clamp((low/(low+high||1)-.12)*1.7)};
+}
+export class VoiceInput{
+ constructor({state=()=>{},caption=()=>{},level=()=>{}}={}){this.state=state;this.caption=caption;this.level=level;this.token=0;this.recToken=0;this.active=false;this.pending=false;this.rec=null;this.wanted=false;this.timer=null;this.shape={jaw:0,round:0};this.lastLevel=0;this.retry=0;this.recognitionMode='off';}
+ async start(supplied=null){if(this.active||this.pending){supplied?.getTracks().forEach(t=>t.stop());return;}const token=++this.token;this.pending=true;this.state('microphone','Requesting microphone…');let ctx,stream=supplied;try{
+  const C=window.AudioContext||window.webkitAudioContext;if(!C||!navigator.mediaDevices?.getUserMedia)throw Error('Microphone requires Web Audio and localhost/HTTPS.');
+  const policy=document.permissionsPolicy||document.featurePolicy;const allowed=policy?.allowsFeature?.('microphone');console.info('[voice] Requesting microphone permission',{secureContext:window.isSecureContext,policyAllowed:allowed,origin:location.origin});if(allowed===false)throw Error('Microphone blocked by document permissions policy. Reload the updated studio.');navigator.permissions?.query({name:'microphone'}).then(p=>console.info('[voice] Permission state',p.state)).catch(e=>console.debug('[voice] Permission query unavailable',e));ctx=new C();this.context=ctx;if(supplied)this.stream=supplied;await ctx.resume();if(token!==this.token){stream?.getTracks().forEach(t=>t.stop());return;}
+  stream=stream||await navigator.mediaDevices.getUserMedia({video:false,audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+  if(token!==this.token){stream.getTracks().forEach(t=>t.stop());return;}
+  this.stream=stream;this.analyser=ctx.createAnalyser();this.analyser.fftSize=1024;this.analyser.smoothingTimeConstant=.65;this.node=ctx.createMediaStreamSource(stream);this.node.connect(this.analyser); // intentionally not connected to speakers
+  this.wave=new Float32Array(this.analyser.fftSize);this.spectrum=new Uint8Array(this.analyser.frequencyBinCount);this.active=true;this.state('microphone','Microphone active');console.info('[voice] Microphone ready',{sampleRate:ctx.sampleRate,tracks:stream.getAudioTracks().length});
+  for(const track of stream.getAudioTracks())track.addEventListener('ended',()=>{if(token===this.token){console.warn('[voice] Microphone disconnected');this.stop();this.state('microphone','Microphone disconnected');}});
+ }catch(e){stream?.getTracks().forEach(t=>t.stop());if(token===this.token){console.error('[voice] Microphone startup failed',e);this.stop();this.state('microphone',`${e.name||'Error'}: ${e.message||e}${e.name==='NotAllowedError'?' · Check browser site permissions and macOS Privacy & Security → Microphone.':''}`);}}finally{if(token===this.token)this.pending=false;}}
+ sample(t){if(!this.active)return {active:false,jaw:0,round:0};this.analyser.getFloatTimeDomainData(this.wave);this.analyser.getByteFrequencyData(this.spectrum);const next=audioShape(this.wave,this.spectrum,this.context.sampleRate);for(const k of ['jaw','round'])this.shape[k]+=(next[k]-this.shape[k])*(next[k]>this.shape[k] ? .5 : .20);if(t-this.lastLevel>100){this.lastLevel=t;this.level(next.rms,this.shape.jaw);}return {active:true,...this.shape};}
+ startCaptions(lang,localOnly){this.stopCaptions();const R=window.SpeechRecognition||window.webkitSpeechRecognition;if(!R){this.state('captions','Speech recognition unavailable in this browser');console.warn('[speech] SpeechRecognition API unavailable');return;}const token=++this.recToken;let rec;try{rec=new R();if(localOnly&&!('processLocally' in rec))throw Error('On-device speech recognition is unavailable. Enable browser service explicitly or use another browser.');if('processLocally' in rec)rec.processLocally=localOnly;rec.lang=lang;rec.interimResults=true;rec.continuous=true;rec.maxAlternatives=1;this.rec=rec;this.wanted=true;this.retry=0;this.recognitionMode=localOnly?'on-device':'browser service';this.state('captions','Starting recognition…');console.info('[speech] Recognition requested',{lang,mode:this.recognitionMode});
+ const current=()=>token===this.recToken&&this.wanted;
+ rec.onstart=()=>{if(current()){this.state('captions','Listening · '+this.recognitionMode);console.info('[speech] Recognition started');}};
+ rec.onaudiostart=()=>{if(current())console.info('[speech] Recognition audio started');};
+ rec.onspeechstart=()=>{if(current())this.state('captions','Speech detected');};
+ rec.onresult=e=>{if(!current())return;this.retry=0;let final='',interim='';for(let i=e.resultIndex;i<e.results.length;i++){const result=e.results[i],text=result[0]?.transcript||'';if(result.isFinal)final+=text;else interim+=text;}this.caption({final:final.trim(),interim:interim.trim()});if(final)console.info('[speech] Final result received',{characters:final.length});};
+ rec.onerror=e=>{if(!current())return;console.warn('[speech] Recognition error',{error:e.error,message:e.message});this.state('captions','Recognition: '+e.error);if(e.error!=='no-speech'){this.stopCaptions(false);this.state('captions','Recognition failed: '+e.error+' · retry manually');}};
+ rec.onend=()=>{if(!current())return;if(++this.retry>3){this.stopCaptions(false);this.state('captions','Recognition stopped · restart manually');console.warn('[speech] Restart limit reached');return;}this.state('captions','Recognition restarting…');this.timer=setTimeout(()=>{if(current())try{rec.start();}catch(e){console.error('[speech] Restart failed',e);this.stopCaptions(false);this.state('captions','Restart failed: '+e.message);}},750*this.retry);};
+ rec.start();
+ }catch(e){console.error('[speech] Startup failed',e);this.stopCaptions(false);this.state('captions',e.message||String(e));}}
+ stopCaptions(clear=true){this.localSpeech?.stop();++this.recToken;this.wanted=false;clearTimeout(this.timer);if(this.rec){this.rec.onend=null;try{this.rec.abort();}catch{}this.rec=null;console.info('[speech] Recognition stopped');}if(clear)this.caption({clear:true});this.state('captions','Captions off');}
+ stop(){++this.token;this.pending=false;this.active=false;this.stopCaptions();this.stream?.getTracks().forEach(t=>t.stop());this.stream=null;this.node?.disconnect();this.node=null;this.context?.close().catch(()=>{});this.context=null;this.shape={jaw:0,round:0};this.level(0,0);this.state('microphone','Microphone off');console.info('[voice] Microphone stopped');}
+}

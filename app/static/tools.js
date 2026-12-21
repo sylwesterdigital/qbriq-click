@@ -228,7 +228,7 @@ function capture() {
     };
   }
 }
-async function stage() {
+async function primitiveStage() {
   stop();
   show('3D Stage', `<div class="stageEditor" id="stageEditor">
     <div class="stageTools"><label>Add <select id="stageShape"><option>Cube</option><option>Sphere</option><option>Cylinder</option><option>Cone</option><option>Torus</option><option>Plane</option><option>Icosahedron</option></select></label><button id="stageAdd" class="outline">Add primitive</button><button id="stageImport" class="outline">Import GLB</button><input type="file" id="stageFile" accept=".glb,model/gltf-binary" hidden><label>Objects <select id="stageObjects"></select></label><button id="stageDelete" class="outline">Delete</button></div>
@@ -303,4 +303,9 @@ async function stage() {
   function frame(t){raf=requestAnimationFrame(frame);const weather=$('#stageWeather').value;particles.visible=weather!=='None'&&weather!=='Mist';scene.fog=weather==='Mist'?new T.FogExp2(scene.background,.085):null;if(particles.visible){const attr=dustGeo.getAttribute('position');const speed=weather==='Rain'?.12:weather==='Snow'?.014:.003;for(let i=0;i<attr.count;i++){let y=attr.getY(i)-speed;if(y< -3)y=7;attr.setY(i,y)}attr.needsUpdate=true;particles.material.size=weather==='Rain'?.025:weather==='Snow'?.09:.035}renderer.render(scene,camera)}raf=requestAnimationFrame(frame);
   cleanup=()=>{cancelAnimationFrame(raf);observer.disconnect();if(document.fullscreenElement===editor)document.exitFullscreen().catch(()=>{});clear();axisMeshes.forEach(m=>{m.geometry.dispose();m.material.dispose()});dustGeo.dispose();particles.material.dispose();renderer.dispose();renderer.forceContextLoss()};
 }
-Object.assign(handlers, { draw, capture, stage });
+async function stage() {
+  stop(); await flush();
+  sessionStorage.setItem('qbriq.motionStage', JSON.stringify({project:project.id,videos:project.assets.filter(a=>a.kind==='video').map(a=>({id:a.id,name:a.name}))}));
+  location.assign('/stage/');
+}
+Object.assign(handlers, { draw, capture, stage, primitiveStage });
