@@ -83,8 +83,10 @@ This inventory is maintained with the codebase. CHANGELOG.md records release cha
 Uploads display transfer percentage, elapsed time and server processing stages, with persistent failure messages. Video imports are converted to browser-compatible MP4 and limited to five minutes.
 
 ## Existing artwork discovery
-Storyboard Find Artwork searches Wikimedia Commons and Art Institute of Chicago using manual keywords or optional token-billed Muse Spark keyword planning. Results are filtered to public domain, CC0 and supported CC BY licences; previews and source links support manual rights and watermark review. Imported images retain attribution metadata and can be appended or assigned to timed caption groups. External availability and third-party rights are not guaranteed.
+Storyboard Find Artwork searches Wikimedia Commons and Art Institute of Chicago using manual keywords or automatic free scene searches. Results are filtered to public domain, CC0 and supported CC BY licences; previews and source links support manual rights and watermark review. Imported images retain attribution metadata and can be appended or assigned to timed caption groups. External availability and third-party rights are not guaranteed.
 
 Deployment diagnostics stream regression and dependency output to the watcher log, with elapsed-time heartbeats during silent operations. Ubuntu environments remain isolated per release.
 
-Artwork discovery also searches the Metropolitan Museum of Art, isolates repository failures and supports a limited offline Polish visual keyword vocabulary; optional Muse Spark handles broader multilingual interpretation.
+Artwork discovery also searches the Metropolitan Museum of Art, isolates repository failures and supports a limited offline Polish visual keyword vocabulary; no paid LLM is used.
+
+Automatic artwork mode searches and imports candidates for all caption groups sequentially, with progress, stop control and review before applying. Keyword extraction is offline and limited; failed scenes can be filled manually.

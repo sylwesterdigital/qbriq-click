@@ -378,20 +378,57 @@ Object.assign(handlers,{
 function artworkPanel(d) {
   const pid=project.id, groups=[], chosen=new Map();
   for(let i=0;i<d.captions.length;i+=d.group)groups.push(d.captions.slice(i,i+d.group).map(c=>c.text).join(' '));
-  show('Find artwork',`<div class="stack"><p>Search existing images from Wikimedia Commons, the Art Institute of Chicago and the Metropolitan Museum of Art. Review rights and visible watermarks before importing.</p><label>Scene<select id="artScene"><option value="-1">Custom search</option>${groups.map((g,i)=>`<option value="${i}">${i+1} · ${esc(g.slice(0,100))}</option>`).join('')}</select></label><label>Keywords / visual description<input id="artQuery" maxlength="500"></label><label><input type="checkbox" id="artLLM" ${me.hasKey?'':'disabled'}> Muse Spark translates lyrics into visual keywords (token-billed; sends description to Meta)</label><div class="actions"><button id="artBack" class="outline">Back to storyboard</button><button id="artSearch" class="primary">Search artwork</button></div><p id="artStatus" role="status"></p><div id="artResults" class="storyResultGrid"></div><button id="artApply" class="primary" disabled>Apply selected scene sequence</button></div>`,true);
+  show('Find artwork',`<div class="stack"><p>Search existing images from Wikimedia Commons, the Art Institute of Chicago and the Metropolitan Museum of Art. Review rights and visible watermarks before importing.</p><label>Scene<select id="artScene"><option value="-1">Custom search</option>${groups.map((g,i)=>`<option value="${i}">${i+1} · ${esc(g.slice(0,100))}</option>`).join('')}</select></label><label>Keywords / visual description<input id="artQuery" maxlength="500"></label><p>Free repository search · no AI tokens or API keys.</p><button id="artAuto" class="primary" ${groups.length?'':'disabled'}>Find and import artwork for all scenes</button><button id="artCancel" class="outline" disabled>Stop automatic search</button><div class="actions"><button id="artBack" class="outline">Back to storyboard</button><button id="artSearch" class="primary">Search artwork</button></div><p id="artStatus" role="status"></p><div id="artResults" class="storyResultGrid"></div><button id="artApply" class="primary" disabled>Apply selected scene sequence</button></div>`,true);
   const apply=$('#artApply');
   apply.onclick=()=>{if(project.id!==pid||!storyboardSourceMatches(d.source))return tell('Soundtrack changed.');if(chosen.size!==groups.length)return;hide();stop();edit('Placed licensed artwork storyboard',()=>{S.shots=groups.map((_,i)=>{const start=i?d.captions[i*d.group].start:0,end=d.captions[(i+1)*d.group]?.start??storyboardLength(d.source);return {id:chosen.get(i),start:0,duration:Math.round((end-start)*1000)/1000};});lane='video';selected=0;pos=0;multiClips.clear();selectionAnchor=-1;});};
   const scene=$('#artScene'), query=$('#artQuery'), status=$('#artStatus'), results=$('#artResults'), search=$('#artSearch');
   scene.onchange=()=>{query.value=(groups[+scene.value]||'').slice(0,500);};
   if(groups.length){scene.value='0';scene.onchange();}
   $('#artBack').onclick=()=>storyboardPanel().catch(report);
+  const auto=$('#artAuto'), cancel=$('#artCancel');
+  let cancelled=false;
+  cancel.onclick=()=>{cancelled=true;status.textContent='Stopping after current request…';};
+  auto.onclick=async()=>{
+    cancelled=false;auto.disabled=true;search.disabled=true;apply.disabled=true;cancel.disabled=false;scene.disabled=true;query.disabled=true;
+    const used=new Set(), failures=[];results.replaceChildren();
+    const active=()=>!cancelled&&results.isConnected&&project.id===pid;
+    try{
+      for(let i=0;i<groups.length&&active();i++){
+        if(chosen.has(i))continue;
+        status.textContent=`Scene ${i+1}/${groups.length} · searching free repositories…`;
+        try{
+          const r=await api('/api/projects/'+pid+'/artwork/search','POST',{query:groups[i].slice(0,500),llm:false});
+          if(!active())break;
+          const ranked=r.items.filter(item=>!used.has(item.image));
+          let asset=null, selectedItem=null;
+          for(const item of ranked.slice(0,3)){
+            if(!active())break;
+            status.textContent=`Scene ${i+1}/${groups.length} · downloading ${item.title}…`;
+            try{asset=await api('/api/projects/'+pid+'/artwork/import','POST',{token:item.token});selectedItem=item;break;}catch(e){status.textContent=e.message;}
+          }
+          if(project.id!==pid)break;
+          if(!asset){failures.push(`${i+1}: ${r.errors.join(', ')||'no downloadable match'}`);continue;}
+          A[asset.id]=asset;project.assets.unshift(asset);mediaBin();refreshStorage();
+          chosen.set(i,asset.id);used.add(selectedItem.image);
+          if(!results.isConnected)break;
+          const card=document.createElement('article'),img=document.createElement('img'),label=document.createElement('p');
+          img.src=selectedItem.image;img.loading='lazy';img.referrerPolicy='no-referrer';img.alt=selectedItem.title;
+          label.textContent=`Scene ${i+1} · ${selectedItem.title} · ${selectedItem.license} · ${selectedItem.repository}`;
+          card.append(img,label);results.append(card);
+        }catch(e){failures.push(`${i+1}: ${e.message}`);}
+      }
+    }finally{
+      auto.disabled=false;search.disabled=false;cancel.disabled=true;scene.disabled=false;query.disabled=false;apply.disabled=chosen.size!==groups.length;
+      status.textContent=`${chosen.size}/${groups.length} scenes selected${cancelled?' · stopped':''}${failures.length?' · '+failures.join('; '):''}. Review images before applying.`;
+    }
+  };
   search.onclick=async()=>{
     search.disabled=true;results.replaceChildren();status.textContent='Searching repositories…';
     try{
       const sceneIndex=+scene.value;
-      const r=await api('/api/projects/'+pid+'/artwork/search','POST',{query:query.value,llm:$('#artLLM').checked});
+      const r=await api('/api/projects/'+pid+'/artwork/search','POST',{query:query.value,llm:false});
       if(!results.isConnected||project.id!==pid)return;
-      status.textContent=`${r.items.length} results · ${r.query}${!r.items.length?' · Try a concrete English visual keyword or enable Muse Spark.':''}${r.errors.length?' · Source errors: '+r.errors.join(', '):''}`;
+      status.textContent=`${r.items.length} results · ${r.query}${!r.items.length?' · Try a concrete English visual keyword.':''}${r.errors.length?' · Source errors: '+r.errors.join(', '):''}`;
       for(const item of r.items){
         const card=document.createElement('article'), img=document.createElement('img'), text=document.createElement('p'), link=document.createElement('a'), button=document.createElement('button');
         img.src=item.image;img.loading='lazy';img.referrerPolicy='no-referrer';img.alt=item.title;

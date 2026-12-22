@@ -1,5 +1,10 @@
 # Release history
 
+## v0.2.48
+- Remove paid Muse Spark calls from artwork discovery, including legacy requests.
+- Add automatic all-scene search and import, title relevance ranking, progress and stop control.
+- Preserve manual selection, licensing metadata and explicit timeline application.
+
 ## v0.2.47
 - Add Metropolitan Museum public-domain artwork search and isolate concurrent repository failures.
 - Extract supported Polish visual keywords offline and clarify optional Muse Spark translation.

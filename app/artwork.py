@@ -7,7 +7,7 @@ from urllib.parse import urlparse
 import requests
 from model import Problem
 
-HEADERS={'User-Agent':'qbriq.click/0.2.47 (https://qbriq.click)'}
+HEADERS={'User-Agent':'qbriq.click/0.2.48 (https://qbriq.click)'}
 HOSTS={'upload.wikimedia.org','www.artic.edu','images.metmuseum.org'}
 
 def allowed(url):
@@ -74,6 +74,8 @@ def search(q):
         for items,error in pool.map(run,(('commons',commons),('chicago',chicago),('met',met))):
             results.extend(items)
             if error: errors.append(error)
+    terms=set(re.findall(r"[^\W_]+",q.lower()))
+    results.sort(key=lambda item: len(terms & set(re.findall(r"[^\W_]+",item.get("title", "").lower()))),reverse=True)
     return results,errors
 
 def download(item,path):
