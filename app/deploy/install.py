@@ -554,23 +554,50 @@ def verify(stage, ver):
         )
 
 
-def prepare_release(stage, ver):
-    dest = REL / ("v" + ver)
-    digest = hashlib.sha256((stage / "manifest.json").read_bytes()).hexdigest()
-    marker = dest / ".manifest-hash"
-    if dest.exists():
-        require(
-            marker.is_file() and marker.read_text() == digest,
-            "Existing version differs or is incomplete. Inspect " + str(dest),
-        )
-        run(dest / ".venv/bin/whisper", "--help", timeout=90)
-        return dest
-    shutil.copytree(stage / "app", dest)
+def runtime_healthy(env, requirements):
+    """Verify exact application pins, CPU speech runtime and dependency consistency."""
+    if not (env / "bin/python").is_file() or not (env / "bin/whisper").is_file():
+        return False
+    probe = """import importlib.metadata as m, sys
+for line in sys.argv[1].splitlines():
+    name, version = line.split('==', 1)
+    assert m.version(name) == version
+assert m.version('openai-whisper') == '20250625'
+import flask, cryptography, requests, gunicorn, torch, whisper
+assert torch.version.cuda is None
+"""
     try:
-        for p in [dest, *dest.rglob("*")]:
-            p.chmod(0o755 if p.is_dir() or p.suffix == ".sh" else 0o644)
-        env = dest / ".venv"
-        progress("Creating isolated Python environment for " + dest.name)
+        return all(not run(*cmd, check=False, timeout=90).returncode for cmd in (
+            (env / "bin/python", "-c", probe, requirements.read_text()),
+            (env / "bin/python", "-m", "pip", "check"),
+            (env / "bin/whisper", "--help"),
+        ))
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def select_runtime(requirements):
+    # Reuse the actual environment, not a chain of release symlinks. Never
+    # mutate an environment used by a running or rollback release.
+    root = BASE / "runtimes"
+    root.mkdir(mode=0o755, exist_ok=True)
+    require(not root.is_symlink(), "Invalid runtime directory")
+    candidates = []
+    if LIVE.is_symlink():
+        candidates.append((release_target(LIVE.resolve()) / ".venv").resolve())
+    candidates.extend(sorted(root.iterdir()))
+    for env in dict.fromkeys(candidates):
+        if env.is_symlink() or not env.is_dir():
+            continue
+        if not (env.parent == root.resolve() or (env.name == ".venv" and env.parent.parent == REL.resolve())):
+            continue
+        progress("Checking existing Python runtime: " + str(env))
+        if runtime_healthy(env, requirements):
+            progress("Runtime verified; dependency installation skipped", "OK")
+            return env
+    env = root / ("python-" + str(time.time_ns()))
+    try:
+        progress("Creating isolated Python environment for " + env.name)
         run_live("python3", "-m", "venv", env)
         py = env / "bin/python"
         progress("Installing QBRIQ Python requirements into isolated virtualenv")
@@ -581,7 +608,7 @@ def prepare_release(stage, ver):
             "install",
             "--disable-pip-version-check", "--progress-bar", "off",
             "-r",
-            dest / "requirements.txt",
+            requirements,
             timeout=400,
         )
         progress("Installing CPU Whisper speech recognition")
@@ -589,7 +616,32 @@ def prepare_release(stage, ver):
             "--index-url", "https://download.pytorch.org/whl/cpu", "torch", timeout=450)
         run_live(py, "-m", "pip", "install", "--disable-pip-version-check", "--progress-bar", "off",
             "openai-whisper==20250625", timeout=450)
-        run(env / "bin/whisper", "--help", timeout=90)
+        require(runtime_healthy(env, requirements), "New Python runtime failed verification")
+        return env
+    except Exception:
+        if env.exists():
+            shutil.rmtree(env)
+        raise
+
+
+def prepare_release(stage, ver):
+    dest = REL / ("v" + ver)
+    digest = hashlib.sha256((stage / "manifest.json").read_bytes()).hexdigest()
+    marker = dest / ".manifest-hash"
+    if dest.exists():
+        require(
+            marker.is_file() and marker.read_text() == digest,
+            "Existing version differs or is incomplete. Inspect " + str(dest),
+        )
+        require(runtime_healthy(dest / ".venv", dest / "requirements.txt"), "Existing release runtime failed verification")
+        return dest
+    shutil.copytree(stage / "app", dest)
+    try:
+        for p in [dest, *dest.rglob("*")]:
+            p.chmod(0o755 if p.is_dir() or p.suffix == ".sh" else 0o644)
+        env = select_runtime(dest / "requirements.txt")
+        (dest / ".venv").symlink_to(env, target_is_directory=True)
+        py = env / "bin/python"
         progress("Running deployment regression tests as QBRIQ service account")
         account = pwd.getpwnam(APP)
         run_live(

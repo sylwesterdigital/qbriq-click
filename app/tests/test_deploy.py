@@ -11,6 +11,26 @@ from deploy import install
 
 
 class DeployTests(unittest.TestCase):
+    def test_reuses_active_runtime_without_installing(self):
+        old = install.REL / "v0.2.48"
+        env = old / ".venv"
+        env.mkdir(parents=True, exist_ok=True)
+        install.LIVE.symlink_to(old)
+        with patch.object(install, "runtime_healthy", return_value=True), patch.object(install, "run_live") as command:
+            self.assertEqual(install.select_runtime(old / "requirements.txt"), env)
+            command.assert_not_called()
+
+    def test_incompatible_runtime_provisions_separate_environment(self):
+        old = install.REL / "v0.2.48"
+        env = old / ".venv"
+        env.mkdir(parents=True, exist_ok=True)
+        install.LIVE.symlink_to(old)
+        with patch.object(install, "runtime_healthy", side_effect=[False, True]), patch.object(install, "run_live") as command:
+            new = install.select_runtime(old / "requirements.txt")
+            self.assertEqual(new.parent, install.BASE / "runtimes")
+            self.assertEqual(command.call_count, 4)
+            self.assertTrue(env.is_dir())
+
     def test_whisper_service_environment(self):
         service = install.unit(False)
         self.assertIn(f"Environment=PERSONAS_WHISPER_BIN={install.LIVE}/.venv/bin/whisper", service)

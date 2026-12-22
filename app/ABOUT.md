@@ -85,7 +85,7 @@ Uploads display transfer percentage, elapsed time and server processing stages, 
 ## Existing artwork discovery
 Storyboard Find Artwork searches Wikimedia Commons and Art Institute of Chicago using manual keywords or automatic free scene searches. Results are filtered to public domain, CC0 and supported CC BY licences; previews and source links support manual rights and watermark review. Imported images retain attribution metadata and can be appended or assigned to timed caption groups. External availability and third-party rights are not guaranteed.
 
-Deployment diagnostics stream regression and dependency output to the watcher log, with elapsed-time heartbeats during silent operations. Ubuntu environments remain isolated per release.
+Deployment diagnostics stream regression and dependency output to the watcher log, with elapsed-time heartbeats during silent operations. Ubuntu releases reuse verified compatible Python environments; incompatible runtimes are provisioned separately to preserve rollback.
 
 Artwork discovery also searches the Metropolitan Museum of Art, isolates repository failures and supports a limited offline Polish visual keyword vocabulary; no paid LLM is used.
 

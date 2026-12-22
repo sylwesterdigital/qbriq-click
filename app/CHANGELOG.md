@@ -1,5 +1,10 @@
 # Release history
 
+## v0.2.49
+- Reuse verified Ubuntu Python environments across releases, including existing Whisper and CPU PyTorch.
+- Provision a separate runtime only when dependency checks fail; preserve rollback environments and full regression checks.
+- Log runtime verification and skipped installations; add deployment regression tests.
+
 ## v0.2.48
 - Remove paid Muse Spark calls from artwork discovery, including legacy requests.
 - Add automatic all-scene search and import, title relevance ranking, progress and stop control.

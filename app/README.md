@@ -247,3 +247,6 @@ Open Storyboard → Find existing licensed artwork. Select a caption group or cu
 Artwork discovery also searches the Metropolitan Museum of Art, isolates repository failures and supports a limited offline Polish visual keyword vocabulary; no paid LLM is used.
 
 Automatic artwork mode searches and imports candidates for all caption groups sequentially, with progress, stop control and review before applying. Keyword extraction is offline and limited; failed scenes can be filled manually.
+
+### Ubuntu runtime reuse
+Deployment verifies pinned dependencies, CPU Whisper, imports and pip consistency before reusing an existing runtime. A separate environment is provisioned only if no compatible runtime is available. Existing runtime directories must be retained for rollback.
