@@ -18,7 +18,7 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.middleware.proxy_fix import ProxyFix
 import media
 import storyboard
-import artwork
+import artwork as artwork_repository
 import provider_checks
 from cryptography.fernet import InvalidToken
 from model import (
@@ -582,7 +582,7 @@ def create_app(root=None, public=None):
             except (KeyError, IndexError, TypeError, AttributeError):
                 raise Problem("Muse Spark returned invalid keywords. Try manual search.")
             check(q, "Muse Spark returned empty keywords. Try manual search.")
-        results, errors = artwork.search(q)
+        results, errors = artwork_repository.search(q)
         # Signed result tokens prevent clients from forging licences or download URLs.
         from itsdangerous import URLSafeTimedSerializer
         signer = URLSafeTimedSerializer(store.cookie, salt="artwork-v1")
@@ -608,7 +608,7 @@ def create_app(root=None, public=None):
             store.require_disk(20*1024**2)
             with tempfile.TemporaryDirectory(dir=store.root) as tmp:
                 path=Path(tmp)/"artwork.jpg"
-                artwork.download(item,path)
+                artwork_repository.download(item,path)
                 info=media.ingest(path,"image",store.files,uid(),ratio)
             info.update(name=item["title"][:85] or "Artwork",origin="artwork",attribution=item)
             try:

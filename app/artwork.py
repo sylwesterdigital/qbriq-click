@@ -1,11 +1,12 @@
 """Licensed artwork discovery. Only fixed repository hosts may be downloaded."""
+import logging
 import html
 import re
 from urllib.parse import urlparse
 import requests
 from model import Problem
 
-HEADERS={'User-Agent':'qbriq.click/0.2.44 (https://qbriq.click)'}
+HEADERS={'User-Agent':'qbriq.click/0.2.45 (https://qbriq.click)'}
 HOSTS={'upload.wikimedia.org','www.artic.edu'}
 
 def allowed(url):
@@ -43,7 +44,10 @@ def search(q):
     results=[]; errors=[]
     for fn in (commons,chicago):
         try: results.extend(fn(q))
-        except (requests.RequestException,ValueError,KeyError,TypeError,IndexError) as e: errors.append(fn.__name__+': '+type(e).__name__)
+        except (requests.RequestException,ValueError,KeyError,TypeError,IndexError,AttributeError) as e:
+            logging.getLogger(__name__).warning("Artwork source %s failed: %s", fn.__name__, type(e).__name__)
+            status = getattr(getattr(e, "response", None), "status_code", None)
+            errors.append(fn.__name__ + ": " + (f"HTTP {status}" if status else type(e).__name__))
     return results,errors
 
 def download(item,path):

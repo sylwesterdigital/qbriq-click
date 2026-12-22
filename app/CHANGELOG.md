@@ -1,5 +1,10 @@
 # Release history
 
+## v0.2.45
+- Fixed artwork search and import HTTP 500 caused by a route function shadowing the repository module.
+- Added endpoint regression coverage for manual search, signed results and download dispatch.
+- Log repository failures and expose upstream HTTP status when available.
+
 ## v0.2.44
 - Added storyboard artwork discovery from Wikimedia Commons and Art Institute of Chicago, with optional Muse Spark keyword planning.
 - Added licensed image previews, signed project-scoped imports, persistent attribution and scene selection for timed picture sequences.

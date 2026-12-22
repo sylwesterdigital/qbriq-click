@@ -35,6 +35,19 @@ class StudioTests(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
+    def test_artwork_search_route_and_signed_import(self):
+        item = dict(title="Art", creator="Artist", license="CC0", license_url="https://creativecommons.org/publicdomain/zero/1.0/", source="https://www.artic.edu/artworks/1", image="https://www.artic.edu/a.jpg", repository="Art Institute of Chicago")
+        with patch("artwork.search", return_value=([item.copy()], [])) as search:
+            response = self.c.post(self.url + "/artwork/search", json={"query":"Dlaczego?", "llm":False})
+            self.assertEqual(response.status_code, 200)
+            search.assert_called_once_with("Dlaczego?")
+        token = response.json["items"][0]["token"]
+        with patch("artwork.download", side_effect=model.Problem("Test download reached")) as download:
+            response = self.c.post(self.url + "/artwork/import", json={"token":token})
+            self.assertEqual(response.status_code, 400)
+            self.assertEqual(response.json["error"], "Test download reached")
+            download.assert_called_once()
+
     def test_version_badge_matches_backend(self):
         response = self.c.get("/")
         self.assertEqual(response.status_code, 200)
