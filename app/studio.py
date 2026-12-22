@@ -588,12 +588,22 @@ def create_app(root=None, public=None):
         with store.db() as db:
             row=project(db,pid)
             ratio=json.loads(row["state"])["ratio"]
-            store.require_space(db,g.user["id"])
         try:
             owner, target, item = URLSafeTimedSerializer(store.cookie,salt="artwork-v1").loads(data().get("token",""),max_age=3600)
         except (BadData,TypeError,ValueError):
             raise Problem("Search result expired. Search again.")
         check(owner==g.user["id"] and target==pid,"Artwork unavailable.",403)
+        def existing(db):
+            for row in db.execute("SELECT info FROM media WHERE project=? ORDER BY rowid", (pid,)):
+                info=json.loads(row["info"])
+                attribution=info.get("attribution") or {}
+                if info.get("origin")=="artwork" and artwork_repository.same_artwork(attribution,item) and (store.files/info["file"]).is_file():
+                    return info
+        with store.db() as db:
+            project(db,pid)
+            found=existing(db)
+            if found: return found,200
+            store.require_space(db,g.user["id"])
         check(busy.acquire(blocking=False),"Media processing is busy.",429)
         try:
             store.require_disk(20*1024**2)
@@ -605,6 +615,11 @@ def create_app(root=None, public=None):
             try:
                 with store.db(True) as db:
                     project(db,pid)
+                    found=existing(db)
+                    if found:
+                        (store.files/info["file"]).unlink(missing_ok=True)
+                        (store.files/(info["id"]+".thumb.jpg")).unlink(missing_ok=True)
+                        return found,200
                     store.require_space(db,g.user["id"],info["size"])
                     media_add(db,pid,info)
                     record(db,pid,"Imported licensed artwork")

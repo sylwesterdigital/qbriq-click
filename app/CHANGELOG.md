@@ -1,5 +1,19 @@
 # Release history
 
+## v0.2.52
+- Reuse existing artwork media by repository record or image URL, including a transactional duplicate check.
+- Avoid duplicate automatic scene selections and duplicate media cards; preserve existing records.
+- Add artwork identity and repeat-import regression coverage.
+
+## v0.2.51
+- Enable partial artwork placement at original scene timestamps, preserving unmatched existing footage and soundtrack.
+- Fill uncovered gaps before selected scenes with a black placeholder; allow retry and removal of automatic selections.
+
+## v0.2.50
+- Reject unrelated automatic artwork matches; show active scene and preserve automatic selections across retries.
+- Add repository cooldowns, deduplicated diagnostics, expanded offline Polish vocabulary and explicit-public-domain Library of Congress search.
+- Add relevance and cooldown regression coverage.
+
 ## v0.2.49
 - Reuse verified Ubuntu Python environments across releases, including existing Whisper and CPU PyTorch.
 - Provision a separate runtime only when dependency checks fail; preserve rollback environments and full regression checks.

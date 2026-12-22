@@ -1,5 +1,7 @@
 """Licensed artwork discovery. Only fixed repository hosts may be downloaded."""
 import logging
+import time
+import threading
 from concurrent.futures import ThreadPoolExecutor
 import html
 import re
@@ -7,8 +9,8 @@ from urllib.parse import urlparse
 import requests
 from model import Problem
 
-HEADERS={'User-Agent':'qbriq.click/0.2.48 (https://qbriq.click)'}
-HOSTS={'upload.wikimedia.org','www.artic.edu','images.metmuseum.org'}
+HEADERS={'User-Agent':'qbriq.click/0.2.50 (https://qbriq.click)'}
+HOSTS={'upload.wikimedia.org','www.artic.edu','images.metmuseum.org','cdn.loc.gov','tile.loc.gov','images.nypl.org'}
 
 def allowed(url):
     p=urlparse(url)
@@ -32,7 +34,7 @@ def commons(q):
         if not allowed(i.get('thumburl','')) or i.get('mime') not in ('image/jpeg','image/png','image/webp'): continue
         if 'watermark' in (p['title']+' '+val('ImageDescription')).lower(): continue
         if lic.startswith('CC BY') and (not val('Artist') or not link.startswith('https://creativecommons.org/licenses/by/')): continue
-        yield dict(title=clean(p['title'].removeprefix('File:')),creator=clean(val('Artist')),license=lic,license_url=link,source=i['descriptionurl'],image=i['thumburl'],repository='Wikimedia Commons')
+        yield dict(title=clean(p['title'].removeprefix('File:')),creator=clean(val('Artist')),description=clean(val('ImageDescription')),license=lic,license_url=link,source=i['descriptionurl'],image=i['thumburl'],repository='Wikimedia Commons')
 
 def chicago(q):
     obj=get('https://api.artic.edu/api/v1/artworks/search',{'q':q,'fields':'id,title,artist_display,image_id,is_public_domain','limit':12})
@@ -44,7 +46,7 @@ def chicago(q):
 def keywords(q):
     # Conservative offline vocabulary; other languages can use optional Muse Spark.
     words=re.findall(r"[^\W_]+",q.lower())
-    translations={'nóż':'knife','noża':'knife','noże':'knives','ostrze':'blade','krew':'blood','miłość':'love','noc':'night','morze':'sea','las':'forest','ogień':'fire','deszcz':'rain','samotność':'solitude','śmierć':'death'}
+    translations={'nóż':'knife','noża':'knife','noże':'knives','ostrze':'blade','krew':'blood','miłość':'love','noc':'night','morze':'sea','las':'forest','ogień':'fire','deszcz':'rain','samotność':'solitude','śmierć':'death','miasta':'city','miasto':'city','ulica':'street','ulicy':'street','światło':'light','ciemność':'darkness','cień':'shadow','twarz':'face','ręce':'hands','ręka':'hand','serce':'heart','dom':'house','okno':'window','drzwi':'door','woda':'water','wiatr':'wind','niebo':'sky','słońce':'sun','księżyc':'moon','droga':'road','sen':'dream','oczy':'eyes','płomień':'flame','łzy':'tears','kamień':'stone','lustro':'mirror','ptak':'bird','pociąg':'train','człowiek':'person','kobieta':'woman','mężczyzna':'man'}
     translated=[translations[w] for w in words if w in translations]
     return ' '.join(dict.fromkeys(translated)) if translated else q.strip()
 
@@ -57,25 +59,53 @@ def met(q):
         if p.get('isPublicDomain') is not True or not allowed(image): continue
         yield dict(title=clean(p.get('title')),creator=clean(p.get('artistDisplayName')),license='CC0',license_url='https://creativecommons.org/publicdomain/zero/1.0/',source='https://www.metmuseum.org/art/collection/search/'+str(int(ident)),image=image,repository='Metropolitan Museum of Art')
 
+# Cooldowns are per worker; a blocked source must not be hammered per scene.
+_cooldown = {}
+_lock = threading.Lock()
+
+def loc(q):
+    obj=get('https://www.loc.gov/photos/',{'q':q,'fo':'json','c':25})
+    for p in obj.get('results',[]):
+        # Only explicit public-domain rights, not merely unknown restrictions.
+        rights=p.get('rights_advisory') or []
+        if isinstance(rights,str): rights=[rights]
+        if not any(re.fullmatch(r'(?:in the )?public domain[.]?',str(r).strip(),re.I) for r in rights): continue
+        images=p.get('image_url') or []
+        image=next((u for u in reversed(images) if allowed(u)),None)
+        if not image: continue
+        yield dict(title=clean(p.get('title')),creator=clean(', '.join(p.get('contributor') or [])),license='Public domain',license_url='',source=p.get('id',''),image=image,repository='Library of Congress')
+
+def terms(text):
+    return set(re.findall(r"[^\W_]+",text.lower()))-{'the','a','an','of','in','is','where','and','file','jpg','png','jpeg','gdzie','jest','czy','nie','sie','się','to','na','do','w','z','i','co','jak','że','o','dlaczego'}
+
+def relevance(item,q):
+    wanted=terms(q); title=terms(item.get('title','')); description=terms(item.get('description',''))
+    if not wanted: return 0
+    return 3*len(wanted & title)+len(wanted & description)
+
 def search(q):
     results=[]; errors=[]
     q=keywords(q)
     def run(source):
         name,fn=source
+        with _lock:
+            if _cooldown.get(name,0)>time.monotonic(): return [],name+': temporarily unavailable'
         items=[]; error=None
         try:
             for item in fn(q): items.append(item)
         except (requests.RequestException,ValueError,KeyError,TypeError,IndexError,AttributeError) as e:
             status=getattr(getattr(e,'response',None),'status_code',None)
+            if status in (403,410,429):
+                with _lock: _cooldown[name]=time.monotonic()+900
             error=name+': '+(f'HTTP {status}' if status else type(e).__name__)
             logging.getLogger(__name__).warning('Artwork source %s',error)
         return items,error
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        for items,error in pool.map(run,(('commons',commons),('chicago',chicago),('met',met))):
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for items,error in pool.map(run,(('commons',commons),('chicago',chicago),('met',met),('loc',loc))):
             results.extend(items)
             if error: errors.append(error)
-    terms=set(re.findall(r"[^\W_]+",q.lower()))
-    results.sort(key=lambda item: len(terms & set(re.findall(r"[^\W_]+",item.get("title", "").lower()))),reverse=True)
+    results.sort(key=lambda item: relevance(item,q),reverse=True)
+    for item in results: item['relevance']=relevance(item,q)
     return results,errors
 
 def download(item,path):
@@ -90,3 +120,9 @@ def download(item,path):
                     if size>20*1024**2: raise Problem('Artwork exceeds 20 MiB.')
                     f.write(chunk)
     except requests.RequestException as e: raise Problem('Artwork download failed.') from e
+
+
+def same_artwork(a,b):
+    """Match stable repository records or identical image URLs, never titles alone."""
+    return bool((a.get('image') and a.get('image')==b.get('image')) or
+                (a.get('source') and a.get('source')==b.get('source') and a.get('repository')==b.get('repository')))

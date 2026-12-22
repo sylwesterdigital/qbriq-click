@@ -90,3 +90,9 @@ Deployment diagnostics stream regression and dependency output to the watcher lo
 Artwork discovery also searches the Metropolitan Museum of Art, isolates repository failures and supports a limited offline Polish visual keyword vocabulary; no paid LLM is used.
 
 Automatic artwork mode searches and imports candidates for all caption groups sequentially, with progress, stop control and review before applying. Keyword extraction is offline and limited; failed scenes can be filled manually.
+
+Artwork automation rejects zero-relevance matches, shows the active scene, retains prior automatic selections, and temporarily skips blocked repositories. Library of Congress photographs with explicit public-domain rights are an additional source. Offline vocabulary remains limited.
+
+Partial artwork sequences can be applied without filling every scene. Existing unmatched picture footage is preserved; uncovered gaps before selected scenes use an imported black placeholder. Retry missing scenes in the same dialog.
+
+Artwork imports reuse existing project assets by repository record or image URL. Automatic selection avoids already selected assets; existing duplicate records are not deleted automatically.

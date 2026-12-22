@@ -48,6 +48,20 @@ class StudioTests(unittest.TestCase):
             self.assertEqual(response.json["error"], "Test download reached")
             download.assert_called_once()
 
+    def test_artwork_reuses_existing_asset(self):
+        item = dict(title="Art", creator="Artist", license="CC0", source="https://www.artic.edu/artworks/1", image="https://www.artic.edu/a.jpg", repository="Art Institute of Chicago")
+        with patch("artwork.search", return_value=([item.copy()], [])):
+            token=self.c.post(self.url+"/artwork/search",json={"query":"art"}).json["items"][0]["token"]
+        def download(item,path):
+            shutil.copyfile(Path(model.BASE)/"demo/0.jpg",path)
+        with patch("artwork.download",side_effect=download) as fetch:
+            first=self.c.post(self.url+"/artwork/import",json={"token":token})
+            second=self.c.post(self.url+"/artwork/import",json={"token":token})
+            self.assertEqual(first.status_code,201)
+            self.assertEqual(second.status_code,200)
+            self.assertEqual(first.json["id"],second.json["id"])
+            fetch.assert_called_once()
+
     def test_version_badge_matches_backend(self):
         response = self.c.get("/")
         self.assertEqual(response.status_code, 200)
