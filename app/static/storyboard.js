@@ -193,7 +193,7 @@ async function storyboardPanel(jobId=null, captionsOnly=false) {
       <div class="row"><span class="small">Muse Spark saves the current captions before requesting wording corrections within the existing time spans. One token-billed request.</span><div class="spacer"></div><button id="alignLyrics" class="outline" ${running?'disabled':''}>${captionsOnly?'Apply &amp; correct':'Correct captions'}</button></div>
     </div>
     <div class="storySection" ${captionsOnly?'hidden':''}>
-      <h3>3 · Generate storyboard sequence</h3>
+      <h3>3 · Generate storyboard sequence</h3><button id="findArtwork" class="outline">Find existing licensed artwork</button>
       <label>Generation model<select id="storyModel">${Object.entries(storyModels).map(([value,label])=>`<option value="${value}" ${(draft.model||'meta')===value?'selected':''}>${label}</option>`).join('')}</select></label>
       <div class="row" id="storyModelCheckRow" hidden><button id="storyModelCheck" class="outline">Check model access</button><span class="small">Read-only · no charge</span></div>
       <div id="storyModelCheckResult" class="providerResult" hidden role="status" aria-live="polite"></div>
@@ -330,6 +330,7 @@ async function storyboardPanel(jobId=null, captionsOnly=false) {
     button.disabled=true;
     try{await saveDraft();button.disabled=false;await storyboardQueue('align',button,{lyrics});}catch(ex){report(ex);button.disabled=false;}
   };
+  $('#findArtwork').onclick=async()=>{try{const d=await saveDraft();if(d.captions.length)storyPlan({...d,model:'meta'});artworkPanel(d);}catch(e){report(e);}};
   generation.onclick=async()=>{
     generation.disabled=true;
     try{const d=await saveDraft();generation.disabled=false;await storyboardQueue('storyboard',generation,{model:d.model,cents:storyPrice(d,storyPlan(d))});}catch(ex){report(ex);generation.disabled=false;}
@@ -373,3 +374,33 @@ Object.assign(handlers,{
   storyboard:()=>storyboardPanel(),
   storyboardJob:(button)=>storyboardPanel(button.dataset.job),
 });
+
+function artworkPanel(d) {
+  const pid=project.id, groups=[], chosen=new Map();
+  for(let i=0;i<d.captions.length;i+=d.group)groups.push(d.captions.slice(i,i+d.group).map(c=>c.text).join(' '));
+  show('Find artwork',`<div class="stack"><p>Search existing images from Wikimedia Commons and the Art Institute of Chicago. Review rights and visible watermarks before importing.</p><label>Scene<select id="artScene"><option value="-1">Custom search</option>${groups.map((g,i)=>`<option value="${i}">${i+1} · ${esc(g.slice(0,100))}</option>`).join('')}</select></label><label>Keywords / visual description<input id="artQuery" maxlength="500"></label><label><input type="checkbox" id="artLLM" ${me.hasKey?'':'disabled'}> Muse Spark suggests keywords (token-billed; sends description to Meta)</label><div class="actions"><button id="artBack" class="outline">Back to storyboard</button><button id="artSearch" class="primary">Search artwork</button></div><p id="artStatus" role="status"></p><div id="artResults" class="storyResultGrid"></div><button id="artApply" class="primary" disabled>Apply selected scene sequence</button></div>`,true);
+  const apply=$('#artApply');
+  apply.onclick=()=>{if(project.id!==pid||!storyboardSourceMatches(d.source))return tell('Soundtrack changed.');if(chosen.size!==groups.length)return;hide();stop();edit('Placed licensed artwork storyboard',()=>{S.shots=groups.map((_,i)=>{const start=i?d.captions[i*d.group].start:0,end=d.captions[(i+1)*d.group]?.start??storyboardLength(d.source);return {id:chosen.get(i),start:0,duration:Math.round((end-start)*1000)/1000};});lane='video';selected=0;pos=0;multiClips.clear();selectionAnchor=-1;});};
+  const scene=$('#artScene'), query=$('#artQuery'), status=$('#artStatus'), results=$('#artResults'), search=$('#artSearch');
+  scene.onchange=()=>{query.value=(groups[+scene.value]||'').slice(0,500);};
+  if(groups.length){scene.value='0';scene.onchange();}
+  $('#artBack').onclick=()=>storyboardPanel().catch(report);
+  search.onclick=async()=>{
+    search.disabled=true;results.replaceChildren();status.textContent='Searching repositories…';
+    try{
+      const sceneIndex=+scene.value;
+      const r=await api('/api/projects/'+pid+'/artwork/search','POST',{query:query.value,llm:$('#artLLM').checked});
+      if(!results.isConnected||project.id!==pid)return;
+      status.textContent=`${r.items.length} results · ${r.query}${r.errors.length?' · Source errors: '+r.errors.join(', '):''}`;
+      for(const item of r.items){
+        const card=document.createElement('article'), img=document.createElement('img'), text=document.createElement('p'), link=document.createElement('a'), button=document.createElement('button');
+        img.src=item.image;img.loading='lazy';img.referrerPolicy='no-referrer';img.alt=item.title;
+        text.textContent=[item.title,item.creator,item.license,item.repository].filter(Boolean).join(' · ');
+        link.href=item.source;link.target='_blank';link.rel='noopener noreferrer';link.textContent='Source / licence';
+        button.textContent='Import to media';button.className='outline';
+        button.onclick=async()=>{button.disabled=true;button.textContent='Downloading…';try{const asset=await api('/api/projects/'+pid+'/artwork/import','POST',{token:item.token});if(project.id!==pid)return;A[asset.id]=asset;project.assets.unshift(asset);mediaBin();refreshStorage();button.textContent='Imported';const place=document.createElement('button');place.className='outline';place.textContent='Append to picture track';place.onclick=()=>{if(project.id===pid){appendShot(asset.id);place.disabled=true;}};card.append(place);if(sceneIndex>=0){const choose=document.createElement('button');choose.className='outline';choose.textContent='Use for scene '+(sceneIndex+1);choose.onclick=()=>{chosen.set(sceneIndex,asset.id);apply.disabled=chosen.size!==groups.length;status.textContent=chosen.size+' / '+groups.length+' scenes selected';};card.append(choose);}}catch(e){button.disabled=false;button.textContent='Retry import';status.textContent=e.message;}};
+        card.append(img,text,link,button);results.append(card);
+      }
+    }catch(e){status.textContent=e.message;}finally{search.disabled=false;}
+  };
+}

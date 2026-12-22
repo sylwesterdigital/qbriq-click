@@ -81,3 +81,6 @@ This inventory is maintained with the codebase. CHANGELOG.md records release cha
 
 ### Import diagnostics
 Uploads display transfer percentage, elapsed time and server processing stages, with persistent failure messages. Video imports are converted to browser-compatible MP4 and limited to five minutes.
+
+## Existing artwork discovery
+Storyboard Find Artwork searches Wikimedia Commons and Art Institute of Chicago using manual keywords or optional token-billed Muse Spark keyword planning. Results are filtered to public domain, CC0 and supported CC BY licences; previews and source links support manual rights and watermark review. Imported images retain attribution metadata and can be appended or assigned to timed caption groups. External availability and third-party rights are not guaranteed.

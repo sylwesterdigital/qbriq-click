@@ -1,10 +1,10 @@
-# qbriq.click · v0.2.43
+# qbriq.click · v0.2.44
 
 A single-page music video studio for macOS and Ubuntu. Flask serves the editor and private media. SQLite keeps accounts, edits, prompts, references and render jobs. A separate worker talks to Meta and renders local MP4s with FFmpeg. Frontend libraries, fonts and the sample project ship with the release.
 
-## Updating to v0.2.43
+## Updating to v0.2.44
 
-When the project shows **Saved** and current renders have finished, put the intact `QBRIQ_CLICK_RELEASE_v0.2.43.zip` in `updates/`. The existing watcher picks it up. Refresh Studio after the local service restarts and check the version beside the logo. The watcher updates to v0.1.8. See ABOUT.md and CHANGELOG.md for the feature inventory and release history.
+When the project shows **Saved** and current renders have finished, put the intact `QBRIQ_CLICK_RELEASE_v0.2.44.zip` in `updates/`. The existing watcher picks it up. Refresh Studio after the local service restarts and check the version beside the logo. The watcher updates to v0.1.8. See ABOUT.md and CHANGELOG.md for the feature inventory and release history.
 
 ### Generate captions directly from the timeline
 
@@ -240,3 +240,6 @@ Before queuing an export and again before rendering, Studio estimates the MP4 si
 ### xAI storyboards (v0.2.16)
 
 In Workspace, add a separate xAI API key. In Storyboard choose Meta Muse Image 2, Grok Imagine Image 2.0, Grok Imagine Video 1.5 Lite, or Grok Imagine Video 1.5. xAI models generate from caption text and shared visual direction; visual references and previous-image continuity remain Meta-only in this release. Image 2.0 offers 1K/low ($0.04/image) or 2K/medium ($0.08/image); video offers 480p or 720p, with Lite estimated at $0.02/$0.03 per second and 1.5 at $0.08/$0.14 per second. Generated duration rounds up to whole seconds, with longer scenes split into 15-second-or-shorter requests, and clips are placed at exact caption group timings. Generated video is requested without audio to preserve the edited soundtrack. Estimates are based on the published model rates, not a live account balance. Each request ID is saved before polling, and a known interrupted request is resumed without paying for a second submission. Completed media is imported individually. Captions/transcription and lyrics correction remain Meta-powered.
+
+### Find artwork
+Open Storyboard → Find existing licensed artwork. Select a caption group or custom keywords, optionally enable Muse Spark, search, review source rights, and import. Assign an imported image to each scene to apply a timed sequence. Attribution is retained in asset metadata.

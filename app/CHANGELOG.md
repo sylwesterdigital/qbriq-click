@@ -1,5 +1,10 @@
 # Release history
 
+## v0.2.44
+- Added storyboard artwork discovery from Wikimedia Commons and Art Institute of Chicago, with optional Muse Spark keyword planning.
+- Added licensed image previews, signed project-scoped imports, persistent attribution and scene selection for timed picture sequences.
+- Added repository licence and download-host regression tests.
+
 ## v0.2.43
 - Added upload percentage, elapsed time, server-side processing stages and persistent import failure messages.
 - Added authenticated project-scoped import progress polling and server stage logging.
