@@ -16,3 +16,17 @@ class ArtworkTests(unittest.TestCase):
             return {'title':'File:Art.jpg','imageinfo':[{'mime':'image/jpeg','thumburl':'https://upload.wikimedia.org/a.jpg','descriptionurl':'https://commons.wikimedia.org/wiki/File:Art.jpg','extmetadata':{'LicenseShortName':{'value':lic},'Artist':{'value':'Artist'},'LicenseUrl':{'value':'https://creativecommons.org/licenses/by/4.0/'}}}]}
         with patch('artwork.get',return_value={'query':{'pages':{'1':page('CC BY 4.0'),'2':page('CC BY-NC 4.0')}}}):
             self.assertEqual(len(list(artwork.commons('art'))),1)
+
+    def test_polish_keywords(self):
+        self.assertEqual(artwork.keywords('Gdzie jest nóż?'),'knife')
+        self.assertEqual(artwork.keywords('still life'),'still life')
+    def test_repository_failure_isolated(self):
+        import requests
+        with patch('artwork.commons',return_value=[{'title':'Work'}]), patch('artwork.chicago',side_effect=requests.HTTPError('blocked')), patch('artwork.met',return_value=[]):
+            items,errors=artwork.search('knife')
+            self.assertEqual(len(items),1)
+            self.assertEqual(len(errors),1)
+    def test_met_rights(self):
+        item=dict(title='Work',primaryImageSmall='https://images.metmuseum.org/a.jpg',isPublicDomain=True)
+        with patch('artwork.get',side_effect=[{'objectIDs':[1,2]},item,dict(item,isPublicDomain=False)]):
+            self.assertEqual(len(list(artwork.met('knife'))),1)

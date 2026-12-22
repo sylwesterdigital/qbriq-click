@@ -1,5 +1,15 @@
 # Release history
 
+## v0.2.47
+- Add Metropolitan Museum public-domain artwork search and isolate concurrent repository failures.
+- Extract supported Polish visual keywords offline and clarify optional Muse Spark translation.
+- Simplify Chicago query parameters while retaining public-domain verification; add regression coverage.
+
+## v0.2.46
+- Stream local and Ubuntu regression tests and dependency installation output into the watcher log.
+- Add ten-second elapsed-time heartbeats for silent operations, retaining command timeouts and failure handling.
+- Bump watcher to v0.1.9; retain isolated per-release Ubuntu environments.
+
 ## v0.2.45
 - Fixed artwork search and import HTTP 500 caused by a route function shadowing the repository module.
 - Added endpoint regression coverage for manual search, signed results and download dispatch.

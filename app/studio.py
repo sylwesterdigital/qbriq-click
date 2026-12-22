@@ -582,6 +582,7 @@ def create_app(root=None, public=None):
             except (KeyError, IndexError, TypeError, AttributeError):
                 raise Problem("Muse Spark returned invalid keywords. Try manual search.")
             check(q, "Muse Spark returned empty keywords. Try manual search.")
+        q = artwork_repository.keywords(q)
         results, errors = artwork_repository.search(q)
         # Signed result tokens prevent clients from forging licences or download URLs.
         from itsdangerous import URLSafeTimedSerializer

@@ -1,13 +1,14 @@
 """Licensed artwork discovery. Only fixed repository hosts may be downloaded."""
 import logging
+from concurrent.futures import ThreadPoolExecutor
 import html
 import re
 from urllib.parse import urlparse
 import requests
 from model import Problem
 
-HEADERS={'User-Agent':'qbriq.click/0.2.45 (https://qbriq.click)'}
-HOSTS={'upload.wikimedia.org','www.artic.edu'}
+HEADERS={'User-Agent':'qbriq.click/0.2.47 (https://qbriq.click)'}
+HOSTS={'upload.wikimedia.org','www.artic.edu','images.metmuseum.org'}
 
 def allowed(url):
     p=urlparse(url)
@@ -34,20 +35,45 @@ def commons(q):
         yield dict(title=clean(p['title'].removeprefix('File:')),creator=clean(val('Artist')),license=lic,license_url=link,source=i['descriptionurl'],image=i['thumburl'],repository='Wikimedia Commons')
 
 def chicago(q):
-    obj=get('https://api.artic.edu/api/v1/artworks/search',{'q':q,'query[term][is_public_domain]':'true','fields':'id,title,artist_display,image_id,is_public_domain','limit':12})
+    obj=get('https://api.artic.edu/api/v1/artworks/search',{'q':q,'fields':'id,title,artist_display,image_id,is_public_domain','limit':12})
     for p in obj.get('data',[]):
         ident=p.get('image_id') or ''
         if p.get('is_public_domain') is not True or not re.fullmatch('[a-f0-9-]{36}',ident): continue
         yield dict(title=clean(p['title']),creator=clean(p.get('artist_display')),license='CC0',license_url='https://creativecommons.org/publicdomain/zero/1.0/',source='https://www.artic.edu/artworks/'+str(int(p['id'])),image=f'https://www.artic.edu/iiif/2/{ident}/full/843,/0/default.jpg',repository='Art Institute of Chicago')
 
+def keywords(q):
+    # Conservative offline vocabulary; other languages can use optional Muse Spark.
+    words=re.findall(r"[^\W_]+",q.lower())
+    translations={'nóż':'knife','noża':'knife','noże':'knives','ostrze':'blade','krew':'blood','miłość':'love','noc':'night','morze':'sea','las':'forest','ogień':'fire','deszcz':'rain','samotność':'solitude','śmierć':'death'}
+    translated=[translations[w] for w in words if w in translations]
+    return ' '.join(dict.fromkeys(translated)) if translated else q.strip()
+
+def met(q):
+    base='https://collectionapi.metmuseum.org/public/collection/v1/'
+    obj=get(base+'search',{'q':q,'hasImages':'true','isPublicDomain':'true'})
+    for ident in (obj.get('objectIDs') or [])[:4]:
+        p=get(base+'objects/'+str(int(ident)),{})
+        image=p.get('primaryImageSmall','')
+        if p.get('isPublicDomain') is not True or not allowed(image): continue
+        yield dict(title=clean(p.get('title')),creator=clean(p.get('artistDisplayName')),license='CC0',license_url='https://creativecommons.org/publicdomain/zero/1.0/',source='https://www.metmuseum.org/art/collection/search/'+str(int(ident)),image=image,repository='Metropolitan Museum of Art')
+
 def search(q):
     results=[]; errors=[]
-    for fn in (commons,chicago):
-        try: results.extend(fn(q))
+    q=keywords(q)
+    def run(source):
+        name,fn=source
+        items=[]; error=None
+        try:
+            for item in fn(q): items.append(item)
         except (requests.RequestException,ValueError,KeyError,TypeError,IndexError,AttributeError) as e:
-            logging.getLogger(__name__).warning("Artwork source %s failed: %s", fn.__name__, type(e).__name__)
-            status = getattr(getattr(e, "response", None), "status_code", None)
-            errors.append(fn.__name__ + ": " + (f"HTTP {status}" if status else type(e).__name__))
+            status=getattr(getattr(e,'response',None),'status_code',None)
+            error=name+': '+(f'HTTP {status}' if status else type(e).__name__)
+            logging.getLogger(__name__).warning('Artwork source %s',error)
+        return items,error
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        for items,error in pool.map(run,(('commons',commons),('chicago',chicago),('met',met))):
+            results.extend(items)
+            if error: errors.append(error)
     return results,errors
 
 def download(item,path):

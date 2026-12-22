@@ -243,3 +243,5 @@ In Workspace, add a separate xAI API key. In Storyboard choose Meta Muse Image 2
 
 ### Find artwork
 Open Storyboard → Find existing licensed artwork. Select a caption group or custom keywords, optionally enable Muse Spark, search, review source rights, and import. Assign an imported image to each scene to apply a timed sequence. Attribution is retained in asset metadata.
+
+Artwork discovery also searches the Metropolitan Museum of Art, isolates repository failures and supports a limited offline Polish visual keyword vocabulary; optional Muse Spark handles broader multilingual interpretation.

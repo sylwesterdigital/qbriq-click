@@ -9,7 +9,7 @@ for python in python3.12 python3.13 python3.14 python3.11 python3.10 python3; do
 from __future__ import annotations
 import argparse, codecs, datetime, fcntl, hashlib, json, os, re, secrets, selectors, shlex, shutil, signal, stat, subprocess, sys, tempfile, time, urllib.request, zipfile
 from pathlib import Path
-VERSION='0.1.8'
+VERSION='0.1.9'
 ROOT=Path(sys.argv[1]).resolve()
 ARGS=sys.argv[2:]
 os.chdir(ROOT)
@@ -60,8 +60,22 @@ def atomic(path,payload,mode=0o600):
     temp.replace(path)
 
 def call(args,stdin=None,timeout=90,env=None):
-    p=subprocess.run([str(a) for a in args],cwd=ROOT,text=True,input=stdin,capture_output=True,timeout=timeout,
-                     env={**os.environ,'GIT_TERMINAL_PROMPT':'0',**(env or {})})
+    start=time.monotonic()
+    with subprocess.Popen([str(a) for a in args],cwd=ROOT,text=True,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+                          env={**os.environ,'GIT_TERMINAL_PROMPT':'0',**(env or {})}) as proc:
+        try:
+            while True:
+                remaining=timeout-(time.monotonic()-start)
+                if remaining<=0:raise subprocess.TimeoutExpired(args,timeout)
+                try:
+                    out,err=proc.communicate(input=stdin,timeout=min(10,remaining))
+                    break
+                except subprocess.TimeoutExpired:
+                    stdin=None
+                    say(f'{args[0]} running · {int(time.monotonic()-start)}s elapsed')
+            p=subprocess.CompletedProcess(args,proc.returncode,out,err)
+        except BaseException:
+            proc.kill();proc.wait();raise
     check(p.returncode==0,f'{args[0]} failed\n'+(p.stdout+p.stderr)[-1500:])
     return p.stdout.strip()
 
@@ -196,9 +210,11 @@ def ssh_live(cmd,timeout=1800):
     check(re.fullmatch(r'[A-Za-z0-9_.-]+@[a-zA-Z0-9_.-]+',HOST) and PORT.isdigit() and 0<int(PORT)<65536,
           'Invalid QBRIQ_SSH_HOST or QBRIQ_SSH_PORT')
     argv=['ssh','-p',PORT,*OPTIONS,HOST,'bash','-se']
+    stream(argv,('set -euo pipefail\n'+cmd+'\n').encode(),timeout)
+
+def stream(argv,payload=b'',timeout=900,env=None):
     proc=subprocess.Popen(argv,cwd=ROOT,stdin=subprocess.PIPE,stdout=subprocess.PIPE,
-                          stderr=subprocess.STDOUT,bufsize=0,env={**os.environ,'GIT_TERMINAL_PROMPT':'0'})
-    payload=('set -euo pipefail\n'+cmd+'\n').encode()
+                          stderr=subprocess.STDOUT,bufsize=0,env={**os.environ,'GIT_TERMINAL_PROMPT':'0','PYTHONUNBUFFERED':'1',**(env or {})})
     # The deployment script is short and contains no secrets; SSH receives it via stdin.
     try:
         proc.stdin.write(payload)
@@ -208,7 +224,9 @@ def ssh_live(cmd,timeout=1800):
         decoder=codecs.getincrementaldecoder('utf-8')('replace')
         pending=''
         recent=[]
-        deadline=time.monotonic()+timeout
+        started=time.monotonic()
+        last=started
+        deadline=started+timeout
         def emit(line):
             line=line.rstrip('\r')
             if not line:return
@@ -221,7 +239,10 @@ def ssh_live(cmd,timeout=1800):
             with (STATE/'watch.log').open('a') as log:log.write(line+'\n')
         while selector.get_map():
             remaining=deadline-time.monotonic()
-            if remaining<=0:raise TimeoutError('Remote deployment timed out after '+str(timeout)+' seconds')
+            if remaining<=0:raise TimeoutError('Operation timed out after '+str(timeout)+' seconds')
+            if time.monotonic()-last>=10:
+                say(f'Operation running · {int(time.monotonic()-started)}s elapsed')
+                last=time.monotonic()
             events=selector.select(min(remaining,1))
             for key,_ in events:
                 data=os.read(key.fd,65536)
@@ -235,7 +256,7 @@ def ssh_live(cmd,timeout=1800):
                     line,pending=pending.split('\n',1)
                     emit(line)
         rc=proc.wait(timeout=max(1,deadline-time.monotonic()))
-        check(rc==0,'Remote installer failed (SSH exit '+str(rc)+')\n'+'\n'.join(recent[-12:]))
+        check(rc==0,'Operation failed (exit '+str(rc)+')\n'+'\n'.join(recent[-12:]))
     except BaseException:
         if proc.poll() is None:
             proc.kill()
@@ -369,7 +390,7 @@ def main():
                         ok('Manifest, checksums and syntax verified')
                         if args.dry_run:return 0
                         step('Running offline regression suite (provisioning runtime if needed)')
-                        call(['bash',stage/'app/run.sh','--test'],env={'QBRIQ_VENV':str(STATE/'venv')},timeout=900)
+                        stream(['bash',str(stage/'app/run.sh'),'--test'],env={'QBRIQ_VENV':str(STATE/'venv')},timeout=900)
                         ok('Offline regression suite passed')
                         stop()
                         install(stage,new)

@@ -15,6 +15,7 @@ import ssl
 import socket
 import sqlite3
 import subprocess
+import selectors
 import sys
 import time
 import urllib.request
@@ -137,6 +138,39 @@ def run(*args, timeout=180, check=True, **kw):
             " ".join(str(a) for a in args[:3]) + " failed\n" + (p.stdout + p.stderr)[-1800:],
         )
     return p
+
+
+def run_live(*args, timeout=180, **kw):
+    """Stream selected operational commands, without exposing captured secret output."""
+    start = time.monotonic()
+    with subprocess.Popen([str(a) for a in args], stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, **kw) as proc:
+        try:
+            with selectors.DefaultSelector() as sel:
+                sel.register(proc.stdout, selectors.EVENT_READ)
+                last = start
+                while sel.get_map():
+                    now = time.monotonic()
+                    if now-start >= timeout:
+                        raise subprocess.TimeoutExpired(args, timeout)
+                    if now-last >= 10:
+                        progress(f"Command running · {int(now-start)}s elapsed")
+                        last = now
+                    for key, _ in sel.select(1):
+                        chunk = os.read(key.fd, 65536)
+                        if not chunk:
+                            sel.unregister(key.fileobj)
+                        else:
+                            sys.stdout.buffer.write(chunk)
+                            sys.stdout.buffer.flush()
+            rc = proc.wait(timeout=max(1, timeout-(time.monotonic()-start)))
+            require(rc == 0, f"Operational command failed (exit {rc})")
+            progress(f"Command completed · {time.monotonic()-start:.1f}s", "OK")
+        except BaseException:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            raise
 
 
 def write(path, text):
@@ -537,28 +571,28 @@ def prepare_release(stage, ver):
             p.chmod(0o755 if p.is_dir() or p.suffix == ".sh" else 0o644)
         env = dest / ".venv"
         progress("Creating isolated Python environment for " + dest.name)
-        run("python3", "-m", "venv", env)
+        run_live("python3", "-m", "venv", env)
         py = env / "bin/python"
         progress("Installing QBRIQ Python requirements into isolated virtualenv")
-        run(
+        run_live(
             py,
             "-m",
             "pip",
             "install",
-            "--disable-pip-version-check",
+            "--disable-pip-version-check", "--progress-bar", "off",
             "-r",
             dest / "requirements.txt",
             timeout=400,
         )
         progress("Installing CPU Whisper speech recognition")
-        run(py, "-m", "pip", "install", "--disable-pip-version-check",
+        run_live(py, "-m", "pip", "install", "--disable-pip-version-check", "--progress-bar", "off",
             "--index-url", "https://download.pytorch.org/whl/cpu", "torch", timeout=450)
-        run(py, "-m", "pip", "install", "--disable-pip-version-check",
+        run_live(py, "-m", "pip", "install", "--disable-pip-version-check", "--progress-bar", "off",
             "openai-whisper==20250625", timeout=450)
         run(env / "bin/whisper", "--help", timeout=90)
         progress("Running deployment regression tests as QBRIQ service account")
         account = pwd.getpwnam(APP)
-        run(
+        run_live(
             py,
             "-B",
             "-m",
