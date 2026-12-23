@@ -109,6 +109,29 @@ def price_for_caption(source):
 
 def enqueue_task(kind, state, assets, obj):
     source = music(state, assets)
+    if kind == "storyboard" and "clipImage" in obj:
+        target = obj["clipImage"]
+        check(isinstance(target, dict), "Invalid image clip.")
+        index = target.get("index")
+        check(type(index) is int and 0 <= index < len(state["shots"]), "Select an image clip.")
+        clip = state["shots"][index]
+        check(clip["id"] == target.get("id") and assets[clip["id"]]["kind"] == "image", "Image clip changed.")
+        model = obj.get("model", "meta")
+        check(model in ("meta",) + xai.MODELS + openai_images.MODELS and not xai.video(model), "Choose an image model.")
+        prompt = obj.get("imagePrompt")
+        check(isinstance(prompt, str) and 0 < len(prompt.strip()) <= 2500, "Enter an image prompt (up to 2500 characters).")
+        quality = obj.get("quality", "hd")
+        check(quality in ("preview", "hd"), "Invalid quality.")
+        refs = obj.get("imageRefs", [])
+        check(isinstance(refs, list) and len(refs) <= 10 and all(isinstance(i,str) and i in assets and assets[i]["kind"] == "image" for i in refs), "Invalid image references.")
+        check(not refs or model == "meta", "References are currently supported only by Meta in QBRIQ.")
+        state["refs"] = list(dict.fromkeys(refs))
+        draft = dict(model=model, source=source, captions=[], group=1, quality=quality, style=prompt.strip(), lyrics="", refs=bool(refs), continuity=False)
+        state["storyboard"] = draft
+        shots = [dict(start=round(sum(c["duration"] for c in state["shots"][:index]),3), duration=clip["duration"], text=prompt.strip(), clipImage=dict(index=index, clip=clip.copy(), timeline=state["shots"], project=obj.get("project")))]
+        state["storyboardTask"] = {"plan": shots}
+        state["storyboardResult"] = {"images": []}
+        return batch_price(draft, shots)
     check(length(source) >= 0.1, "Add a soundtrack to the timeline first.")
     if kind == "caption":
         state["storyboardTask"] = {}
@@ -224,6 +247,8 @@ def size_for(draft, ratio):
 def image_prompt(draft, shots, index, references, previous):
     p = shots[index]
     text = (draft["style"] or DEFAULT_STYLE) + "\n"
+    if p.get("clipImage"):
+        return text + ("Use " + ", ".join(f"@Image{i+1}" for i in range(references)) + " as visual references." if references else "")
     if references:
         text += "Use " + ", ".join(f"@Image{i+1}" for i in range(references)) + " as visual direction for the world and characters.\n"
     if previous:

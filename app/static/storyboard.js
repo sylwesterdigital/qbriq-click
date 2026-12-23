@@ -356,6 +356,7 @@ function storyboardResults(job) {
   const valid=storyboardSourceMatches(job.source), running=activeJob();
   const model=job.draft?.model||'meta', noun=storyVideo(model)?'video clips':'images', kind=storyVideo(model)?'video':'image';
   const single=plan.length===1&&Number.isInteger(plan[0].singleCaption);
+  const target=plan[0]?.clipImage;
   const remaining=storyPrice(job.draft||{model:'meta',quality:'hd'},plan.slice(images.length));
   show('Storyboard results',`<div class="stack">
     <div class="row"><h3>${images.length} of ${plan.length} ${noun}</h3><div class="spacer"></div><span class="${job.status==='failed'?'danger':'small'}">${esc(job.message||job.status)}</span></div>
@@ -363,7 +364,7 @@ function storyboardResults(job) {
     ${!valid?'<div class="note">The soundtrack changed. These results remain in Media, but their original timing must match the soundtrack before applying.</div>':''}
     <div class="storyResultGrid">${plan.map((p,i)=>`<article>${images[i]? `<button data-item="${images[i]}" title="Preview scene ${i+1}"><img loading="lazy" src="${file(images[i],true)}" alt=""></button>`:'<div class="storyPlaceholder">'+icon('Image')+'</div>'}
       <div class="small">${timecode(p.start)} – ${timecode(p.start+p.duration)}</div><p>${esc(p.text)}</p></article>`).join('')}</div>
-    <p>${complete ? single?'Replace only this caption time range. Other footage and soundtrack remain unchanged.':'Replace the '+S.shots.length+' current picture clips with this timed sequence. Your soundtrack and media stay unchanged. Undo restores the previous cut.' : 'Completed results are saved in Media. Check the provider for interrupted requests before resuming. A known xAI request ID will be reused without resubmitting that scene.'}</p>
+    <p>${complete ? target?'Replace only the selected image clip.':single?'Replace only this caption time range. Other footage and soundtrack remain unchanged.':'Replace the '+S.shots.length+' current picture clips with this timed sequence. Your soundtrack and media stay unchanged. Undo restores the previous cut.' : 'Completed results are saved in Media. Check the provider for interrupted requests before resuming. A known xAI request ID will be reused without resubmitting that scene.'}</p>
     <div class="actions"><button class="outline" data-act="storyboard">${job.status==='failed'&&model!=='meta'?'Change model / storyboard':'Back to captions'}</button><div class="spacer"></div>
     ${single&&complete?`<button id="regenerateCaption" class="outline" ${running?'disabled':''}>Regenerate caption · ${money(storyPrice(job.draft,plan))}</button>`:''}
     ${complete?`<button id="applyStoryboard" class="primary" ${valid?'':'disabled'}>${icon('Film')}Place ${images.length} ${noun} on timeline</button>`:
@@ -374,6 +375,10 @@ function storyboardResults(job) {
   if (apply) apply.onclick=async()=>{
     if(!storyboardSourceMatches(job.source))return tell('The soundtrack changed.');
     if(!images.every(id=>A[id]?.kind===kind))return tell('Reload this project to see the generated media.');
+    if(target){
+      if(target.project!==project.id || JSON.stringify(S.shots.map(c=>[c.id,c.start,c.duration,c.speed||1]))!==JSON.stringify(target.timeline.map(c=>[c.id,c.start,c.duration,c.speed||1])))return tell('Timeline changed. Generated image remains in Media.');
+      hide();stop();edit('Replaced timeline image',()=>{S.shots[target.index]={...S.shots[target.index],id:images[0],start:0};lane='video';selected=target.index;multiClips.clear();selectionAnchor=-1;});return;
+    }
     if(single){
       const pid=project.id,snapshot=JSON.stringify(S.shots), ranges=[{start:plan[0].start,end:plan[0].start+plan[0].duration}], chosen=new Map([[0,images[0]]]);
       apply.disabled=true;
@@ -516,4 +521,25 @@ function artworkPanel(d) {
       }
     }catch(e){status.textContent=e.message;}finally{search.disabled=false;}
   };
+}
+
+// Context-sensitive director; keep video controls and their draft intact.
+let imageDirectorKey='';
+function imageDirector(){
+  const panel=$('#imageDirector'), clip=lane==='video'&&currentClip(), asset=clip&&A[clip.id];
+  if(!panel)return;
+  const on=asset?.kind==='image';
+  $('#params').hidden=!!on;panel.hidden=!on;
+  $('#director .bar h2').textContent=on?'Image selected':'Muse Video 2';
+  if(!on){imageDirectorKey='';return;}
+  const key=project.id+':'+selected+':'+clip.id;
+  if(key===imageDirectorKey)return;
+  imageDirectorKey=key;
+  const start=clipStart(), lyric=S.storyboard?.captions?.filter(c=>c.start<start+clip.duration&&c.end>start).map(c=>c.text).join(' ')||'';
+  panel.innerHTML=`<div class="stack"><small>${esc(asset.name)} · ${clip.duration.toFixed(2)} s</small><label>Image model<select id="clipImageModel">${Object.entries(storyModels).filter(([m])=>!storyVideo(m)).map(([m,n])=>`<option value="${m}">${esc(n)}</option>`).join('')}</select></label><label>Prompt<textarea id="clipImagePrompt" rows="7" maxlength="2500" placeholder="Describe the replacement image">${esc(lyric)}</textarea></label><label>Quality<select id="clipImageQuality"><option value="preview">Preview / low</option><option value="hd" selected>HD / medium</option></select></label><div id="clipImageRefs"><label>Visual references (Meta only)</label><label><input type="checkbox" id="clipSelfRef" checked> Selected image</label><label><input type="checkbox" id="clipOtherRefs"> Existing image references</label></div><small id="clipImageCost"></small><button class="primary" id="clipImageGenerate">Generate replacement</button><small>Review result before replacing this clip. Original stays in Media.</small><button class="outline" id="clipImageJobs">Results / jobs</button></div>`;
+  const model=$('#clipImageModel'), quality=$('#clipImageQuality'), button=$('#clipImageGenerate');
+  const preferred=S.storyboard?.model||'meta';if([...model.options].some(o=>o.value===preferred))model.value=preferred;
+  const update=()=>{$('#clipImageRefs').hidden=model.value!=='meta';const price=storyPrice({model:model.value,quality:quality.value},[{}]);$('#clipImageCost').textContent=price===null?'Variable OpenAI charges':money(price)+' per image';};model.onchange=quality.onchange=update;update();
+  $('#clipImageJobs').onclick=()=>jobPanel();
+  button.onclick=()=>{if(activeJob())return tell('Wait for the current job.');const prompt=$('#clipImagePrompt').value.trim();if(!prompt)return tell('Enter a prompt.');const refs=model.value==='meta'?[...new Set([...($('#clipSelfRef').checked?[clip.id]:[]),...($('#clipOtherRefs').checked?S.refs.filter(i=>A[i]?.kind==='image'):[])])]:[];if(refs.length>10)return tell('Use up to ten image references.');const cents=storyPrice({model:model.value,quality:quality.value},[{}]);if(cents!==null&&!confirm('Generate one replacement image for '+money(cents)+'?'))return;delete button.dataset.requestId;storyboardQueue('storyboard',button,{clipImage:{index:selected,id:clip.id},project:project.id,imagePrompt:prompt,imageRefs:refs,model:model.value,quality:quality.value,cents});};
 }

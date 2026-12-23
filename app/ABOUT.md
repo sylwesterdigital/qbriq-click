@@ -110,3 +110,6 @@ Workspace credential saves and removals update the existing provider card in pla
 
 ### Individual caption images
 Select a single caption in Generation scope to generate one image with the chosen image provider. Regenerate from its results, retain earlier variations in Media, and apply only its caption time range. Batch generation remains available.
+
+### Timeline image regeneration
+Select an image clip to open the contextual image director. Generate a replacement with Meta, xAI or OpenAI; Meta supports selected and existing image references. Review before replacing the exact clip; original media remains available.

@@ -1,5 +1,10 @@
 # Release history
 
+## v0.2.59
+- Contextual image director for selected timeline image clips, with prompt, model and quality.
+- Meta image references and reviewable single-image replacement preserving clip timing.
+- No new dependencies.
+
 ## v0.2.58
 - Generate or regenerate a single caption image independently of batch grouping.
 - Preserve generated variations in Media and apply individual caption ranges without replacing the entire cut.

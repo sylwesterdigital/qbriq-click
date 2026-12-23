@@ -300,6 +300,7 @@ function buttons() {
   for (let act of ['split', 'duplicate', 'remove', 'trim'])
     $('#timeline [data-act=' + act + ']').disabled = !currentClip();
   $('#timeline [data-act=clipMenu]').disabled = !currentClip() && !clipCopy;
+  imageDirector();
 }
 function paint() {
   closeClipMenu();

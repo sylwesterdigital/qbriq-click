@@ -2413,3 +2413,7 @@ kbd {
 .workspaceCompact .providerManagement { display:flex; gap:6px; align-items:center; }
 .workspaceCompact .providerManagement input { flex:1; min-width:0; }
 .workspaceCompact .providerModels ul { max-height:120px; overflow:auto; }
+
+#params[hidden], #imageDirector[hidden], #clipImageRefs[hidden] {display:none!important;}
+#imageDirector {overflow:auto;flex:1;padding:3px;}
+#imageDirector textarea,#imageDirector select {width:100%;}
