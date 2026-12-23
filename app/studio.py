@@ -134,6 +134,7 @@ def create_app(root=None, public=None):
         r.headers["Referrer-Policy"] = "no-referrer"
         r.headers["Content-Security-Policy"] = (
             "default-src 'self'; img-src 'self' data: blob: https://upload.wikimedia.org https://www.artic.edu https://api.artic.edu https://images.metmuseum.org https://cdn.loc.gov https://tile.loc.gov https://images.nypl.org https://iiif.nypl.org https://live.staticflickr.com https://ids.si.edu https://api.openverse.org https://openaccess-cdn.clevelandart.org https://iiif.wellcomecollection.org; media-src 'self' blob:; "
+            "connect-src 'self' "+" ".join("https://"+h for h in sorted(artwork_repository.HOSTS | artwork_repository.API_HOSTS))+"; "
             "style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
         )
         r.headers["Permissions-Policy"] = "camera=(self), microphone=(self), display-capture=(self)"
@@ -618,7 +619,11 @@ def create_app(root=None, public=None):
         probe=obj.get("probe") is True
         context=obj.get("context")
         hint=""
-        names=list(artwork_repository.SOURCES) if source=="all" else [source]
+        transport=obj.get("transport","server")
+        check(transport in ("browser","server"),"Unknown artwork connection.")
+        supported=artwork_repository.BROWSER_SOURCES if transport=="browser" else artwork_repository.SOURCES
+        check(source=="all" or source in supported,"This repository requires the Studio server connection.")
+        names=list(supported) if source=="all" else [source]
         if probe:
             q="forest"
         elif context is not None:
@@ -628,12 +633,18 @@ def create_app(root=None, public=None):
                 return {"query":"","queries":[],"items":[],"errors":[],"sourceCount":len(names),"unavailable":False,
                         "skipped":True,"hint":hint}
         plan=artwork_repository.query_plan(q)
+        if transport=="browser":
+            from itsdangerous import URLSafeTimedSerializer
+            ticket=URLSafeTimedSerializer(store.cookie,salt="artwork-browser-plan-v1").dumps([g.user["id"],pid,plan,names])
+            return {"query":plan[0],"queries":plan,"hint":hint,"items":[],"errors":[],"sourceCount":len(names),
+                    "probe":probe,"transport":"browser","planToken":ticket,
+                    "requests":artwork_repository.browser_requests(plan,names)}
         check(artwork_busy.acquire(blocking=False),"Artwork search is busy. Wait for the current searches to finish.",429)
         try:
             results, errors = artwork_repository.search(q) if source=="all" else artwork_repository.search(q,source)
         finally:
             artwork_busy.release()
-        # Signed result tokens prevent clients from forging licences or download URLs.
+        # Server results are signed. Browser results use separately marked, browser-supplied metadata.
         from itsdangerous import URLSafeTimedSerializer
         signer = URLSafeTimedSerializer(store.cookie, salt="artwork-v1")
         status=[{"id":name,"error":next((e for e in errors if e.startswith(name+":")),"")} for name in names]
@@ -645,6 +656,33 @@ def create_app(root=None, public=None):
                 "hint":hint,"probe":probe,"candidateCount":len(results),
                 "proxyConfigured":any(os.environ.get(k) for k in ("HTTP_PROXY","HTTPS_PROXY","ALL_PROXY","http_proxy","https_proxy","all_proxy"))}
 
+    @app.post("/api/projects/<pid>/artwork/browser-results")
+    def artwork_browser_results(pid):
+        from itsdangerous import URLSafeTimedSerializer, BadData
+        rate("artwork-browser-results",1200,600)
+        check(request.content_length is not None and request.content_length<=2*1024**2,
+              "Repository metadata exceeds the browser search limit.",413)
+        with store.db() as db:
+            project(db,pid)
+        obj=data()
+        try:
+            owner,target,plan,names=URLSafeTimedSerializer(store.cookie,salt="artwork-browser-plan-v1").loads(
+                obj.get("planToken",""), max_age=600)
+        except (BadData,TypeError,ValueError):
+            raise Problem("Browser search expired. Search again.")
+        check(owner==g.user["id"] and target==pid,"Artwork unavailable.",403)
+        name=obj.get("source");variant=obj.get("query")
+        check(isinstance(name,str) and name in names and isinstance(variant,str) and variant in plan[:2],
+              "Unrecognised browser search response.")
+        try:
+            results=artwork_repository.browser_results(name,obj.get("payload"),variant,plan)
+        except (ValueError,TypeError,KeyError,AttributeError,IndexError,OverflowError):
+            raise Problem("Invalid or unexpected browser repository data.",422)
+        signer=URLSafeTimedSerializer(store.cookie,salt="artwork-v1")
+        for item in results:
+            item["token"]=signer.dumps([g.user["id"],pid,dict(item)])
+        return {"items":results}
+
     @app.post("/api/projects/<pid>/artwork/import")
     def artwork_import(pid):
         from itsdangerous import URLSafeTimedSerializer, BadData
@@ -652,11 +690,17 @@ def create_app(root=None, public=None):
         with store.db() as db:
             row=project(db,pid)
             ratio=json.loads(row["state"])["ratio"]
+        browser_upload=request.mimetype=="multipart/form-data"
+        if browser_upload:
+            check(request.content_length is not None and request.content_length<=21*1024**2,
+                  "Artwork upload exceeds 20 MiB.",413)
+        obj=request.form if browser_upload else data()
         try:
-            owner, target, item = URLSafeTimedSerializer(store.cookie,salt="artwork-v1").loads(data().get("token",""),max_age=3600)
+            owner, target, item = URLSafeTimedSerializer(store.cookie,salt="artwork-v1").loads(obj.get("token",""),max_age=3600)
         except (BadData,TypeError,ValueError):
             raise Problem("Search result expired. Search again.")
         check(owner==g.user["id"] and target==pid,"Artwork unavailable.",403)
+        check(browser_upload==(item.get("transport")=="browser"),"Use the original artwork search connection.")
         def existing(db):
             for row in db.execute("SELECT info FROM media WHERE project=? ORDER BY rowid", (pid,)):
                 info=json.loads(row["info"])
@@ -673,7 +717,23 @@ def create_app(root=None, public=None):
             store.require_disk(20*1024**2)
             with tempfile.TemporaryDirectory(dir=store.root) as tmp:
                 path=Path(tmp)/"artwork.jpg"
-                download_info=artwork_repository.download(item,path)
+                if browser_upload:
+                    f=request.files.get("file")
+                    fetched_url=obj.get("downloadedUrl","")
+                    check(f is not None and fetched_url in (item.get("download_url"),item.get("fallback_url"),item.get("image"))
+                          and artwork_repository.allowed(fetched_url),"Invalid browser artwork transfer.")
+                    check(f.mimetype in artwork_repository.MIMES,"Unsupported browser image format.",415)
+                    total=0
+                    with path.open("wb") as out:
+                        while chunk:=f.stream.read(65536):
+                            total+=len(chunk)
+                            check(total<=20*1024**2,"Artwork upload exceeds 20 MiB.",413)
+                            out.write(chunk)
+                    check(total>0,"Empty browser artwork upload.")
+                    download_info={"url":fetched_url,"previewFallback":fetched_url==item.get("image") and fetched_url!=item.get("download_url"),
+                                   "browserTransfer":True}
+                else:
+                    download_info=artwork_repository.download(item,path)
                 info=media.ingest(path,"image",store.files,uid(),ratio)
             if download_info:
                 item["importedFrom"]=download_info
@@ -688,7 +748,7 @@ def create_app(root=None, public=None):
                         return found,200
                     store.require_space(db,g.user["id"],info["size"])
                     media_add(db,pid,info)
-                    record(db,pid,"Imported licensed artwork")
+                    record(db,pid,"Imported artwork · browser-provided metadata" if browser_upload else "Imported licensed artwork")
             except Exception:
                 (store.files/info["file"]).unlink(missing_ok=True)
                 (store.files/(info["id"]+".thumb.jpg")).unlink(missing_ok=True)

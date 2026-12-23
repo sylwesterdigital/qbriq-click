@@ -67,6 +67,44 @@ class StudioTests(unittest.TestCase):
             self.assertTrue(r.json["unavailable"])
             self.assertEqual(r.json["sourceStatus"],[{"id":"openverse","error":"openverse: HTTP 403"}])
 
+    def test_browser_artwork_full_import_no_server_network(self):
+        base=self.url+"/artwork"
+        with patch("artwork.search",side_effect=AssertionError("browser mode must not search from server")):
+            r=self.c.post(base+"/search",json={"query":"forest","source":"commons","transport":"browser"})
+        self.assertEqual(r.status_code,200)
+        plan=r.json
+        self.assertEqual(plan["transport"],"browser")
+        self.assertIn("origin=%2A",plan["requests"][0]["variants"][0]["url"])
+        record={"title":"File:Forest.jpg","imageinfo":[{"mime":"image/jpeg","url":"https://upload.wikimedia.org/forest.jpg",
+                "descriptionurl":"https://commons.wikimedia.org/wiki/File:Forest.jpg",
+                "extmetadata":{"LicenseShortName":{"value":"CC0"}}}]}
+        payload={"planToken":plan["planToken"],"source":"commons","query":"forest","payload":{"query":{"pages":[record]}}}
+        with patch("artwork.get",side_effect=AssertionError("browser results must not fetch from server")):
+            r=self.c.post(base+"/browser-results",json=payload)
+            self.assertEqual(r.status_code,200)
+            self.assertEqual(len(r.json["items"]),1)
+            token=r.json["items"][0]["token"]
+            bad=self.c.post(base+"/browser-results",json={**payload,"source":"chicago"})
+            self.assertEqual(bad.status_code,400)
+        content=(Path(model.BASE)/"demo/0.jpg").read_bytes()
+        def upload(url):
+            return self.c.post(base+"/import",data={"token":token,"downloadedUrl":url,
+                "file":(io.BytesIO(content),"forest.jpg","image/jpeg")},content_type="multipart/form-data")
+        with patch("artwork.download",side_effect=AssertionError("browser upload must not fetch from server")):
+            self.assertEqual(self.c.post(base+"/import",json={"token":token}).status_code,400)
+            self.assertEqual(upload("https://private.example/a.jpg").status_code,400)
+            first=upload("https://upload.wikimedia.org/forest.jpg")
+            self.assertEqual(first.status_code,201,first.get_data(as_text=True))
+            self.assertTrue(first.json["attribution"]["importedFrom"]["browserTransfer"])
+            self.assertEqual(first.json["attribution"]["metadataVerification"],"browser-provided")
+            second=upload("https://upload.wikimedia.org/forest.jpg")
+            self.assertEqual(second.status_code,200)
+            self.assertEqual(second.json["id"],first.json["id"])
+        csp=self.c.get("/").headers["Content-Security-Policy"]
+        self.assertIn("connect-src 'self'",csp)
+        self.assertIn("https://commons.wikimedia.org",csp)
+        self.assertIn("/static/artwork-browser.js",self.c.get("/").get_data(as_text=True))
+
     def test_artwork_reuses_existing_asset(self):
         item = dict(title="Art", creator="Artist", license="CC0", source="https://www.artic.edu/artworks/1", image="https://www.artic.edu/a.jpg", repository="Art Institute of Chicago")
         with patch("artwork.search", return_value=([item.copy()], [])):

@@ -228,3 +228,40 @@ class AdditionalSourcesTests(unittest.TestCase):
         headers=fetch.call_args.kwargs["headers"]
         self.assertEqual(headers["Accept"],"application/json")
         self.assertIn("qbriq.click",headers["Api-User-Agent"])
+
+class BrowserArtworkTests(unittest.TestCase):
+    def test_browser_plan_is_keyless_and_fixed_origin(self):
+        from urllib.parse import urlparse,parse_qs
+        plan=["wifi router","wireless router"]
+        specs=artwork.browser_requests(plan,artwork.BROWSER_SOURCES)
+        self.assertEqual(len(specs),5)
+        for spec in specs:
+            self.assertEqual([v["query"] for v in spec["variants"]],plan)
+            for v in spec["variants"]:
+                self.assertTrue(artwork.https_host(v["url"],artwork.API_HOSTS))
+                self.assertNotIn("api_key",v["url"])
+        commons=next(s for s in specs if s["id"]=="commons")
+        self.assertEqual(parse_qs(urlparse(commons["variants"][0]["url"]).query)["origin"],["*"])
+        with self.assertRaises(ValueError):
+            artwork.browser_requests(plan,["https://private.example"])
+
+    def test_browser_normalization_never_fetches_and_filters_licenses(self):
+        valid=dict(id="12345678-1234-1234-1234-123456789abc",title="Forest",creator="Artist",license="by",
+                   license_version="4.0",license_url="https://creativecommons.org/licenses/by/4.0/",
+                   url="https://upload.wikimedia.org/a.jpg",foreign_landing_url="https://commons.wikimedia.org/wiki/File:A.jpg",
+                   mature=False,filetype="jpg")
+        with patch("artwork.get",side_effect=AssertionError("network request in browser normalization")):
+            result=artwork.browser_results("openverse",{"results":[valid,dict(valid,license="by-nc"),dict(valid,mature=True),valid]},
+                                           "forest",["forest"])
+        self.assertEqual(len(result),1)
+        self.assertEqual(result[0]["metadataVerification"],"browser-provided")
+        self.assertEqual(result[0]["transport"],"browser")
+        self.assertGreater(result[0]["relevance"],0)
+        self.assertTrue(artwork.allowed(result[0]["download_url"]))
+        with self.assertRaises(artwork.RepositoryResponseError):artwork.browser_results("commons",{"error":{"code":"maxlag"}},"forest",["forest"])
+        with self.assertRaises(artwork.RepositoryResponseError):artwork.browser_results("met",{},"forest",["forest"])
+
+    def test_browser_parser_refuses_unapproved_image_hosts(self):
+        raw={"query":{"pages":[{"title":"File:Forest.jpg","imageinfo":[{"mime":"image/jpeg","url":"https://private.example/a.jpg",
+            "extmetadata":{"LicenseShortName":{"value":"CC0"}}}]}]}}
+        self.assertEqual(artwork.browser_results("commons",raw,"forest",["forest"]),[])

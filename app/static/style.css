@@ -2537,10 +2537,9 @@ kbd {
 .fxColours input[type=color] {height:32px;padding:2px;border:var(--border);border-radius:5px;background:#242528;cursor:pointer;}
 @media(max-width:800px){.proceduralLink span{display:none;}.proceduralLink{padding-inline:5px;}}
 
-.artSearchFields{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:12px}
+.artSearchFields{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr) minmax(0,1fr);gap:12px}
 .artAlternatives{display:flex;flex-wrap:wrap;gap:6px}.artAlternatives:empty{display:none}
 #artDiagnostics{border:var(--border);border-radius:6px;padding:10px;max-width:100%}
 #artDiagnostics summary{cursor:pointer}#artLog{max-height:150px;overflow:auto;overflow-wrap:anywhere;margin-top:8px;display:grid;gap:5px}
 @media(max-width:600px){.artSearchFields{grid-template-columns:1fr}}
 
-#artManual{border:var(--border);border-radius:6px;padding:10px}#artManual summary{cursor:pointer}#artManual .actions{flex-wrap:wrap}#artManual a.outline{display:inline-flex;align-items:center;text-decoration:none;color:inherit}

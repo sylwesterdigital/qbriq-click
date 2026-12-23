@@ -7,9 +7,9 @@ function node(value=''){
    click(){return this.onclick?.()},remove(){}};
 }
 let responses=[],calls=[];
-const c={console,FormData:class{},project:{id:'p',assets:[]},A:{},
+const c={console,FormData,Blob,URL,AbortController,setTimeout,clearTimeout,project:{id:'p',assets:[]},A:{},
  document:{createElement:()=>node()},$:id=>nodes.get(id),esc:String,
- storyboardLength:()=>9,mediaBin:()=>{},refreshStorage:()=>{},
+ storyboardLength:()=>9,mediaBin:()=>{},refreshStorage:()=>{},file:id=>'/api/media/'+id+'?thumb',
  show:(title,markup)=>{
    nodes.clear();
    for(const m of markup.matchAll(/id="([^"]+)"/g))nodes.set('#'+m[1],node());
@@ -20,6 +20,7 @@ const c={console,FormData:class{},project:{id:'p',assets:[]},A:{},
    const r=responses.shift();if(r instanceof Error)throw r;return r;
  }};
 vm.createContext(c);
+vm.runInContext(fs.readFileSync(path.join(__dirname,'../static/artwork-browser.js'),'utf8'),c);
 const source=fs.readFileSync(path.join(__dirname,'../static/storyboard.js'),'utf8');
 vm.runInContext(source.slice(source.indexOf('function artworkPanel('),source.indexOf('// Context-sensitive image director')),c);
 const n=id=>nodes.get('#'+id);
@@ -57,7 +58,8 @@ const item={title:'Router',source:'https://example.org/router',image:'https://ap
  assert.equal(calls[0].data.probe,true);
  assert.equal(calls[0].data.query,'forest');
  assert.match(n('artStatus').textContent,/0 \/ 1 repositories responded/);
- assert.equal(n('artManual').open,true);
+ assert.equal(n('artManual'),undefined);
+ assert.equal(n('artFile'),undefined);
  assert.match(n('artLog').children.at(-1).textContent,/outbound proxy/);
  // Scene replacement keywords survive changes in selection and are reused by automatic search.
  c.artworkPanel({group:1,captions:[{start:0,text:'Marrriiiiiinnnnnnaaaaaaaa nananananaaaaa'},{start:3,text:'forest'},{start:6,text:'night train'}]});
@@ -73,13 +75,45 @@ const item={title:'Router',source:'https://example.org/router',image:'https://ap
  await n('artAuto').onclick();
  assert.equal(calls[0].data.query,'polar teddy bear');
  assert.equal(calls[0].data.context,undefined);
- // Manual browser-download import assigns the image at the selected scene, not another scene.
- c.uploadWithProgress=async()=>({id:'manual',kind:'image',name:'Forest photo'});
- n('artFile').files=[{name:'Forest photo.jpg'}];
- await n('artFile').onchange();
+ // Full direct browser search -> normalise -> automatic image upload -> selected scene.
+ c.artworkPanel({group:1,captions:[{start:0,text:'forest'}]});
+ assert.equal(n('artConnection').value,'browser');
+ const browserItem={...item,title:'Forest',transport:'browser',image:'https://upload.wikimedia.org/thumb.jpg',download_url:'https://upload.wikimedia.org/original.jpg'};
+ const raw={query:{pages:[]}};
+ const plan={transport:'browser',query:'forest',queries:['forest'],sourceCount:1,planToken:'plan',requests:[{id:'commons',variants:[{query:'forest',url:'https://commons.wikimedia.org/w/api.php?origin=*'}]}]};
+ calls=[];let remote=[];
+ c.fetch=async(url,options)=>{
+   remote.push({url,options});
+   assert.equal(options.mode,'cors');assert.equal(options.credentials,'omit');
+   return url.includes('w/api.php')?new Response(JSON.stringify(raw),{headers:{'Content-Type':'application/json'}}):
+     new Response(new Blob(['jpeg bytes'],{type:'image/jpeg'}),{headers:{'Content-Type':'image/jpeg'}});
+ };
+ responses=[plan,{items:[browserItem]},{id:'browserasset',kind:'image',attribution:{...browserItem,importedFrom:{browserTransfer:true}}}];
+ await n('artAuto').onclick();
+ assert.equal(calls[0].data.transport,'browser');
+ assert.equal(calls[1].route,'/api/projects/p/artwork/browser-results');
+ assert.deepEqual(JSON.parse(JSON.stringify(calls[1].data.payload)),raw);
+ assert.equal(calls[2].route,'/api/projects/p/artwork/import');
+ assert.equal(calls[2].data.get('token'),'token');
+ assert.equal(calls[2].data.get('downloadedUrl'),browserItem.download_url);
+ assert.equal(await calls[2].data.get('file').text(),'jpeg bytes');
+ assert.equal(remote.length,2);
  assert.equal(n('artApply').disabled,false);
- assert.match(n('artStatus').textContent,/Imported local image for scene 1/);
- assert.ok(c.project.assets.some(a=>a.id==='manual'));
+ assert.match(n('artStatus').textContent,/1\/1 scenes selected/);
+ assert.ok(c.project.assets.some(a=>a.id==='browserasset'));
+ // A refused direct API is not rerouted to the Studio server or queried again on cooldown.
+ calls=[];remote=[];
+ c.fetch=async(url,options)=>{remote.push({url,options});return new Response('',{status:403});};
+ const denied=await c.artworkBrowserSearch('p',plan);
+ assert.equal(denied.unavailable,true);assert.match(denied.errors[0],/HTTP 403/);
+ const cooled=await c.artworkBrowserSearch('p',plan);
+ assert.equal(cooled.unavailable,true);assert.equal(remote.length,1);assert.equal(calls.length,0);
+ // A server-only repository remains available through explicitly selected server transport.
+ n('artConnection').value='server';n('artConnection').onchange();
+ n('artSource').value='met';
+ responses=[{query:'forest',items:[],errors:[]}];
+ await n('artSearch').onclick();
+ assert.equal(calls[0].data.transport,'server');
  const studio=fs.readFileSync(path.join(__dirname,'../static/studio.js'),'utf8');
  vm.runInContext(studio.slice(studio.indexOf('async function api('),studio.indexOf('function tell(')),c);
  c.fetch=async()=>({ok:false,status:503,headers:{get:()=>null},json:async()=>({error:'Workspace database is busy'})});

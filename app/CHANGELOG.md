@@ -1,5 +1,11 @@
 # Release history
 
+## v0.2.72
+- Remove external browsing/manual-download workflow from Find Artwork. Default to direct anonymous Browser connection for Openverse, Wikimedia Commons, Chicago, Cleveland and Wellcome where the provider permits CORS; Studio server remains an explicit all-seven-source option. No API tokens, browser extensions, third-party proxy or manual file selection.
+- Browser queries use the same keyword planner and licence/result parsers as server searches. Automatically fetch original/large image bytes through approved HTTPS hosts, transfer them to the selected project, re-encode, retain attribution and select the scene. Show the project-local thumbnail after import, then apply selected scenes at their original timing. Single-result Use for scene performs import and selection in one click.
+- Bind browser metadata normalization and transfer to authenticated project-scoped signed tickets; validate metadata shape, source, size, image type and workspace ownership. Record browser-provided licence metadata separately because it is not independently retrieved from the provider by Studio. Do not use Studio for network fetches on this path.
+- Keep anonymous requests credential-free, honour rate limits and refusals, report CORS errors, enforce browser and server transfer limits, and never automatically reroute rejected requests. Test connections now tests the selected connection. Add offline browser search-to-upload, parsing, authorization and deduplication regressions.
+
 ## v0.2.71
 - Add free keyless Cleveland Museum of Art and Wellcome Collection sources with explicit per-image licence checks, creator/source attribution and large-image downloads. Keep all five existing sources.
 - Recognise sung syllables, elongated vocals and non-visual filler captions: use nearby meaningful caption context or skip with an editable keyword prompt. Preserve scene-specific keyword overrides throughout automatic search.

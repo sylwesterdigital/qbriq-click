@@ -7,7 +7,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from email.utils import parsedate_to_datetime
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin, urlparse, urlencode
 
 import requests
 from model import Problem, VERSION
@@ -105,10 +105,25 @@ def open_licence(name, link, creator):
             return "CC BY "+version,f"https://creativecommons.org/licenses/by/{version}/"
     return None
 
-def commons(q):
-    obj=get("https://commons.wikimedia.org/w/api.php",dict(action="query",generator="search",
+BROWSER_SOURCES=("openverse","commons","chicago","cleveland","wellcome")
+def request_spec(name,q):
+    """Fixed, anonymous API endpoints shared between server and browser transports."""
+    if name=="commons":return ("https://commons.wikimedia.org/w/api.php",dict(action="query",generator="search",
            gsrsearch=q+" filetype:bitmap",gsrnamespace=6,gsrlimit=24,prop="imageinfo",
            iiprop="url|extmetadata|mime",iiurlwidth=1000,format="json",formatversion=2,maxlag=5))
+    if name=="chicago":return ("https://api.artic.edu/api/v1/artworks/search",{"q":q,
+            "query[term][is_public_domain]":"true","fields":"id,title,artist_display,image_id,is_public_domain,description","limit":18})
+    if name=="openverse":return ("https://api.openverse.org/v1/images/",{"q":q[:200],"license":"by,cc0,pdm","mature":"false","page_size":20})
+    if name=="cleveland":return ("https://openaccess-api.clevelandart.org/api/artworks/",{"q":q,"cc0":1,"has_image":1,"limit":18})
+    if name=="wellcome":return ("https://api.wellcomecollection.org/catalogue/v2/images",
+            {"query":q,"pageSize":18,"locations.license":"cc0,pdm,cc-by","include":"source.contributors,source.subjects"})
+    raise ValueError("Unsupported browser repository")
+
+def commons(q):
+    url,params=request_spec("commons",q)
+    yield from parse_commons(get(url,params))
+
+def parse_commons(obj):
     pages=obj.get("query",{}).get("pages",[])
     if isinstance(pages,dict):pages=list(pages.values())
     if not isinstance(pages,list):raise RepositoryResponseError("Commons returned unexpected image records")
@@ -129,8 +144,10 @@ def commons(q):
                    download_url=original if allowed(original) else thumb,repository="Wikimedia Commons")
 
 def chicago(q):
-    obj=get("https://api.artic.edu/api/v1/artworks/search",{"q":q,
-            "query[term][is_public_domain]":"true","fields":"id,title,artist_display,image_id,is_public_domain,description","limit":18})
+    url,params=request_spec("chicago",q)
+    yield from parse_chicago(get(url,params))
+
+def parse_chicago(obj):
     for p in records(obj,"data"):
         ident=p.get("image_id") or ""
         if p.get("is_public_domain") is not True or not re.fullmatch("[a-f0-9-]{36}",ident):continue
@@ -177,7 +194,10 @@ def loc(q):
 
 def openverse(q):
     """Anonymous documented Openverse API. Import original only through fixed hosts or the official proxy."""
-    obj=get("https://api.openverse.org/v1/images/",{"q":q[:200],"license":"by,cc0,pdm","mature":"false","page_size":20})
+    url,params=request_spec("openverse",q)
+    yield from parse_openverse(get(url,params))
+
+def parse_openverse(obj):
     for p in records(obj,"results"):
         ident=str(p.get("id",""))
         if not UUID.fullmatch(ident) or p.get("mature") is True:continue
@@ -200,7 +220,10 @@ def openverse(q):
                    fallback_url=proxy+"?full_size=true&compressed=false")
 
 def cleveland(q):
-    obj=get("https://openaccess-api.clevelandart.org/api/artworks/",{"q":q,"cc0":1,"has_image":1,"limit":18})
+    url,params=request_spec("cleveland",q)
+    yield from parse_cleveland(get(url,params))
+
+def parse_cleveland(obj):
     for p in records(obj,"data"):
         if p.get("share_license_status")!="CC0":continue
         images=p.get("images") or {}
@@ -217,8 +240,10 @@ def cleveland(q):
                    repository="Cleveland Museum of Art")
 
 def wellcome(q):
-    obj=get("https://api.wellcomecollection.org/catalogue/v2/images",
-            {"query":q,"pageSize":18,"locations.license":"cc0,pdm,cc-by","include":"source.contributors,source.subjects"})
+    url,params=request_spec("wellcome",q)
+    yield from parse_wellcome(get(url,params))
+
+def parse_wellcome(obj):
     for p in records(obj,"results"):
         src=p.get("source") or {};ident=str(src.get("id",""));image_id=str(p.get("id",""))
         if not re.fullmatch(r"[a-zA-Z0-9]{4,40}",ident) or not re.fullmatch(r"[a-zA-Z0-9]{4,40}",image_id):continue
@@ -342,6 +367,40 @@ def relevance(item,q):
 SOURCES = ("openverse","commons","chicago","met","loc","cleveland","wellcome")
 _cooldown={}
 _lock=threading.Lock()
+
+def browser_requests(plan,names):
+    requests_by_source=[]
+    for name in names:
+        variants=[]
+        for query in plan[:2]:
+            url,params=request_spec(name,query)
+            if name=="commons":
+                params={**params,"origin":"*"}
+            if name=="cleveland":
+                url=url.rstrip("/")
+            variants.append({"query":query,"url":url+"?"+urlencode(params)})
+        requests_by_source.append({"id":name,"variants":variants})
+    return requests_by_source
+
+def browser_results(name,obj,variant,plan):
+    """Normalise browser-supplied public API data. It is NOT independently fetched or authenticated."""
+    parsers={"commons":parse_commons,"chicago":parse_chicago,"openverse":parse_openverse,
+             "cleveland":parse_cleveland,"wellcome":parse_wellcome}
+    if not isinstance(obj,dict) or obj.get("error"):raise RepositoryResponseError("unexpected or error repository JSON")
+    if name not in parsers:raise RepositoryResponseError("unsupported browser repository")
+    items=[]
+    for item in parsers[name](obj):
+        # Source and image URL allowlists apply before anything is signed.
+        if not allowed(item.get("image")):continue
+        item["matched_query"]=variant
+        item["relevance"]=max(relevance(item,q) for q in plan)
+        item["transport"]="browser"
+        item["metadataVerification"]="browser-provided"
+        if any(same_artwork(item,old) for old in items):continue
+        items.append(item)
+        if len(items)>=24:break
+    items.sort(key=lambda item:item["relevance"],reverse=True)
+    return items
 
 def cooldown_duration(e):
     response=getattr(e,"response",None)
