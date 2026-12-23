@@ -208,6 +208,7 @@ async function storyboardPanel(jobId=null, captionsOnly=false) {
         <label><span id="storyQualityLabel">Image resolution</span><select id="storyQuality"><option value="preview" ${draft.quality==='preview'?'selected':''}>Preview · ${storyboardSizes[S.ratio][0]}</option><option value="hd" ${draft.quality==='hd'?'selected':''}>HD · ${storyboardSizes[S.ratio][1]}</option></select></label></div>
       <label class="storyCheck"><input id="storyRefs" type="checkbox" ${draft.refs?'checked':''}> Use selected visual references (${refs})</label>
       <label class="storyCheck"><input id="storyContinuity" type="checkbox" ${draft.continuity?'checked':''}> Carry visual continuity from the previous image</label>
+      <label>Generation scope<select id="storyScope"><option value="all">All caption groups</option></select></label>
       <div id="storyPlan" class="note" role="status"></div>
       <div class="actions"><button class="subtle" data-act="close">Close</button><button id="generateStoryboard" class="primary" ${running?'disabled':''}>${icon('Sparkles')}Generate images</button></div>
       <p class="small" id="storyProviderNote"></p>
@@ -240,7 +241,11 @@ async function storyboardPanel(jobId=null, captionsOnly=false) {
     if (d.style.length>2500) throw Error('Visual direction is too long.');
   }
   function refresh() {
-    const d=readDraft(), video=storyVideo(d.model), x=d.model!=='meta';
+    const d=readDraft(), scope=$('#storyScope'), prior=scope.value;
+    const scopeOptions='<option value="all">All caption groups</option>'+d.captions.map((c,i)=>`<option value="${i}">${i+1} · ${esc(c.text.slice(0,100))}</option>`).join('');
+    if(scope.dataset.options!==scopeOptions){scope.innerHTML=scopeOptions;scope.dataset.options=scopeOptions;scope.value=[...scope.options].some(o=>o.value===prior)?prior:'all';}
+    const single=scope.value!=='all';
+    const video=storyVideo(d.model), x=d.model!=='meta';
     $('#storyGroupLabel').textContent=video?'Captions per scene':'Captions per image';
     $('#storyQualityLabel').textContent=video?'Video resolution':'Image resolution';
     const options=$('#storyQuality').options;
@@ -260,8 +265,10 @@ async function storyboardPanel(jobId=null, captionsOnly=false) {
       validate(d);
       if (!storyboardSourceMatches(d.source)) throw Error('Review timing for the changed soundtrack.');
       if (d.refs&&refs>(d.continuity?9:10)) throw Error('Use fewer visual references (9 with continuity, 10 without).');
-      const plan=storyPlan(d), count=plan.length, price=storyPrice(d,plan), noun=video?'video clips':'images';
-      note.textContent=`${d.captions.length} captions → ${count} ${noun} · ${timecode(storyboardLength(d.source))} · estimated ${money(price)}`;
+      if(single&&video)throw Error("Choose an image model for a single caption.");
+      if(single&&d.captions[+scope.value].end-d.captions[+scope.value].start<.09999)throw Error("Caption must last at least 0.1 seconds.");
+      const plan=single?[{}]:storyPlan(d), count=plan.length, price=storyPrice(d,plan), noun=video?'video clips':'images';
+      note.textContent=`${single?1:d.captions.length} captions → ${count} ${noun} · ${timecode(storyboardLength(d.source))} · estimated ${money(price)}`;
       generation.innerHTML=icon('Sparkles')+`Generate ${count} ${noun} · ${money(price)}`;
       generation.disabled=!!running;
     } catch (e) {note.textContent=e.message;generation.innerHTML=icon('Sparkles')+'Generate images';}
@@ -277,6 +284,7 @@ async function storyboardPanel(jobId=null, captionsOnly=false) {
     draft.source=source; rows.innerHTML=newRows.map(storyboardRow).join('');refresh();
   }
   body.querySelector('#storyboardEditor').addEventListener('input',refresh);
+  $('#storyScope').addEventListener('change',refresh);
   $('#storyModel').addEventListener('change',()=>{const target=$('#storyModelCheckResult');target.hidden=true;target.replaceChildren();});
   $('#storyModelCheck').onclick=()=>checkStoryModel($('#storyModelCheck'),$('#storyModelCheckResult'),$('#storyModel').value);
   rows.onclick=(e)=>{const b=e.target.closest('[data-caption-delete]');if(b){b.closest('.captionRow').remove();refresh();}};
@@ -339,7 +347,7 @@ async function storyboardPanel(jobId=null, captionsOnly=false) {
   $('#findArtwork').onclick=async()=>{try{const d=await saveDraft();if(d.captions.length)storyPlan({...d,model:'meta'});artworkPanel(d);}catch(e){report(e);}};
   generation.onclick=async()=>{
     generation.disabled=true;
-    try{const d=await saveDraft();generation.disabled=false;await storyboardQueue('storyboard',generation,{model:d.model,cents:storyPrice(d,storyPlan(d))});}catch(ex){report(ex);generation.disabled=false;}
+    try{const scope=$('#storyScope').value;const d=await saveDraft();generation.disabled=false;await storyboardQueue('storyboard',generation,{model:d.model,cents:storyPrice(d,scope==='all'?storyPlan(d):[{}]),...(scope==='all'?{}:{captionIndex:+scope})});}catch(ex){report(ex);generation.disabled=false;}
   };
   refresh();
 }
@@ -347,6 +355,7 @@ function storyboardResults(job) {
   const images=job.result.images||[], plan=job.plan||[], complete=images.length===plan.length && plan.length>0;
   const valid=storyboardSourceMatches(job.source), running=activeJob();
   const model=job.draft?.model||'meta', noun=storyVideo(model)?'video clips':'images', kind=storyVideo(model)?'video':'image';
+  const single=plan.length===1&&Number.isInteger(plan[0].singleCaption);
   const remaining=storyPrice(job.draft||{model:'meta',quality:'hd'},plan.slice(images.length));
   show('Storyboard results',`<div class="stack">
     <div class="row"><h3>${images.length} of ${plan.length} ${noun}</h3><div class="spacer"></div><span class="${job.status==='failed'?'danger':'small'}">${esc(job.message||job.status)}</span></div>
@@ -354,22 +363,44 @@ function storyboardResults(job) {
     ${!valid?'<div class="note">The soundtrack changed. These results remain in Media, but their original timing must match the soundtrack before applying.</div>':''}
     <div class="storyResultGrid">${plan.map((p,i)=>`<article>${images[i]? `<button data-item="${images[i]}" title="Preview scene ${i+1}"><img loading="lazy" src="${file(images[i],true)}" alt=""></button>`:'<div class="storyPlaceholder">'+icon('Image')+'</div>'}
       <div class="small">${timecode(p.start)} – ${timecode(p.start+p.duration)}</div><p>${esc(p.text)}</p></article>`).join('')}</div>
-    <p>${complete ? 'Replace the '+S.shots.length+' current picture clips with this timed sequence. Your soundtrack and media stay unchanged. Undo restores the previous cut.' : 'Completed results are saved in Media. Check the provider for interrupted requests before resuming. A known xAI request ID will be reused without resubmitting that scene.'}</p>
+    <p>${complete ? single?'Replace only this caption time range. Other footage and soundtrack remain unchanged.':'Replace the '+S.shots.length+' current picture clips with this timed sequence. Your soundtrack and media stay unchanged. Undo restores the previous cut.' : 'Completed results are saved in Media. Check the provider for interrupted requests before resuming. A known xAI request ID will be reused without resubmitting that scene.'}</p>
     <div class="actions"><button class="outline" data-act="storyboard">${job.status==='failed'&&model!=='meta'?'Change model / storyboard':'Back to captions'}</button><div class="spacer"></div>
+    ${single&&complete?`<button id="regenerateCaption" class="outline" ${running?'disabled':''}>Regenerate caption · ${money(storyPrice(job.draft,plan))}</button>`:''}
     ${complete?`<button id="applyStoryboard" class="primary" ${valid?'':'disabled'}>${icon('Film')}Place ${images.length} ${noun} on timeline</button>`:
       job.status==='failed'&&valid?`<button id="resumeStoryboard" class="primary" ${running?'disabled':''}>Resume ${plan.length-images.length} ${noun} · ${money(remaining)}</button>`:''}</div>
     </div>`,true);
   body.dataset.storyboard='results';cleanup=()=>delete body.dataset.storyboard;
   const apply=$('#applyStoryboard');
-  if (apply) apply.onclick=()=>{
+  if (apply) apply.onclick=async()=>{
     if(!storyboardSourceMatches(job.source))return tell('The soundtrack changed.');
     if(!images.every(id=>A[id]?.kind===kind))return tell('Reload this project to see the generated media.');
+    if(single){
+      const pid=project.id,snapshot=JSON.stringify(S.shots), ranges=[{start:plan[0].start,end:plan[0].start+plan[0].duration}], chosen=new Map([[0,images[0]]]);
+      apply.disabled=true;
+      try{
+        let next=artworkSequence(S.shots,ranges,chosen,null);
+        if(next.some(c=>!c.id)){
+          const canvas=document.createElement('canvas');canvas.width=canvas.height=320;canvas.getContext('2d').fillRect(0,0,320,320);
+          const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+          const asset=await uploadWithProgress(pid,new File([blob],'Storyboard black placeholder.png',{type:'image/png'}),apply);
+          if(project.id!==pid)return;A[asset.id]=asset;project.assets.unshift(asset);mediaBin();refreshStorage();next=artworkSequence(S.shots,ranges,chosen,asset.id);
+        }
+        if(project.id!==pid||!storyboardSourceMatches(job.source)||JSON.stringify(S.shots)!==snapshot)throw Error('Timeline changed; retry application.');
+        hide();stop();edit('Placed caption image',()=>{S.shots=next;lane='video';selected=0;multiClips.clear();selectionAnchor=-1;});
+      }catch(e){report(e);}finally{apply.disabled=false;}return;
+    }
     hide();stop();
     edit('Placed lyrics storyboard',()=>{
       S.shots=plan.map((p,i)=>({id:images[i],start:0,duration:p.duration}));
       lane='video';selected=0;pos=0;multiClips.clear();selectionAnchor=-1;
     });
     tell('Storyboard placed on the picture track.');
+  };
+  const regen=$('#regenerateCaption');
+  if(regen)regen.onclick=()=>{
+    const d=S.storyboard, i=plan[0].singleCaption, c=d?.captions[i];
+    if(!c||!storyboardSourceMatches(job.source)||c.text!==plan[0].text||c.start!==plan[0].start||Math.abs(c.end-c.start-plan[0].duration)>.001||d.model!==job.draft.model||d.quality!==job.draft.quality||d.style!==job.draft.style)return tell('Caption or settings changed. Return to captions and select the caption again.');
+    storyboardQueue('storyboard',regen,{captionIndex:i,model:d.model,cents:storyPrice(d,[{}])});
   };
   const checkButton=$('#resultModelCheck');
   if(checkButton)checkButton.onclick=()=>checkStoryModel(checkButton,$('#resultModelCheckResult'),model);

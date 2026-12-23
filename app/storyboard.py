@@ -122,7 +122,15 @@ def enqueue_task(kind, state, assets, obj):
               "Paste or import up to 24,000 characters of source lyrics.")
         state["storyboardTask"] = {"lyrics": lyrics.strip()}
         return None  # token-billed, never display as free
-    shots = plan(draft)
+    single = obj.get("captionIndex")
+    if single is not None:
+        check(type(single) is int and 0 <= single < len(draft["captions"]), "Invalid caption selection.")
+        check(not xai.video(draft.get("model")), "Choose an image model for a single caption.")
+        row = draft["captions"][single]
+        check(row["end"] - row["start"] >= .09999, "Caption must last at least 0.1 seconds.")
+        shots = [dict(start=row["start"], duration=round(row["end"]-row["start"],3), text=row["text"], singleCaption=single)]
+    else:
+        shots = plan(draft)
     if draft["refs"]:
         images = [i for i in state["refs"] if assets[i]["kind"] == "image"]
         check(len(images) <= (9 if draft["continuity"] else 10),

@@ -1,5 +1,10 @@
 # Release history
 
+## v0.2.58
+- Generate or regenerate a single caption image independently of batch grouping.
+- Preserve generated variations in Media and apply individual caption ranges without replacing the entire cut.
+- Add single-caption plan regression coverage; no new dependencies.
+
 ## v0.2.57
 - Update provider credentials in place without rebuilding or reopening Workspace.
 - Preserve expanded provider and scroll position; prevent duplicate saves and refresh key status.

@@ -107,3 +107,6 @@ Workspace provider diagnostics validate entered or saved keys without generation
 Workspace uses compact provider cards with adjacent Test, Save and Remove controls, consolidated dashboard links and optional temporary billing credentials. Saving keeps the selected provider open and clears the credential input.
 
 Workspace credential saves and removals update the existing provider card in place without closing the dialog.
+
+### Individual caption images
+Select a single caption in Generation scope to generate one image with the chosen image provider. Regenerate from its results, retain earlier variations in Media, and apply only its caption time range. Batch generation remains available.

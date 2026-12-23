@@ -51,6 +51,13 @@ class StoryboardTests(unittest.TestCase):
         self.assertEqual(r.status_code,200,r.json)
         return self.project()["state"]
 
+    def test_single_caption_plan_and_price(self):
+        self.save_draft([dict(start=2,end=4,text="First"),dict(start=8,end=11,text="Second")],group=2)
+        r=self.queue("storyboard",1,captionIndex=1)
+        self.assertEqual(r.status_code,202,r.json)
+        result=self.result(r.json["id"])
+        self.assertEqual(result["plan"],[dict(start=8,duration=3,text="Second",singleCaption=1)])
+
     def test_transcription_correction_and_full_cut(self):
         outer=self
         class Fake:
