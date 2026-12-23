@@ -198,6 +198,7 @@ async function openProject(id, resume = false) {
   $('#studio').hidden = false;
   project = next;
   imageDirectorKey = '';
+  imageDirectorMode = 'selection';
   S = project.state;
   A = Object.fromEntries(next.assets.map((a) => [a.id, a]));
   localStorage.setItem('qbriq:last:' + me.user, id);
@@ -533,6 +534,7 @@ function sync(force = false) {
   syncMusic(force);
   syncCaptions(force || changed);
   moveNeedle();
+  if(imageDirectorMode==='playhead'&&!playing)imageDirector();
 }
 function stop() {
   playing = false;
@@ -540,6 +542,7 @@ function stop() {
   movie.pause();
   audio.pause();
   $('.play').innerHTML = icon('Play');
+  if(project&&imageDirectorMode==='playhead')imageDirector();
 }
 function play() {
   if (playing) return stop();

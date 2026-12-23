@@ -1,5 +1,11 @@
 # Release history
 
+## v0.2.64
+- Add Image at playhead in the timeline toolbar and image director. Generate one still with an editable duration and any supported image model, even without a soundtrack.
+- Review and place at the snapshotted playhead interval. Preserve surrounding footage, still-image source offsets and the soundtrack; prevent stale or invalid placements before paid generation.
+- Reuse one project-owned black spacer if the requested start lies beyond existing footage. Save prompt provenance and preserve placement snapshots when cloning.
+- Add offline placement, generation and spacer regression tests. No new runtime dependencies.
+
 ## v0.2.63
 - Save each generated image’s editable prompt, submitted prompt, model, quality and reference provenance with its media record; recover older prompts from saved storyboard jobs.
 - Compact the image director with the selected clip, editable prompt, model/quality and a collapsed searchable thumbnail picker. The current image is the default editing reference.

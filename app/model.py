@@ -129,12 +129,14 @@ def copy_project_records(db, source, name, assets, ids):
             for clip in state["storyboard"]["source"]:
                 clip["id"] = mapped(clip["id"])
         for shot in state.get("storyboardTask", {}).get("plan", []):
-            target = shot.get("clipImage")
+            target = shot.get("clipImage") or shot.get("playheadImage")
             if target and target.get("project") == old:
                 target["project"] = pid
-                target["clip"]["id"] = mapped(target["clip"]["id"])
-                for clip in target["timeline"]:
-                    clip["id"] = mapped(clip["id"])
+                if "clip" in target:
+                    target["clip"]["id"] = mapped(target["clip"]["id"])
+                for clip in target["timeline"] + target.get("placement", []):
+                    if "id" in clip:
+                        clip["id"] = mapped(clip["id"])
         result = state.get("storyboardResult")
         if result and "images" in result:
             result["images"] = [mapped(ident) for ident in result["images"]]

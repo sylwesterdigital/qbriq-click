@@ -1,5 +1,7 @@
 """Offline generation provenance and split-clip targets, with genuine stored media."""
 import json
+import shutil
+import subprocess
 import tempfile
 import time
 import unittest
@@ -142,3 +144,103 @@ class ImageGenerationTests(unittest.TestCase):
         self.assertEqual(gen["model"], openai_images.MODELS[0])
         self.assertEqual(gen["quality"], "preview")
         self.assertEqual(gen["references"], [])
+
+    def test_playhead_new_image_without_soundtrack(self):
+        state, assets = self.project()
+        state.update(shots=[], music=[], song=None)
+        prompt = "A bear behind the Wi-Fi router"
+        jid = self.enqueue(state, assets,
+                           playheadImage=dict(start=22.8, duration=3.25, timeline=[]),
+                           model=xai.IMAGE, imagePrompt=prompt, quality="preview", imageRefs=[])
+        calls = []
+        class Fake:
+            def __init__(self, token): pass
+            def prepare(self, model, prefer=None): return xai.API
+            def submit(self, m, q, ratio, text, seconds, standard=True, references=()):
+                calls.append(text)
+                assert not references
+                return {"url":"https://imgen.x.ai/image.jpg"}
+            def download(self, url, path, m): path.write_bytes((model.BASE/"demo/0.jpg").read_bytes())
+        with patch("xai.Client", Fake):
+            self.assertTrue(worker.Worker(self.store).step())
+            self.assertTrue(worker.Worker(self.store).step())
+        result, assets = self.result(jid)
+        ident = result["storyboardResult"]["images"][0]
+        shot = result["storyboardTask"]["plan"][0]
+        target = shot["playheadImage"]
+        self.assertEqual((shot["start"], shot["duration"]), (22.8,3.25))
+        self.assertEqual(target["placement"], [
+            dict(slot="gap",start=0,duration=22.8),
+            dict(slot="generated",start=0,duration=3.25)])
+        self.assertEqual(target["index"], 1)
+        self.assertEqual(assets[ident]["imageGeneration"]["prompt"], prompt)
+        self.assertEqual(calls[0].strip(),prompt)
+        self.assertEqual(result["shots"],[])
+        self.assertTrue(storyboard.direct_image_task([shot]))
+        # A single actual, project-owned spacer is generated and reused.
+        blank = storyboard.timeline_gap_asset(self.store,self.pid,self.owner)
+        self.assertEqual(blank,storyboard.timeline_gap_asset(self.store,self.pid,self.owner))
+        self.assertEqual(blank["origin"],"timeline-gap")
+        self.assertTrue((self.store.files/blank["file"]).is_file())
+        self.assertTrue((self.store.files/(blank["id"]+".thumb.jpg")).is_file())
+        with self.assertRaisesRegex(model.Problem,"Project unavailable"):
+            storyboard.timeline_gap_asset(self.store,self.pid,"another-user")
+        with self.store.db() as db:
+            items=model.mapping(db,self.pid)
+            self.assertEqual(sum(a.get("origin")=="timeline-gap" for a in items.values()),1)
+        placed=[dict(id=blank["id"],start=0,duration=22.8),dict(id=ident,start=0,duration=3.25)]
+        self.assertEqual(model.normalize(dict(shots=placed),items)["shots"],placed)
+
+    def test_playhead_inside_still_and_video_keeps_offsets(self):
+        state, assets = self.project()
+        image = state["shots"][0]["id"]
+        video = model.uid()
+        assets[video] = dict(id=video,kind="video",duration=30)
+        track=[dict(id=image,start=0,duration=4),dict(id=video,start=3,duration=8,speed=2),dict(id=image,start=0,duration=5)]
+        placed,index=storyboard.playhead_placement(track,assets,2,4)
+        self.assertEqual(index,1)
+        self.assertEqual(placed,[
+            dict(id=image,start=0,duration=2),
+            dict(slot="generated",start=0,duration=4),
+            dict(id=video,start=7,duration=6,speed=2),
+            dict(id=image,start=0,duration=5)])
+        stills,index=storyboard.playhead_placement(track,assets,1,1)
+        self.assertEqual(stills[2],dict(id=image,start=0,duration=2))
+        self.assertEqual(sum(c["duration"] for c in placed),17)
+        with self.assertRaisesRegex(model.Problem,"shorter than 0.1"):
+            storyboard.playhead_placement(track,assets,.05,2)
+        with self.assertRaisesRegex(model.Problem,"20-minute"):
+            storyboard.playhead_placement(track,assets,1199,2)
+        with self.assertRaisesRegex(model.Problem,"picture track changed"):
+            self.enqueue(state,assets,playheadImage=dict(start=1,duration=2,timeline=[]),imagePrompt="test")
+
+    def test_playhead_placement_clone_snapshot(self):
+        state, assets = self.project()
+        original = state["shots"][0]["id"]
+        jid = self.enqueue(state, assets,playheadImage=dict(start=2,duration=1,timeline=state["shots"]),
+                           model="meta",imagePrompt="New scene")
+        class Fake:
+            def __init__(self,token): pass
+            def generate_image(self,prompt,size,owner,refs,output):
+                output.write_bytes((model.BASE/"demo/1.jpg").read_bytes())
+        self.assertTrue(worker.Worker(self.store, Fake).step())
+        with self.store.db(True) as db:
+            original_job=json.loads(db.execute("SELECT state FROM jobs WHERE id=?",(jid,)).fetchone()[0])
+            asset_rows=model.mapping(db,self.pid)
+            source=db.execute("SELECT * FROM projects WHERE id=?",(self.pid,)).fetchone()
+            with self.store.copy_media(asset_rows) as ids:
+                cloned_pid=model.copy_project_records(db,source,"copy",asset_rows,ids)
+            cloned_job=json.loads(db.execute("SELECT state FROM jobs WHERE project=? AND kind='storyboard'",(cloned_pid,)).fetchone()[0])
+            target=cloned_job["storyboardTask"]["plan"][0]["playheadImage"]
+            self.assertEqual(target["project"],cloned_pid)
+            self.assertEqual(target["placement"][0]["id"],ids[original])
+            self.assertEqual(target["placement"][2]["id"],ids[original])
+            self.assertEqual(target["placement"][1]["slot"],"generated")
+            self.assertEqual(cloned_job["storyboardResult"]["images"],[ids[i] for i in original_job["storyboardResult"]["images"]])
+
+
+    @unittest.skipUnless(shutil.which("node"), "Optional Node.js unavailable")
+    def test_playhead_ui_contract(self):
+        script = Path(__file__).with_name("test_playhead_ui.js")
+        proc = subprocess.run(["node", str(script)], capture_output=True,text=True,timeout=15)
+        self.assertEqual(proc.returncode,0,proc.stdout+proc.stderr)

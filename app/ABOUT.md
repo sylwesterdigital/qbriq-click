@@ -115,3 +115,7 @@ Select a single caption in Generation scope to generate one image with the chose
 Select an image clip to open the compact image director. Generated images retain their editable prompts, model and quality; older prompts are recovered from saved storyboard jobs when available. Use Meta or Grok Imagine 2.0 to edit the selected image or add references with the searchable thumbnail picker; OpenAI and the original Grok model are text-only here. Split a still and generate a variation for either section. Review and replace only that exact clip; its duration, the other section, original media and soundtrack remain unchanged.
 
 Grok Imagine 2.0 supports single and multi-image editing with up to five source images, including previous-scene continuity.
+
+
+### New image at playhead
+Move the playhead to the desired start, select **Image at playhead**, set the clip duration and prompt, and generate with an image model. Review the result and select Place at the saved time. The exact interval is replaced or extended without shifting existing footage or music. Any uncovered interval before it uses a reusable black spacer. A generation remains in Media if the picture track changed before applying.

@@ -669,6 +669,11 @@ def create_app(root=None, public=None):
             stage = uploads.get((g.user["id"], pid, token))
         return {"stage": stage or "Waiting for server to receive upload"}
 
+    @app.post("/api/projects/<pid>/timeline-gap")
+    def timeline_gap(pid):
+        rate("upload", 80, 600)
+        return storyboard.timeline_gap_asset(store, pid, g.user["id"])
+
     @app.post("/api/projects/<pid>/media")
     def upload(pid):
         rate("upload", 80, 600)
@@ -949,7 +954,7 @@ def create_app(root=None, public=None):
                     check(prior, "Failed storyboard job unavailable.", 404)
                     old = json.loads(prior["state"])
                     old_plan = old.get("storyboardTask", {}).get("plan", [])
-                    if not (old_plan and old_plan[0].get("clipImage")):
+                    if not storyboard.direct_image_task(old_plan):
                         check(storyboard.music(old, assets) == storyboard.music(state, assets),
                               "The soundtrack changed. Review the captions again.")
                     results = old.get("storyboardResult", {}).get("images", [])

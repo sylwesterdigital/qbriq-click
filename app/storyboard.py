@@ -3,11 +3,13 @@
 import json
 import math
 import time
+import tempfile
+from pathlib import Path
 
 import media
 import xai
 import openai_images
-from model import Problem, check, dumps, media_add, normalize, number, record, uid
+from model import Problem, check, dumps, mapping, media_add, normalize, number, record, uid
 
 KINDS = ("caption", "align", "storyboard")
 MAX_CAPTIONS = 600
@@ -108,18 +110,97 @@ def price_for_caption(source):
     return math.ceil(length(source) / 200)
 
 
+def playhead_placement(shots, assets, start, duration):
+    """Prepare a contiguous picture edit without moving any existing footage."""
+    start_ms, duration_ms = round(start * 1000), round(duration * 1000)
+    end_ms = start_ms + duration_ms
+    total_ms = sum(round(c["duration"] * 1000) for c in shots)
+    check(0 <= start_ms and duration_ms >= 100 and end_ms <= 1200000,
+          "Choose a range of at least 0.1 seconds inside the 20-minute timeline.")
+    out = []
+
+    def preserve(lo, hi):
+        cursor = 0
+        for clip in shots:
+            finish = cursor + round(clip["duration"] * 1000)
+            a, b = max(lo, cursor), min(hi, finish)
+            if b > a:
+                still = assets[clip["id"]]["kind"] == "image"
+                offset = 0 if still else round(clip["start"] + (a - cursor) / 1000 * clip.get("speed", 1), 3)
+                out.append(dict(clip, start=offset, duration=(b-a)/1000))
+            cursor = finish
+            if cursor >= hi:
+                break
+
+    preserve(0, min(start_ms, total_ms))
+    if start_ms > total_ms:
+        out.append(dict(slot="gap", start=0, duration=(start_ms-total_ms)/1000))
+    index = len(out)
+    out.append(dict(slot="generated", start=0, duration=duration_ms/1000))
+    preserve(end_ms, total_ms)
+    check(len(out) <= 180 and all(c["duration"] >= .1 for c in out),
+          "This range leaves a clip or gap shorter than 0.1 seconds or exceeds 180 shots. Adjust the playhead or duration.")
+    return out, index
+
+
+def timeline_gap_asset(store, pid, owner):
+    """Provide one project-owned black spacer for gaps, including across reloads."""
+    info = None
+    try:
+        with store.db(True) as db:
+            row = db.execute("SELECT state FROM projects WHERE id=? AND owner=?", (pid, owner)).fetchone()
+            check(row, "Project unavailable.", 404)
+            for item in mapping(db, pid).values():
+                if (item.get("origin") == "timeline-gap" and item.get("kind") == "image"
+                        and (store.files/item["file"]).is_file()
+                        and (store.files/(item["id"]+".thumb.jpg")).is_file()):
+                    return item
+            store.require_space(db, owner)
+            with tempfile.TemporaryDirectory(dir=store.root) as folder:
+                path = Path(folder)/"black.png"
+                # Small solid black source; the existing trusted ingestion path creates both JPEGs.
+                media.ff("-f", "lavfi", "-i", "color=c=black:s=32x32", "-frames:v", "1", path)
+                info = media.ingest(path, "image", store.files, uid(), json.loads(row["state"])["ratio"])
+            info.update(name="Black timeline gap", origin="timeline-gap")
+            store.require_space(db, owner, info["size"])
+            media_add(db, pid, info)
+            record(db, pid, "Created black timeline gap")
+        return info
+    except Exception:
+        if info:
+            (store.files/info["file"]).unlink(missing_ok=True)
+            (store.files/(info["id"]+".thumb.jpg")).unlink(missing_ok=True)
+        raise
+
+
+def direct_image_task(plan):
+    return bool(plan and (plan[0].get("clipImage") or plan[0].get("playheadImage")))
+
+
 def enqueue_task(kind, state, assets, obj):
     source = music(state, assets)
-    if kind == "storyboard" and "clipImage" in obj:
-        target = obj["clipImage"]
-        check(isinstance(target, dict), "Invalid image clip.")
-        index = target.get("index")
-        check(type(index) is int and 0 <= index < len(state["shots"]), "Select an image clip.")
-        clip = state["shots"][index]
-        check(clip["id"] == target.get("id") and assets[clip["id"]]["kind"] == "image", "Image clip changed.")
-        if "timeline" in target:
-            check(normalize({"shots": target["timeline"]}, assets)["shots"] == state["shots"],
-                  "The picture track changed. Select the image again.", 409)
+    if kind == "storyboard" and ("clipImage" in obj or "playheadImage" in obj):
+        check(not ("clipImage" in obj and "playheadImage" in obj), "Choose one image placement.")
+        at_head = "playheadImage" in obj
+        target = obj["playheadImage"] if at_head else obj["clipImage"]
+        check(isinstance(target, dict), "Invalid image placement.")
+        if at_head or "timeline" in target:
+            check(normalize({"shots": target.get("timeline")}, assets)["shots"] == state["shots"],
+                  "The picture track changed. Select the placement again.", 409)
+        if at_head:
+            start = number(target.get("start"), 0, 1200)
+            duration = number(target.get("duration"), .1, 1200)
+            placement, index = playhead_placement(state["shots"], assets, start, duration)
+            target_data = dict(playheadImage=dict(timeline=state["shots"], project=obj.get("project"),
+                                                  placement=placement, index=index))
+        else:
+            index = target.get("index")
+            check(type(index) is int and 0 <= index < len(state["shots"]), "Select an image clip.")
+            clip = state["shots"][index]
+            check(clip["id"] == target.get("id") and assets[clip["id"]]["kind"] == "image", "Image clip changed.")
+            start = round(sum(c["duration"] for c in state["shots"][:index]),3)
+            duration = clip["duration"]
+            target_data = dict(clipImage=dict(index=index, clip=clip.copy(), timeline=state["shots"], project=obj.get("project")))
         model = obj.get("model", "meta")
         check(model in ("meta",) + xai.MODELS + openai_images.MODELS and not xai.video(model), "Choose an image model.")
         prompt = obj.get("imagePrompt")
@@ -132,7 +213,7 @@ def enqueue_task(kind, state, assets, obj):
         state["refs"] = list(dict.fromkeys(refs))
         draft = dict(model=model, source=source, captions=[], group=1, quality=quality, style=prompt.strip(), lyrics="", refs=bool(refs), continuity=False)
         state["storyboard"] = draft
-        shots = [dict(start=round(sum(c["duration"] for c in state["shots"][:index]),3), duration=clip["duration"], text=prompt.strip(), clipImage=dict(index=index, clip=clip.copy(), timeline=state["shots"], project=obj.get("project")))]
+        shots = [dict(start=start, duration=duration, text=prompt.strip(), **target_data)]
         state["storyboardTask"] = {"plan": shots}
         state["storyboardResult"] = {"images": []}
         return batch_price(draft, shots)
@@ -251,7 +332,7 @@ def size_for(draft, ratio):
 def image_prompt(draft, shots, index, references, previous):
     p = shots[index]
     text = (draft["style"] or DEFAULT_STYLE) + "\n"
-    if p.get("clipImage"):
+    if p.get("clipImage") or p.get("playheadImage"):
         return text + ("Use " + ", ".join(f"@Image{i+1}" for i in range(references)) + " as visual references." if references else "")
     if references:
         text += "Use " + ", ".join(f"@Image{i+1}" for i in range(references)) + " as visual direction for the world and characters.\n"
@@ -265,7 +346,7 @@ def image_prompt(draft, shots, index, references, previous):
 
 def image_generation(draft, shots, index, refs=(), previous=None, submitted=None):
     """Keep the editable creative prompt separate from automatically added reference instructions."""
-    prompt = draft["style"] if shots[index].get("clipImage") else image_prompt(draft, shots, index, 0, False).strip()
+    prompt = draft["style"] if shots[index].get("clipImage") or shots[index].get("playheadImage") else image_prompt(draft, shots, index, 0, False).strip()
     if submitted is None:
         submitted = image_prompt(draft, shots, index, len(refs), bool(previous))
         if draft.get("model") == xai.IMAGE and (refs or previous):

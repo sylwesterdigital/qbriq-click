@@ -2455,3 +2455,15 @@ kbd {
 .imageDirectorActions .icon {flex:none;}
 #clipImageCost {white-space:nowrap;font-variant-numeric:tabular-nums;}
 @media(max-width:650px) {.imageDirectorSettings {grid-template-columns:minmax(0,1fr) minmax(100px,.6fr);}}
+
+/* Explicit still generation at the playhead; keep existing clip variation separate. */
+.imageAtHeadLink {flex-shrink:0;gap:5px;font-size:11px;padding:5px 8px;}
+.imageAtHeadLink svg {width:15px;height:15px;color:var(--lime);}
+.imageDirectorSelection>div {flex:1;}
+.imageDirectorSelection>button {flex:none;}
+.headImageTiming {display:grid;grid-template-columns:minmax(65px,1fr) minmax(87px,1fr) auto;gap:7px;align-items:end;}
+.headImageTiming>div {display:grid;gap:4px;}
+.headImageTiming strong {font-size:16px;font-variant-numeric:tabular-nums;}
+.headImageTiming input {width:100%;min-width:0;}
+#headImageRange {margin-top:-4px;font-variant-numeric:tabular-nums;}
+@media(max-width:650px) {.imageAtHeadLink span {display:none;} .imageAtHeadLink {padding:5px;}}
