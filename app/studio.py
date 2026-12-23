@@ -861,6 +861,15 @@ def create_app(root=None, public=None):
                         plan=state.get("storyboardTask", {}).get("plan", []),
                         result=state.get("storyboardResult", {}), ratio=state["ratio"])
 
+    @app.get("/api/projects/<pid>/jobs/<jid>/procedural")
+    def procedural_result(pid, jid):
+        with store.db() as db:
+            project(db, pid)
+            job = db.execute("SELECT * FROM jobs WHERE project=? AND id=? AND kind='procedural'", (pid,jid)).fetchone()
+            check(job, "Procedural job unavailable.", 404)
+            state = json.loads(job["state"])
+            return dict(id=jid, status=job["status"], output=job["output"], task=state["proceduralTask"])
+
     def failed_export(db, pid, jid):
         project(db, pid)
         job = db.execute("SELECT * FROM jobs WHERE project=? AND id=? AND kind='export' AND status='failed'",
@@ -916,7 +925,7 @@ def create_app(root=None, public=None):
         rate("jobs", 40, 600)
         obj = data()
         kind = obj.get("kind")
-        check(kind in ("muse", "export") + storyboard.KINDS, "Unsupported job.")
+        check(kind in ("muse", "export", "procedural") + storyboard.KINDS, "Unsupported job.")
         with store.db(True) as db:
             row = project(db, pid)
             check(
@@ -942,7 +951,11 @@ def create_app(root=None, public=None):
             state = normalize(json.loads(row["state"]), assets)
             price = 0
             resume_remote = None
-            if kind != "export":
+            if kind == "procedural":
+                import procedural
+                task = procedural.enqueue(state, assets, obj, pid)
+                procedural.require_space(store, db, g.user["id"], task)
+            elif kind != "export":
                 # Check the actual snapshotted provider after building/resuming the task.
                 if kind == "muse":
                     price = quote(state, assets)
@@ -1031,8 +1044,8 @@ def create_app(root=None, public=None):
             )
             labels = {"muse": "Requested Muse video", "export": "Started MP4 export",
                       "caption": "Requested vocal transcription", "align": "Requested lyrics correction",
-                      "storyboard": "Requested storyboard images"}
-            record(db, pid, "Started test MP4 export" if kind == "export" and state.get("exportRange") else labels[kind], None if kind in storyboard.KINDS or (kind == "export" and state.get("exportRange")) else state)
+                      "storyboard": "Requested storyboard images", "procedural": "Queued procedural graphics clip"}
+            record(db, pid, "Started test MP4 export" if kind == "export" and state.get("exportRange") else labels[kind], None if kind in storyboard.KINDS or kind == "procedural" or (kind == "export" and state.get("exportRange")) else state)
         return {"id": ident}, 202
 
     # Mount the original motion engine under an isolated URL and cookie scope.

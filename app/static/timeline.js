@@ -708,6 +708,7 @@ function openClipMenu(x, y, focus = false) {
         : ''
     }
     ${s ? menuButton('trim', slipLimit(s) ? 'Trim or slip…' : 'Trim clip…', 'SlidersHorizontal') + menuButton('split', 'Split at playhead', 'Scissors', 'S') + '<hr>' : ''}
+    ${s && lane==='video' ? menuButton('procedural','Procedural FX…','Grid2x2') : ''}
     ${s ? menuButton('duplicate', 'Duplicate', 'Copy', 'Shift D') + menuButton('copy', 'Copy', 'Copy', modLabel + ' C') : ''}
     ${menuButton('paste', 'Paste', 'FolderPlus', modLabel + ' V', !clipCopy)}
     ${s ? `<div class="moveRow">${menuButton('moveLeft', 'Left', 'MoveLeft', '', selected === 0)}${menuButton('moveRight', 'Right', 'MoveRight', '', selected === clipsFor(lane).length - 1)}</div><hr>` + menuButton('remove', 'Remove clip', 'Trash2', 'X') : ''}`;

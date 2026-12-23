@@ -56,6 +56,7 @@ const storyboardJobName = (j) => ({
   align: 'Lyrics correction · Muse Spark',
   storyboard: (storyModels[j.model]||'Storyboard') + ' · ' + money(j.price),
   export: 'MP4 export',
+  procedural: 'Procedural FX · local render',
   muse: 'Muse Video 2 · ' + money(j.price),
 })[j.kind] || j.kind;
 

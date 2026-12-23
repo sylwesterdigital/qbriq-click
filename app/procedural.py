@@ -1,0 +1,203 @@
+"""Local audio-reactive graphics clips; private FFmpeg/C++ pipeline, no provider calls."""
+import hashlib
+import math
+import re
+import shutil
+import subprocess
+import time
+import unicodedata
+from pathlib import Path
+
+import creative
+import media
+from caption_overlay import current_rows
+from model import check, number, normalize as normalize_state
+from storyboard import playhead_placement
+
+SHAPES = ("dot", "line", "square", "cross", "triangle", "diamond", "ascii", "mixed")
+PATTERNS = ("spectrum", "ripple", "wave", "scatter")
+REACTIONS = ("bands", "volume", "bass", "mid", "top", "accent")
+DEFAULT = dict(mode="generate", shape="dot", pattern="spectrum", reaction="bands", columns=24,
+               size=70, sensitivity=100, opacity=85, foreground="#d7ff85", accent="#ff466f",
+               background="#101115", resolution="720p", seed=42, captions=True, alphabet="QB RIQ 0123456789 +-*")
+MAX_SECONDS = 120
+SOURCE = Path(__file__).with_name("procedural_core.txt")
+
+
+def normalize(raw):
+    check(isinstance(raw, dict), "Invalid procedural graphics settings.")
+    out = dict(DEFAULT)
+    for key, options in (("mode", ("generate", "overlay")), ("shape", SHAPES),
+                         ("pattern", PATTERNS), ("reaction", REACTIONS), ("resolution", ("720p", "1080p"))):
+        v = raw.get(key, out[key])
+        check(isinstance(v, str) and v in options, "Choose a valid procedural graphics option.")
+        out[key] = v
+    for key, lo, hi in (("columns", 4, 64), ("size", 10, 100), ("sensitivity", 0, 200),
+                        ("opacity", 10, 100), ("seed", 0, 4294967295)):
+        v = raw.get(key, out[key])
+        check(type(v) is int and lo <= v <= hi, f"Procedural {key} is out of range.")
+        out[key] = v
+    for key in ("foreground", "accent", "background"):
+        v = raw.get(key, out[key])
+        check(isinstance(v, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", v), "Choose valid RGB colours.")
+        out[key] = v.lower()
+    v = raw.get("captions", True)
+    check(type(v) is bool, "Invalid caption reaction setting.")
+    out["captions"] = v
+    v = raw.get("alphabet", out["alphabet"])
+    check(isinstance(v, str) and 1 <= len(v) <= 120 and bool(v.strip()), "Enter 1–120 ASCII characters.")
+    out["alphabet"] = ascii_text(v) or DEFAULT["alphabet"]
+    return out
+
+
+def ascii_text(text):
+    normalized = unicodedata.normalize("NFKD", text.upper()).encode("ascii", "ignore").decode()
+    return "".join(c for c in normalized if 32 <= ord(c) <= 126).strip()
+
+
+def enqueue(state, assets, obj, pid):
+    settings = normalize(obj.get("settings", {}))
+    start = number(obj.get("start"), 0, 1200)
+    duration = number(obj.get("duration"), .1, MAX_SECONDS)
+    check(start + duration <= 1200.00001, "The procedural range exceeds the 20-minute timeline.")
+    check(normalize_state(dict(shots=obj.get("timeline")), assets)["shots"] == state["shots"],
+          "Picture track changed. Open Procedural FX again.", 409)
+    if settings["mode"] == "overlay":
+        check(start + duration <= round(sum(c["duration"] for c in state["shots"]), 3) + .00001,
+              "Overlay requires picture footage across the entire range. Choose Generate for empty footage.")
+    placement, index = playhead_placement(state["shots"], assets, start, duration)
+    state["proceduralTask"] = dict(project=pid, start=start, duration=duration, settings=settings,
+        placement=placement, index=index, timeline=state["shots"], music=media.soundtrack(state, assets), ratio=state["ratio"],
+        captions=current_rows(state, assets) if settings["captions"] else [])
+    return state["proceduralTask"]
+
+
+def require_space(store, db, owner, task):
+    # No raw video is stored; allow for encoded base, output and PCM analysis.
+    estimate = math.ceil(task["duration"] * (2_000_000 if task["settings"]["resolution"] == "1080p" else 1_250_000)) + 8*1024**2
+    store.require_space(db, owner, estimate)
+    store.require_disk(estimate * 3 + 32*1024**2)
+
+
+def caption_frames(rows, start, count, alphabet):
+    """Words advance proportionally inside each actual caption time, not guessed transcription."""
+    i = 0
+    for n in range(count):
+        t = start + n / 24
+        while i < len(rows) and rows[i]["end"] <= t:
+            i += 1
+        word = ""
+        if i < len(rows) and rows[i]["start"] <= t < rows[i]["end"]:
+            row = rows[i]
+            words = row["text"].split()
+            if words:
+                word = words[min(len(words)-1, int((t-row["start"])/max(.001,row["end"]-row["start"])*len(words)))]
+        token = int.from_bytes(hashlib.sha256(word.encode()).digest()[:4], "little") if word else 0
+        glyphs = ascii_text(word) or alphabet
+        yield token, glyphs[:120]
+
+
+def compile_core(folder):
+    cxx = shutil.which("c++") or shutil.which("clang++") or shutil.which("g++")
+    if not cxx:
+        raise media.MediaError("Procedural FX requires the existing C++17 renderer toolchain.")
+    binary = folder / "procedural-core"
+    try:
+        subprocess.run([cxx, "-std=c++17", "-O3", "-x", "c++", str(SOURCE), "-o", str(binary)],
+                       check=True, capture_output=True, timeout=90)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise media.MediaError("Could not compile the procedural graphics renderer.") from exc
+    return binary
+
+
+def pipeline(decode, effect, encode, folder, count, progress):
+    processes = []
+    logs = [folder / name for name in ("procedural-decode.log", "procedural-frames.log", "procedural-encode.log")]
+    deadline = time.monotonic() + max(240, count/24*20)
+    try:
+        with logs[0].open("wb") as d, logs[1].open("wb") as f, logs[2].open("wb") as e:
+            dec = subprocess.Popen(list(map(str,decode)), cwd=folder, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=d)
+            processes.append(dec)
+            try:
+                fx = subprocess.Popen(list(map(str,effect)), cwd=folder, stdin=dec.stdout, stdout=subprocess.PIPE, stderr=f)
+                processes.append(fx)
+            finally:
+                dec.stdout.close()
+            try:
+                enc = subprocess.Popen(list(map(str,encode)), cwd=folder, stdin=fx.stdout, stdout=subprocess.DEVNULL, stderr=e)
+                processes.append(enc)
+            finally:
+                fx.stdout.close()
+            last = -1
+            while any(p.poll() is None for p in processes):
+                if any(p.returncode not in (None,0) for p in processes):
+                    break
+                if time.monotonic() >= deadline:
+                    raise media.MediaError("Procedural render timed out. Try a shorter range or 720p.")
+                lines = logs[1].read_text(errors="replace").splitlines()
+                if lines and re.fullmatch(r"FRAME \d+",lines[-1]):
+                    n = int(lines[-1].split()[1])
+                    if n != last:
+                        last = n
+                        progress(f"Rendering procedural graphics · {min(100,round(n/count*100))}%")
+                time.sleep(.25)
+            if any(p.poll() != 0 for p in processes):
+                raise media.MediaError("Procedural graphics pipeline failed. Check FFmpeg, source media and disk space.")
+    except OSError as exc:
+        raise media.MediaError("Could not start the procedural graphics renderer.") from exc
+    finally:
+        for child in processes:
+            if child.poll() is None:
+                child.kill()
+        for child in processes:
+            child.wait()
+
+
+def render(state, assets, folder, dest, progress):
+    task = state["proceduralTask"]
+    s = task["settings"]
+    start, length = task["start"], task["duration"]
+    count = max(3, math.ceil(length * 24 - 1e-7))
+    w,h = creative.dimensions(s, state["ratio"])
+    tmp = dest.parent
+    music = tmp / "procedural-audio.wav"
+    score = media.soundtrack(state, assets)
+    progress("Mixing the selected soundtrack range")
+    media.write_audio(score or state["shots"], assets, folder, music, start, count/24)
+    progress("Measuring volume, bass, midrange, treble and transients")
+    features = creative.analyse(music, count)
+    inputs = tmp / "procedural-features.txt"
+    with inputs.open("w", encoding="ascii") as out:
+        for n, (word,glyphs) in enumerate(caption_frames(task["captions"], start, count, s["alphabet"])):
+            values = [features[key][n] for key in ("level","bass","mid","top","accent")]
+            out.write(" ".join(f"{v:.5f}" for v in values) + f" {word} {glyphs.encode('ascii').hex()}\n")
+    progress("Preparing local graphics renderer")
+    binary = compile_core(tmp)
+    base = ["ffmpeg","-nostdin","-y","-hide_banner","-loglevel","error","-filter_threads","2","-threads","2"]
+    if s["mode"] == "overlay":
+        progress("Preparing source pictures in the selected range")
+        source = tmp / "procedural-source.mp4"
+        a = round(start*24)
+        b = min(round(sum(c["duration"] for c in state["shots"])*24), max(a+1,round((start+length)*24)))
+        if b <= a:
+            raise media.MediaError("The overlay range contains no video frames.")
+        style = dict(creative.preset(10), preset="custom", resolution=s["resolution"])
+        media.render(state, assets, folder, source, lambda i,n: progress(f"Preparing source picture {i}/{n}"),
+                     window={"start":a,"frames":b-a}, creative_style=style)
+        source_args = ["-i",source,"-vf",media.fit(state["ratio"],(w,h),"rgb24")+",tpad=stop_mode=clone:stop_duration=1"]
+    else:
+        source_args = ["-f","lavfi","-i",f"color=c=0x{s['background'][1:]}:s={w}x{h}:r=24","-vf","format=rgb24"]
+    decode = [*base,*source_args,"-map","0:v:0","-an","-frames:v",count,"-c:v","rawvideo","-threads:v","1","-pix_fmt","rgb24","-f","rawvideo","pipe:1"]
+    args = [binary,w,h,count,s["shape"],s["pattern"],s["reaction"],s["columns"],s["size"],s["sensitivity"],
+            100 if s["mode"]=="generate" else s["opacity"],s["foreground"][1:],s["accent"][1:],s["seed"],inputs]
+    # A score stays independently editable. If there is no score, preserve the source clip audio mix.
+    retain_audio = not score and any(assets[c["id"]]["sound"] for c in state["shots"])
+    encode = [*base,"-f","rawvideo","-pixel_format","rgb24","-video_size",f"{w}x{h}","-framerate","24","-i","pipe:0",
+              *(["-i",music] if retain_audio else []),"-map","0:v:0",
+              *(["-map","1:a:0",*media.AAC] if retain_audio else ["-an"]),
+              "-vf","scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",*media.CODEC,
+              "-color_primaries","bt709","-color_trc","bt709","-colorspace","bt709","-color_range","tv",
+              "-video_track_timescale","24000","-movflags","+faststart",dest]
+    progress("Rendering procedural graphics · 0%")
+    pipeline(decode,args,encode,tmp,count,progress)
+    progress("Validating generated clip")

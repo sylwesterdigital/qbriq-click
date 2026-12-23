@@ -2501,3 +2501,13 @@ kbd {
   .exportRangeLink {padding-inline:5px;}
   .exportRangeLink span {display:none;}
 }
+
+.proceduralLink {flex-shrink:0;font-size:11px;gap:4px;padding-inline:7px;}
+.proceduralLink svg {width:14px;color:var(--lime);}
+.proceduralForm .finishGrid {grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;}
+.proceduralForm label {min-width:0;}
+.proceduralForm input:not([type=checkbox]),.proceduralForm select {width:100%;}
+.fxColours {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;}
+.fxColours label {display:grid;gap:4px;}
+.fxColours input[type=color] {height:32px;padding:2px;border:var(--border);border-radius:5px;background:#242528;cursor:pointer;}
+@media(max-width:800px){.proceduralLink span{display:none;}.proceduralLink{padding-inline:5px;}}

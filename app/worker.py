@@ -194,7 +194,7 @@ class Worker:
         self._last_progress[key] = now
         stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S%z")
         suffix = " · " + detail if detail else ""
-        tag = "EXPORT" if self._job_kind == "export" else "XAI" if self._job_kind == "xai" else "OPENAI" if self._job_kind == "openai" else "META"
+        tag = "FX" if self._job_kind == "procedural" else "EXPORT" if self._job_kind == "export" else "XAI" if self._job_kind == "xai" else "OPENAI" if self._job_kind == "openai" else "META"
         print(f"{stamp}  [{tag:<6}] job {ident[:8]} · {stage}{suffix}", flush=True)
 
     def change(self, ident, **values):
@@ -257,7 +257,17 @@ class Worker:
                     secret = self.store.vault.decrypt(job["token"]).decode()
                     storyboard.run(self.client(secret), self, job, state, assets, tmp)
                     return True
-                if job["kind"] == "export":
+                if job["kind"] == "procedural":
+                    import procedural
+                    with self.store.db() as db:
+                        procedural.require_space(self.store, db, job["owner"], state["proceduralTask"])
+                    def fx_progress(message):
+                        self.store.require_disk()
+                        self.change(ident, status="rendering", message=message)
+                        self.event(ident, message)
+                    procedural.render(state, assets, self.store.files, dest, fx_progress)
+                    name = "Procedural FX • " + state["proceduralTask"]["settings"]["shape"].title()
+                elif job["kind"] == "export":
 
                     from creative import NAMES
                     finish_style = state.get("exportStyle")
@@ -376,6 +386,8 @@ class Worker:
                     dest, "video", self.store.files, ident if preserved is not None else uid(), state["ratio"], native=True
                 )
                 info.update(origin=job["kind"], name=name)
+                if job["kind"] == "procedural":
+                    info["proceduralGeneration"] = state["proceduralTask"]["settings"]
                 try:
                     with self.store.db(True) as db:
                         try:
@@ -390,8 +402,8 @@ class Worker:
                         record(
                             db,
                             job["project"],
-                            "Exported MP4" if job["kind"] == "export" else "Generated clip",
-                            state,
+                            "Exported MP4" if job["kind"] == "export" else "Generated procedural clip" if job["kind"] == "procedural" else "Generated clip",
+                            None if job["kind"] == "procedural" else state,
                         )
                 except Exception:
                     (self.store.files / info["file"]).unlink(missing_ok=True)
@@ -430,7 +442,7 @@ class Worker:
                 error += " Retrieve the generated video in Meta."
         except Exception as e:
             logging.error("Worker failure %s in %s", type(e).__name__, ident)
-            error = "Could not complete this job. Check available storage and provider activity before retrying."
+            error = "Could not complete the procedural render. Check available storage and Studio logs." if job["kind"] == "procedural" else "Could not complete this job. Check available storage and provider activity before retrying."
         if preserved is not None and preserved.is_file():
             error = "MP4 rendered successfully and kept. Download it or retry saving in Render Jobs. " + error
         if secret:
@@ -441,8 +453,8 @@ class Worker:
             record(
                 db,
                 job["project"],
-                "Export failed" if job["kind"] == "export" else "Muse request failed",
-                None if job["kind"] in storyboard.KINDS else state,
+                "Export failed" if job["kind"] == "export" else "Procedural FX failed" if job["kind"] == "procedural" else "Muse request failed",
+                None if job["kind"] in storyboard.KINDS or job["kind"] == "procedural" else state,
             )
         return True
 

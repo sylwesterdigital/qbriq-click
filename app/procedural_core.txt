@@ -1,0 +1,134 @@
+// Original, deterministic software rasterizer for private QBRIQ procedural graphics.
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <vector>
+using std::string;
+constexpr float PI=3.14159265358979323846f;
+float sat(float x){return std::clamp(x,0.f,1.f);}
+uint32_t mix(uint32_t x){x^=x>>16;x*=0x7feb352du;x^=x>>15;x*=0x846ca68bu;x^=x>>16;return x;}
+float rnd(uint32_t x){return (mix(x)&0xffffffu)/16777215.f;}
+std::array<int,3> colour(const string &s){unsigned c=std::stoul(s,nullptr,16);return {int(c>>16),int((c>>8)&255),int(c&255)};}
+using Glyph=std::array<unsigned char,7>;
+Glyph glyph(char ch){
+    static const Glyph alphabet[]={
+        {14,17,17,31,17,17,17},{30,17,17,30,17,17,30},{14,17,16,16,16,17,14},
+        {30,17,17,17,17,17,30},{31,16,16,30,16,16,31},{31,16,16,30,16,16,16},
+        {14,17,16,23,17,17,14},{17,17,17,31,17,17,17},{14,4,4,4,4,4,14},
+        {7,2,2,2,18,18,12},{17,18,20,24,20,18,17},{16,16,16,16,16,16,31},
+        {17,27,21,21,17,17,17},{17,25,21,19,17,17,17},{14,17,17,17,17,17,14},
+        {30,17,17,30,16,16,16},{14,17,17,17,21,18,13},{30,17,17,30,20,18,17},
+        {15,16,16,14,1,1,30},{31,4,4,4,4,4,4},{17,17,17,17,17,17,14},
+        {17,17,17,17,17,10,4},{17,17,17,21,21,21,10},{17,17,10,4,10,17,17},
+        {17,17,10,4,4,4,4},{31,1,2,4,8,16,31}
+    };
+    static const Glyph digits[]={
+        {14,17,19,21,25,17,14},{4,12,4,4,4,4,14},{14,17,1,2,4,8,31},
+        {30,1,1,14,1,1,30},{2,6,10,18,31,2,2},{31,16,16,30,1,1,30},
+        {14,16,16,30,17,17,14},{31,1,2,4,8,8,8},{14,17,17,14,17,17,14},
+        {14,17,17,15,1,1,14}
+    };
+    if(ch>='A'&&ch<='Z')return alphabet[ch-'A'];
+    if(ch>='0'&&ch<='9')return digits[ch-'0'];
+    switch(ch){
+        case ' ':return {0,0,0,0,0,0,0};
+        case '+':return {0,4,4,31,4,4,0};case '-':return {0,0,0,31,0,0,0};
+        case '*':return {0,21,14,31,14,21,0};case '.':return {0,0,0,0,0,12,12};
+        case ':':return {0,12,12,0,12,12,0};case '/':return {1,2,2,4,8,8,16};
+        case '\\':return {16,8,8,4,2,2,1};case '!':return {4,4,4,4,4,0,4};
+        case '#':return {10,10,31,10,31,10,10};case '=':return {0,0,31,0,31,0,0};
+        case '@':return {14,17,23,21,23,16,14};case '_':return {0,0,0,0,0,0,31};
+        case ',':return {0,0,0,0,0,12,8};case ';':return {0,12,12,0,12,8,16};
+        case '"':return {10,10,10,0,0,0,0};case '\'':return {4,4,8,0,0,0,0};
+        case '$':return {4,15,20,14,5,30,4};case '%':return {25,26,2,4,8,11,19};
+        case '&':return {12,18,20,8,21,18,13};case '(':return {2,4,8,8,8,4,2};
+        case ')':return {8,4,2,2,2,4,8};case '[':return {14,8,8,8,8,8,14};
+        case ']':return {14,2,2,2,2,2,14};case '<':return {1,2,4,8,4,2,1};
+        case '>':return {16,8,4,2,4,8,16};case '^':return {4,10,17,0,0,0,0};
+        case '`':return {8,4,2,0,0,0,0};case '{':return {3,4,4,8,4,4,3};
+        case '}':return {24,4,4,2,4,4,24};case '|':return {4,4,4,4,4,4,4};
+        case '~':return {0,0,9,22,0,0,0};
+        default:return {14,17,1,2,4,0,4};
+    }
+}
+string unhex(const string &s){string out;for(size_t i=0;i+1<s.size();i+=2)out.push_back(char(std::stoi(s.substr(i,2),nullptr,16)));return out.empty()?"?":out;}
+float shape_distance(const string &shape,float x,float y,float angle){
+    float ax=std::abs(x),ay=std::abs(y);
+    if(shape=="dot")return std::sqrt(x*x+y*y)-1.f;
+    if(shape=="square")return std::max(ax,ay)-.83f;
+    if(shape=="diamond")return ax+ay-1.18f;
+    if(shape=="cross")return std::min(std::max(ax-.22f,ay-.92f),std::max(ay-.22f,ax-.92f));
+    if(shape=="line"){
+        float rx=std::cos(angle)*x+std::sin(angle)*y,ry=-std::sin(angle)*x+std::cos(angle)*y;
+        return std::max(std::abs(rx)-.95f,std::abs(ry)-.13f);
+    }
+    // Upright triangle signed edge distances (positive outside).
+    return std::max(y-.84f,std::max(-y-1.f,ax*.92f-y*.50f-.50f));
+}
+int main(int argc,char **argv){
+    if(argc!=15)return 2;
+    try{
+        int w=std::stoi(argv[1]),h=std::stoi(argv[2]),count=std::stoi(argv[3]);
+        string shape=argv[4],pattern=argv[5],reaction=argv[6];
+        int cols=std::stoi(argv[7]);float size=std::stof(argv[8])/100.f,sens=std::stof(argv[9])/100.f,alpha=std::stof(argv[10])/100.f;
+        auto fg=colour(argv[11]),ac=colour(argv[12]);uint32_t seed=std::stoul(argv[13]);
+        std::ifstream features(argv[14]);if(!features||w<2||h<2||w>2560||h>2560||cols<4||cols>64||count<1||count>2880)return 3;
+        std::ios::sync_with_stdio(false);std::cin.tie(nullptr);
+        std::vector<unsigned char> frame(size_t(w)*h*3);
+        const float cell=float(w)/cols;
+        int rows=std::max(1,int(std::round(h/cell)));
+        const float cellY=float(h)/rows,unit=std::min(cell,cellY);
+        const string shapes[]={"dot","line","square","cross","triangle","diamond","ascii"};
+        for(int n=0;n<count;n++){
+            float level,bass,mid,top,accent;uint32_t word;string hex;
+            if(!(features>>level>>bass>>mid>>top>>accent>>word>>hex))return 4;
+            string letters=unhex(hex);
+            if(!std::cin.read(reinterpret_cast<char*>(frame.data()),std::streamsize(frame.size())))return 5;
+            float t=n/24.f;
+            for(int row=0;row<rows;row++)for(int col=0;col<cols;col++){
+                uint32_t id=mix(seed^uint32_t(row*cols+col)*0x9e3779b9u);
+                float u=(col+.5f)/cols,v=(row+.5f)/rows;
+                float freq=(u<.5f)?bass+(mid-bass)*u*2.f:mid+(top-mid)*(u-.5f)*2.f;
+                float energy=reaction=="volume"?level:reaction=="bass"?bass:reaction=="mid"?mid:reaction=="top"?top:reaction=="accent"?accent:freq;
+                float distance=std::hypot(u-.5f,v-.5f),phase=rnd(id)*2*PI;
+                float flow=pattern=="ripple"?.5f+.5f*std::sin(distance*24.f-t*3.f-bass*4.f):
+                           pattern=="wave"?.5f+.5f*std::sin(u*10.f+v*3.f-t*2.f+mid*3.f):
+                           pattern=="scatter"?.5f+.5f*std::sin(t*(.8f+rnd(id)) + phase):
+                           sat((energy-v)*3.5f+.55f);
+                if(word)flow=.60f*flow+.40f*rnd(id^word);
+                float drive=sat(sens*energy*.78f+.30f*flow+.10f*accent);
+                float radius=std::max(1.2f,unit*.48f*size*(.24f+.76f*drive));
+                float cx=(col+.5f)*cell,cy=(row+.5f)*cellY;
+                string kind=shape=="mixed"?shapes[mix(id^(word?word:seed))%7]:shape;
+                Glyph g=glyph(letters[(row*cols+col)%letters.size()]);
+                float tint=sat(.75f*freq+.25f*flow);
+                std::array<float,3> rgb{};for(int k=0;k<3;k++)rgb[k]=fg[k]*(1.f-tint)+ac[k]*tint;
+                float opacity=alpha*(.25f+.75f*sat(drive+.18f));
+                float angle=(flow-.5f)*PI+freq*PI*.5f;
+                int x0=std::max(0,int(std::floor(cx-radius-1))),x1=std::min(w-1,int(std::ceil(cx+radius+1)));
+                int y0=std::max(0,int(std::floor(cy-radius-1))),y1=std::min(h-1,int(std::ceil(cy+radius+1)));
+                for(int y=y0;y<=y1;y++)for(int x=x0;x<=x1;x++){
+                    float nx=(x+.5f-cx)/radius,ny=(y+.5f-cy)/radius,coverage=0;
+                    if(kind=="ascii"){
+                        float gx=(nx+.72f)/1.44f*5.f,gy=(ny+1.f)*3.5f;
+                        int ix=int(std::floor(gx)),iy=int(std::floor(gy));
+                        if(ix>=0&&ix<5&&iy>=0&&iy<7&&(g[iy]&(1<<(4-ix))))coverage=1.f;
+                    }else coverage=sat(.5f-shape_distance(kind,nx,ny,angle)*radius);
+                    if(coverage<=0)continue;
+                    size_t off=(size_t(y)*w+x)*3;float a=coverage*opacity;
+                    for(int k=0;k<3;k++)frame[off+k]=static_cast<unsigned char>(std::clamp(frame[off+k]*(1.f-a)+rgb[k]*a,0.f,255.f)+.5f);
+                }
+            }
+            std::cout.write(reinterpret_cast<char*>(frame.data()),std::streamsize(frame.size()));
+            if(!std::cout)return 6;
+            if((n+1)%24==0||n+1==count)std::cerr<<"FRAME "<<n+1<<'\n'<<std::flush;
+        }
+        return 0;
+    }catch(...){return 7;}
+}

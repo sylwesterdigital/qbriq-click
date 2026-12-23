@@ -1196,6 +1196,7 @@ function jobModelLabel(job) {
   if (!job) return '';
   if (job.kind === 'storyboard') return job.model ? (storyModels[job.model] || job.model) : 'Storyboard';
   if (job.kind === 'muse') return 'Muse Video 2 · Meta';
+  if (job.kind === 'procedural') return 'Procedural FX · local';
   if (job.kind === 'align') return 'Muse Spark · Meta';
   if (job.kind === 'caption') return 'Muse Voice · Meta';
   return '';
@@ -1235,7 +1236,7 @@ function jobPanel() {
  ${j.kind === 'muse' ? `<p>${esc(j.prompt)}</p>` : ''}
  ${jobModelLabel(j) ? `<small>${esc(jobModelLabel(j))}</small>` : ''}<div class="${j.status === 'failed' ? 'err' : 'accent'}">${esc(j.kind==='export'&&j.message==='Storage full. If generated, retrieve the original in Meta.'?'Previous export could not be saved because the workspace quota was exceeded. Retry the original export.':j.message || j.status)}</div>
  ${j.remote ? `<small>${esc(j.remote)}</small>` : ''}
- ${storyboardKinds.includes(j.kind) ? `<div class="actions"><button class="outline" data-act="storyboardJob" data-job="${j.id}">${j.kind==='storyboard'?'Open storyboard':'Review captions'}</button></div>` : j.output ? `<div class="actions"><button data-item="${j.output}" class="outline">Preview</button>${download(j.output)}</div>` : exportRecoveryActions(j)}</div>`,
+ ${storyboardKinds.includes(j.kind) ? `<div class="actions"><button class="outline" data-act="storyboardJob" data-job="${j.id}">${j.kind==='storyboard'?'Open storyboard':'Review captions'}</button></div>` : j.output ? `<div class="actions"><button data-item="${j.output}" class="outline">Preview</button>${j.kind==='procedural'?`<button class="outline" data-act="proceduralJob" data-job="${j.id}">Place at saved range</button>`:''}${download(j.output)}</div>` : exportRecoveryActions(j)}</div>`,
       )
       .join('') || '<p>Generated shots and exports will appear here.</p>',
     true,
@@ -1273,6 +1274,17 @@ async function poll() {
     if (finished) {
       pending.delete(finished.id);
       refreshStorage();
+      if(finished.kind==='procedural'){
+        if(finished.status==='completed'){
+          try{
+            const result=await api(endpoint('/jobs/'+finished.id+'/procedural'));
+            if(current!==project)return;
+            if((!modal.open||body.dataset.jobs)&&!trimDrag&&!deriving&&await placeProcedural(result)){planPoll();return;}
+            tell('Procedural clip saved in Media. Open Jobs if the timeline changed or was busy.');
+          }catch(e){if(current===project)report(e);}
+        }else tell(finished.message||'Procedural rendering failed. Open Jobs for details.');
+        planPoll();return;
+      }
       if (storyboardKinds.includes(finished.kind)) {
         if(finished.kind==='storyboard'&&finished.status==='completed'){
           let result;

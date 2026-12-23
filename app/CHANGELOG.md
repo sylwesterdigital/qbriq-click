@@ -1,5 +1,12 @@
 # Release history
 
+## v0.2.67
+- Add **Procedural FX** directly to the timeline toolbar and picture clip menu. Create an independent graphics clip or overlay it on existing still/video footage for the current clip, timeline IN/OUT or an interval from the playhead.
+- Original native grid renderer supports dots, lines, squares, crosses, triangles, diamonds, ASCII bitmap glyphs and mixed shapes; frequency matrix, ripple, wave and scatter patterns; grid density, shape size, colour palette, opacity, sensitivity, deterministic seed and 720p/1080p output.
+- Analyze the actual edited soundtrack locally with FFmpeg: volume, bass, midrange, treble and transient energy. Timed caption words influence the grid and ASCII content; word timing is distributed within saved caption intervals, not individually transcribed. No provider or tokens.
+- Generate standard 24fps H.264 clips, apply the result to the original range automatically and show it in the main preview. Preserve surrounding footage and the independent music track; keep embedded source audio when no soundtrack exists. Guard stale picture, music and caption timing, and preserve the source media and undo history.
+- Limit each procedural render to 0.1–120 seconds for bounded local resource use. Add native renderer, worker, placement and API regression tests. Reuse the existing C++17 and FFmpeg deployment prerequisites; no new runtime dependencies.
+
 ## v0.2.66
 - Move test export IN/OUT from the export modal onto the main timeline. Gold draggable needles and a shaded range span the picture, music and caption tracks, follow zoom and scroll, and stay independent of the green playhead.
 - Toggle IN / OUT in the timeline toolbar; I and O mark the current playhead, and focused markers support frame-accurate arrow keys (Shift for one second). Ranges cannot cross or extend beyond the last picture.
