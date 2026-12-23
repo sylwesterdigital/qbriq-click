@@ -197,6 +197,7 @@ async function openProject(id, resume = false) {
   $('#gate').hidden = true;
   $('#studio').hidden = false;
   project = next;
+  imageDirectorKey = '';
   S = project.state;
   A = Object.fromEntries(next.assets.map((a) => [a.id, a]));
   localStorage.setItem('qbriq:last:' + me.user, id);

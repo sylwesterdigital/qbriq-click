@@ -1,5 +1,11 @@
 # Release history
 
+## v0.2.63
+- Save each generated image’s editable prompt, submitted prompt, model, quality and reference provenance with its media record; recover older prompts from saved storyboard jobs.
+- Compact the image director with the selected clip, editable prompt, model/quality and a collapsed searchable thumbnail picker. The current image is the default editing reference.
+- Split an image and generate a variation for either section without changing the other section, its duration or the soundtrack. Guard against stale picture edits before replacing a clip.
+- Preserve prompt and reference provenance when duplicating projects. No new dependencies.
+
 ## v0.2.62
 - Fix all three xAI regression failures by disabling demo-project reference images in text-only and continuity-only test fixtures.
 - Explicitly test image reference-only and combined reference/continuity modes, comparing the actual bytes sent for each scene.

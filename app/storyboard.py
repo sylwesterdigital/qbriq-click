@@ -12,6 +12,7 @@ from model import Problem, check, dumps, media_add, normalize, number, record, u
 KINDS = ("caption", "align", "storyboard")
 MAX_CAPTIONS = 600
 MAX_TEXT = 600
+MAX_IMAGE_PROMPT = 10000
 PREVIEW_SIZES = {
     "16:9": (768, 432), "9:16": (432, 768), "4:3": (640, 480),
     "3:4": (480, 640), "1:1": (512, 512), "21:9": (896, 384),
@@ -116,10 +117,13 @@ def enqueue_task(kind, state, assets, obj):
         check(type(index) is int and 0 <= index < len(state["shots"]), "Select an image clip.")
         clip = state["shots"][index]
         check(clip["id"] == target.get("id") and assets[clip["id"]]["kind"] == "image", "Image clip changed.")
+        if "timeline" in target:
+            check(normalize({"shots": target["timeline"]}, assets)["shots"] == state["shots"],
+                  "The picture track changed. Select the image again.", 409)
         model = obj.get("model", "meta")
         check(model in ("meta",) + xai.MODELS + openai_images.MODELS and not xai.video(model), "Choose an image model.")
         prompt = obj.get("imagePrompt")
-        check(isinstance(prompt, str) and 0 < len(prompt.strip()) <= 2500, "Enter an image prompt (up to 2500 characters).")
+        check(isinstance(prompt, str) and 0 < len(prompt.strip()) <= MAX_IMAGE_PROMPT, f"Enter an image prompt (up to {MAX_IMAGE_PROMPT} characters).")
         quality = obj.get("quality", "hd")
         check(quality in ("preview", "hd"), "Invalid quality.")
         refs = obj.get("imageRefs", [])
@@ -259,6 +263,44 @@ def image_prompt(draft, shots, index, references, previous):
     return text
 
 
+def image_generation(draft, shots, index, refs=(), previous=None, submitted=None):
+    """Keep the editable creative prompt separate from automatically added reference instructions."""
+    prompt = draft["style"] if shots[index].get("clipImage") else image_prompt(draft, shots, index, 0, False).strip()
+    if submitted is None:
+        submitted = image_prompt(draft, shots, index, len(refs), bool(previous))
+        if draft.get("model") == xai.IMAGE and (refs or previous):
+            submitted = submitted.replace("@Image", "source image ")
+    return dict(prompt=prompt, submittedPrompt=submitted, model=draft.get("model", "meta"),
+                quality=draft["quality"], references=list(refs) + ([previous] if previous else []))
+
+
+def restore_image_generations(db, pid, assets):
+    """Recover pre-v0.2.63 prompts from project-owned job snapshots, without new provider calls."""
+    missing = {i for i, a in assets.items() if a.get("kind") == "image" and
+               a.get("origin") == "storyboard" and not a.get("imageGeneration")}
+    if not missing:
+        return assets
+    for row in db.execute("SELECT state FROM jobs WHERE project=? AND kind='storyboard' ORDER BY created DESC", (pid,)):
+        state = json.loads(row["state"])
+        ids = state.get("storyboardResult", {}).get("images", [])
+        if not missing.intersection(ids):
+            continue
+        draft = state.get("storyboard")
+        shots = state.get("storyboardTask", {}).get("plan", [])
+        if not draft or xai.video(draft.get("model")):
+            continue
+        refs = [i for i in state.get("refs", []) if assets.get(i, {}).get("kind") == "image"] if draft.get("refs") else []
+        for index, ident in enumerate(ids):
+            if ident not in missing or index >= len(shots):
+                continue
+            previous = ids[index-1] if draft.get("continuity") and index else None
+            assets[ident]["imageGeneration"] = image_generation(draft, shots, index, refs, previous)
+            missing.remove(ident)
+        if not missing:
+            break
+    return assets
+
+
 def image_step(client, worker, job, state, assets, tmp):
     """One request per step; commit each image before scheduling the next."""
     draft = state["storyboard"]
@@ -285,7 +327,8 @@ def image_step(client, worker, job, state, assets, tmp):
     output = tmp / "storyboard.webp"
     client.generate_image(prompt, size_for(draft, state["ratio"]), job["owner"], inputs, output)
     info = media.ingest(output, "image", worker.store.files, uid(), state["ratio"])
-    info.update(origin="storyboard", provider="openai" if draft.get("model") in openai_images.MODELS else "meta", name=f"Storyboard {index+1:03d} · " + shots[index]["text"].replace("\n", " ")[:56])
+    info.update(imageGeneration=image_generation(draft, shots, index, user_images, ids[-1] if use_previous else None, prompt),
+                origin="storyboard", provider="openai" if draft.get("model") in openai_images.MODELS else "meta", model=draft.get("model", "meta"), name=f"Storyboard {index+1:03d} · " + shots[index]["text"].replace("\n", " ")[:56])
     try:
         with worker.store.db(True) as db:
             worker.store.require_space(db, job["owner"], info["size"])
@@ -412,6 +455,10 @@ def xai_step(client, worker, job, state, assets, tmp):
                      "-an","-t",f"{shot['duration']+.042:.6f}",*media.CODEC,extended)
             output=extended
     info=media.ingest(output,label,worker.store.files,uid(),state["ratio"],native=is_video)
+    if not is_video:
+        refs = [i for i in state["refs"] if assets[i]["kind"] == "image"] if draft["refs"] else []
+        previous = ids[-1] if draft["continuity"] and ids else None
+        info["imageGeneration"] = image_generation(draft, shots, index, refs, previous)
     info.update(origin="storyboard",provider="xai",model=model,
                 name=f"Storyboard {index+1:03d} · "+shot["text"].replace("\n"," ")[:56])
     try:

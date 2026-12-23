@@ -128,6 +128,13 @@ def copy_project_records(db, source, name, assets, ids):
         if state.get("storyboard"):
             for clip in state["storyboard"]["source"]:
                 clip["id"] = mapped(clip["id"])
+        for shot in state.get("storyboardTask", {}).get("plan", []):
+            target = shot.get("clipImage")
+            if target and target.get("project") == old:
+                target["project"] = pid
+                target["clip"]["id"] = mapped(target["clip"]["id"])
+                for clip in target["timeline"]:
+                    clip["id"] = mapped(clip["id"])
         result = state.get("storyboardResult")
         if result and "images" in result:
             result["images"] = [mapped(ident) for ident in result["images"]]
@@ -145,6 +152,10 @@ def copy_project_records(db, source, name, assets, ids):
         for key in ("frameOf", "reverseOf", "audioOf"):
             if info.get(key):
                 info[key] = mapped(info[key])
+        if info.get("imageGeneration"):
+            gen = dict(info["imageGeneration"])
+            gen["references"] = [ids[i] for i in gen.get("references", []) if i in ids]
+            info["imageGeneration"] = gen
         db.execute("INSERT INTO media VALUES(?,?,?,?)", (ident, pid, dumps(info), row["created"]))
 
     for event in db.execute("SELECT * FROM history WHERE project=? ORDER BY id", (old,)):

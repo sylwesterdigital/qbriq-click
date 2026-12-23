@@ -2414,6 +2414,44 @@ kbd {
 .workspaceCompact .providerManagement input { flex:1; min-width:0; }
 .workspaceCompact .providerModels ul { max-height:120px; overflow:auto; }
 
-#params[hidden], #imageDirector[hidden], #clipImageRefs[hidden] {display:none!important;}
-#imageDirector {overflow:auto;flex:1;padding:3px;}
-#imageDirector textarea,#imageDirector select {width:100%;}
+/* Compact image director: the prompt is the primary control; references are opt-in. */
+#params[hidden], #imageDirector[hidden], #clipImageRefs[hidden], #clipTextOnly[hidden], #clipSelectedRefs[hidden] {display:none!important;}
+#director.imageMode .bar .meta, #director.imageMode .bar a {display:none;}
+#imageDirector {overflow:auto;flex:1;min-height:0;min-width:0;padding:2px 3px;scrollbar-gutter:stable;}
+.imageDirectorForm {display:flex;flex-direction:column;gap:9px;min-width:0;}
+.imageDirectorSelection {display:flex;align-items:center;gap:9px;min-width:0;}
+.imageDirectorSelection>img {width:54px;height:40px;object-fit:cover;border-radius:5px;flex:none;}
+.imageDirectorSelection>div {min-width:0;display:grid;gap:3px;}
+.imageDirectorSelection strong {font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.imageDirectorSelection small {font-size:11px;}
+#imageDirector textarea,#imageDirector select,#imageDirector input[type=search] {width:100%;min-width:0;}
+#clipImagePrompt {display:block;margin-top:5px;min-height:102px;max-height:260px;resize:vertical;line-height:1.4;background:#111215;border:1px solid #35363d;border-radius:7px;padding:8px;}
+#clipImagePrompt:focus {border-color:var(--lime);}
+.imagePromptHint {margin-top:-5px;line-height:1.3;}
+.imageDirectorSettings {display:grid;grid-template-columns:minmax(0,1fr) minmax(86px, .53fr);gap:7px;}
+.imageDirectorSettings label {min-width:0;}
+.imageDirectorSettings select {font-size:11.5px;padding-left:7px;padding-right:4px;}
+#clipImageRefs {display:grid;gap:6px;min-width:0;}
+.imageReferenceHeading strong {font-size:12px;}
+.imageSelfReference {display:flex;align-items:center;gap:8px;text-align:left;border:1px solid #3a3b42;border-radius:7px;padding:5px 7px;min-height:36px;}
+.imageSelfReference[aria-pressed=true] {border-color:var(--lime);background:#b5f45b0d;}
+.imageSelfReference img {width:32px;height:25px;object-fit:cover;border-radius:3px;}
+.imageSelfReference span:nth-child(2) {flex:1;min-width:0;}
+#clipSelfStatus {font-size:15px;color:var(--lime);}
+.imageSelectedRefs {display:flex;flex-wrap:wrap;gap:5px;}
+.imageSelectedRefs button {position:relative;width:42px;height:32px;padding:0;overflow:hidden;border-radius:4px;border:1px solid #55575e;}
+.imageSelectedRefs img {width:100%;height:100%;object-fit:cover;}
+.imageSelectedRefs button span {position:absolute;right:0;top:0;background:#111d;color:white;padding:0 3px;}
+.imageRefPicker {border:1px solid #34353a;border-radius:6px;padding:5px 7px;min-width:0;}
+.imageRefPicker summary {cursor:pointer;font-size:12px;color:#ddd;line-height:24px;}
+.imageRefPicker input {margin:5px 0 7px;height:30px;font-size:12px;}
+.imageRefGrid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;max-height:153px;overflow-y:auto;overscroll-behavior:contain;align-content:start;}
+.imageRefGrid button {min-width:0;text-align:left;display:grid;gap:3px;border:1px solid transparent;border-radius:5px;padding:3px;overflow:hidden;}
+.imageRefGrid button[aria-pressed=true] {border-color:var(--lime);background:#b5f45b12;}
+.imageRefGrid img {width:100%;height:44px;object-fit:cover;border-radius:3px;}
+.imageRefGrid button span {font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.imageDirectorActions {display:flex;align-items:center;gap:6px;}
+.imageDirectorActions .primary {flex:1;min-width:0;padding-inline:7px;white-space:nowrap;font-size:12px;}
+.imageDirectorActions .icon {flex:none;}
+#clipImageCost {white-space:nowrap;font-variant-numeric:tabular-nums;}
+@media(max-width:650px) {.imageDirectorSettings {grid-template-columns:minmax(0,1fr) minmax(100px,.6fr);}}

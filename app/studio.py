@@ -469,7 +469,7 @@ def create_app(root=None, public=None):
 
         with store.db() as db:
             checked_source(db)
-            assets = mapping(db, pid)
+            assets = storyboard.restore_image_generations(db, pid, mapping(db, pid))
             size = sum(a["size"] for a in assets.values())
             check_space(db, size)
         check(busy.acquire(blocking=False), "Media processing is busy. Please retry shortly.", 429)
@@ -509,7 +509,7 @@ def create_app(root=None, public=None):
                 name=row["name"],
                 revision=row["revision"],
                 state=json.loads(row["state"]),
-                assets=list(mapping(db, pid).values()),
+                assets=list(storyboard.restore_image_generations(db, pid, mapping(db, pid)).values()),
                 jobs=jobs(db, pid),
             )
 
@@ -948,8 +948,10 @@ def create_app(root=None, public=None):
                                        (pid, obj["resume"])).fetchone()
                     check(prior, "Failed storyboard job unavailable.", 404)
                     old = json.loads(prior["state"])
-                    check(storyboard.music(old, assets) == storyboard.music(state, assets),
-                          "The soundtrack changed. Review the captions again.")
+                    old_plan = old.get("storyboardTask", {}).get("plan", [])
+                    if not (old_plan and old_plan[0].get("clipImage")):
+                        check(storyboard.music(old, assets) == storyboard.music(state, assets),
+                              "The soundtrack changed. Review the captions again.")
                     results = old.get("storyboardResult", {}).get("images", [])
                     plan = old["storyboardTask"]["plan"]
                     check(len(results) < len(plan) and all(i in assets for i in results),
@@ -977,7 +979,7 @@ def create_app(root=None, public=None):
                             task["xaiPrefer"] = storyboard.xai.COMPAT_API if previous_base == storyboard.xai.API else storyboard.xai.API
                             task["xaiStandard"] = not storyboard.xai.video(state["storyboard"]["model"])
                 else:
-                    price = storyboard.enqueue_task(kind, state, assets, obj)
+                    price = storyboard.enqueue_task(kind, state, assets, dict(obj, project=pid))
                 uses_openai = kind == "storyboard" and state.get("storyboard",{}).get("model") in storyboard.openai_images.MODELS
                 uses_xai = kind == "storyboard" and state.get("storyboard",{}).get("model") in storyboard.xai.MODELS
                 if uses_openai:

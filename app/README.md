@@ -272,4 +272,4 @@ Workspace credential saves and removals update the existing provider card in pla
 Select a single caption in Generation scope to generate one image with the chosen image provider. Regenerate from its results, retain earlier variations in Media, and apply only its caption time range. Batch generation remains available.
 
 ### Timeline image regeneration
-Select an image clip to open the contextual image director. Generate a replacement with Meta, xAI or OpenAI; Meta supports selected and existing image references. Review before replacing the exact clip; original media remains available.
+Select an image clip to open the compact image director. Generated images retain their editable prompts, model and quality; older prompts are recovered from saved storyboard jobs when available. Use Meta or Grok Imagine 2.0 to edit the selected image or add references with the searchable thumbnail picker; OpenAI and the original Grok model are text-only here. Split a still and generate a variation for either section. Review and replace only that exact clip; its duration, the other section, original media and soundtrack remain unchanged.
