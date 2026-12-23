@@ -624,7 +624,7 @@ async function derive(operation) {
   if (freeze) {
     const split = left && right;
     const after = split || (!right && left);
-    const still = { id: asset.id, start: 0, duration: 2 };
+    const still = { id: asset.id, start: 0, duration: 2, ...(s.fit==='cover'?{fit:'cover'}:{}) };
     edit('Froze frame', () => {
       if (split) S.shots.splice(i, 1, part(s, 0, at), still, part(s, at, s.duration));
       else S.shots.splice(i + Number(after), 0, still);
@@ -708,11 +708,14 @@ function openClipMenu(x, y, focus = false) {
         : ''
     }
     ${s ? menuButton('trim', slipLimit(s) ? 'Trim or slip…' : 'Trim clip…', 'SlidersHorizontal') + menuButton('split', 'Split at playhead', 'Scissors', 'S') + '<hr>' : ''}
+    ${s && lane==='video' && a.origin!=='timeline-gap' ? `<label>Framing<select id="menuFraming" aria-label="Selected clip framing"><option value="cover" ${s.fit==='cover'?'selected':''}>Fill frame</option><option value="contain" ${s.fit!=='cover'?'selected':''}>Entire image</option></select></label>` : ''}
     ${s && lane==='video' ? menuButton('procedural','Procedural FX…','Grid2x2') : ''}
     ${s ? menuButton('duplicate', 'Duplicate', 'Copy', 'Shift D') + menuButton('copy', 'Copy', 'Copy', modLabel + ' C') : ''}
     ${menuButton('paste', 'Paste', 'FolderPlus', modLabel + ' V', !clipCopy)}
     ${s ? `<div class="moveRow">${menuButton('moveLeft', 'Left', 'MoveLeft', '', selected === 0)}${menuButton('moveRight', 'Right', 'MoveRight', '', selected === clipsFor(lane).length - 1)}</div><hr>` + menuButton('remove', 'Remove clip', 'Trash2', 'X') : ''}`;
   if ($('#speed')) $('#speed').onchange = (e) => changeSpeed(+e.target.value);
+  if ($('#menuFraming')) $('#menuFraming').onchange = e => setClipFraming(
+    multiClips.has(selected) ? [...multiClips] : [selected], e.target.value);
   clipMenu.hidden = false;
   $('#timeline [data-act=clipMenu]').setAttribute('aria-expanded', 'true');
   clipMenu.style.left = clamp(x, 6, innerWidth - clipMenu.offsetWidth - 6) + 'px';

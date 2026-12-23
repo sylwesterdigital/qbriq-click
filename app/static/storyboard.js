@@ -354,7 +354,7 @@ async function storyboardPanel(jobId=null, captionsOnly=false) {
   };
   refresh();
 }
-const pictureSignature=shots=>JSON.stringify(shots.map(c=>[c.id,+c.start,+c.duration,c.speed||1]));
+const pictureSignature=shots=>JSON.stringify(shots.map(c=>[c.id,+c.start,+c.duration,c.speed||1,c.fit||'contain']));
 const pictureTargetMatches=target=>target?.project===project.id && Array.isArray(target.timeline) &&
   pictureSignature(S.shots)===pictureSignature(target.timeline);
 const imageTargetMatches=target=>pictureTargetMatches(target) &&
@@ -463,13 +463,13 @@ Object.assign(handlers,{
 });
 
 // Picture tracks are contiguous: preserve existing footage and fill uncovered gaps explicitly.
-function artworkSequence(shots, ranges, chosen, blankId) {
+function artworkSequence(shots, ranges, chosen, blankId, framing='contain') {
   const ms=n=>Math.round(n*1000), out=[];
   const total=shots.reduce((n,c)=>n+ms(c.duration),0);
   const append=(c,len,offset=0)=>{if(!len)return;out.push({...c,start:A[c.id]?.kind==='image'||!c.id?0:Math.round(((c.start||0)+offset/1000*(c.speed||1))*1000)/1000,duration:len/1000});};
   const preserve=(a,b)=>{let t=0;for(const c of shots){const end=t+ms(c.duration),lo=Math.max(a,t),hi=Math.min(b,end);if(hi>lo)append(c,hi-lo,lo-t);t=end;if(t>=b)break;}if(b>Math.max(a,total))append({id:blankId,start:0},b-Math.max(a,total));};
   let cursor=0;
-  for(const [i,r] of ranges.entries())if(chosen.has(i)){const a=ms(r.start),b=ms(r.end);if(b<=a||a<cursor)throw Error('Invalid scene timing.');preserve(cursor,a);append({id:chosen.get(i),start:0},b-a);cursor=b;}
+  for(const [i,r] of ranges.entries())if(chosen.has(i)){const a=ms(r.start),b=ms(r.end);if(b<=a||a<cursor)throw Error('Invalid scene timing.');preserve(cursor,a);append({id:chosen.get(i),start:0,...(framing==='cover'?{fit:'cover'}:{})},b-a);cursor=b;}
   preserve(cursor,Math.max(cursor,total));
   if(out.length>180||out.some(c=>c.duration<.1))throw Error('The resulting cut exceeds 180 clips or contains a fragment shorter than 0.1 s. Adjust scene grouping or existing cuts.');
   return out;
@@ -477,9 +477,18 @@ function artworkSequence(shots, ranges, chosen, blankId) {
 function artworkPanel(d) {
   const pid=project.id, groups=[], chosen=new Map(), selectedImages=new Map(), overrides=new Map();
   for(let i=0;i<d.captions.length;i+=d.group)groups.push(d.captions.slice(i,i+d.group).map(c=>c.text).join(' '));
-  show('Find artwork',`<div class="stack"><p>Search free licensed photos and artwork using Openverse, Wikimedia Commons and museum collections. Check the original licence and visible watermarks before use.</p><label>Scene<select id="artScene"><option value="-1">Custom search</option>${groups.map((g,i)=>`<option value="${i}">${i+1} · ${esc(g.slice(0,100))}</option>`).join('')}</select></label><div class="artSearchFields"><label>Keywords / visual description<input id="artQuery" maxlength="500"></label><label>Source<select id="artSource"><option value="all">All sources</option><option value="openverse">Openverse</option><option value="commons">Wikimedia Commons</option><option value="chicago">Art Institute of Chicago</option><option value="met">Metropolitan Museum</option><option value="loc">Library of Congress</option><option value="cleveland">Cleveland Museum of Art</option><option value="wellcome">Wellcome Collection</option></select></label><label>Connection<select id="artConnection"><option value="browser">Browser · direct</option><option value="server">Studio server</option></select></label></div><p class="small"><span id="artConnectionHint">Direct browser access · no API keys or AI tokens. Public repositories receive visual keywords. Browser-reported licence metadata. Made with Openverse.</span></p><button id="artAuto" class="primary" ${groups.length?'':'disabled'}>Find and import artwork for all scenes</button><button id="artCancel" class="outline" disabled>Stop automatic search</button><div class="actions"><button id="artBack" class="outline">Back</button><button id="artProbe" class="outline">Test connections</button><button id="artSearch" class="primary">Search artwork</button></div><p id="artStatus" role="status" aria-live="polite"></p><div id="artAlternatives" class="artAlternatives"></div><details id="artDiagnostics" hidden><summary>Search details</summary><div id="artLog" class="small" role="log"></div></details><div id="artResults" class="storyResultGrid"></div><button id="artApply" class="primary" disabled>Apply selected scene sequence</button></div>`,true);
+  show('Find artwork',`<div class="stack"><p>Search free licensed photos and artwork using Openverse, Wikimedia Commons and museum collections. Check the original licence and visible watermarks before use.</p><label>Scene<select id="artScene"><option value="-1">Custom search</option>${groups.map((g,i)=>`<option value="${i}">${i+1} · ${esc(g.slice(0,100))}</option>`).join('')}</select></label><div class="artSearchFields"><label>Keywords / visual description<input id="artQuery" maxlength="500"></label><label>Source<select id="artSource"><option value="all">All sources</option><option value="openverse">Openverse</option><option value="commons">Wikimedia Commons</option><option value="chicago">Art Institute of Chicago</option><option value="met">Metropolitan Museum</option><option value="loc">Library of Congress</option><option value="cleveland">Cleveland Museum of Art</option><option value="wellcome">Wellcome Collection</option></select></label><label>Connection<select id="artConnection"><option value="browser">Browser · direct</option><option value="server">Studio server</option></select></label></div><p class="small"><span id="artConnectionHint">Direct browser access · no API keys or AI tokens. Public repositories receive visual keywords. Browser-reported licence metadata. Made with Openverse.</span></p><button id="artAuto" class="primary" ${groups.length?'':'disabled'}>Find and import artwork for all scenes</button><button id="artCancel" class="outline" disabled>Stop automatic search</button><div class="actions"><button id="artBack" class="outline">Back</button><button id="artProbe" class="outline">Test connections</button><button id="artSearch" class="primary">Search artwork</button></div><p id="artStatus" role="status" aria-live="polite"></p><div id="artAlternatives" class="artAlternatives"></div><details id="artDiagnostics" hidden><summary>Search details</summary><div id="artLog" class="small" role="log"></div></details><div id="artResults" class="storyResultGrid"></div><div class="row"><label>Image framing<select id="artFit"><option value="cover" selected>Fill frame · crop edges</option><option value="contain">Entire image · allow borders</option></select></label><div class="spacer"></div><button id="artFitExisting" class="outline" disabled>Apply to existing artwork</button></div><button id="artApply" class="primary" disabled>Apply selected scene sequence</button></div>`,true);
   const rememberAsset=asset=>{A[asset.id]=asset;if(!project.assets.some(a=>a.id===asset.id))project.assets.unshift(asset);mediaBin();refreshStorage();};
-  const apply=$('#artApply');
+  const apply=$('#artApply'), framing=$('#artFit'), existingFit=$('#artFitExisting');
+  framing.value='cover';
+  const artworkIndices=()=>typeof S==='undefined'?[]:S.shots.flatMap((c,i)=>A[c.id]?.origin==='artwork'?[i]:[]);
+  const refreshFit=()=>{existingFit.disabled=!artworkIndices().length;};
+  refreshFit();
+  existingFit.onclick=()=>{
+    if(project.id!==pid)return;
+    setClipFraming(artworkIndices(),framing.value);
+    status.textContent='Framing updated for existing artwork clips.';
+  };
   const ranges=groups.map((_,i)=>({start:i?d.captions[i*d.group].start:0,end:d.captions[(i+1)*d.group]?.start??storyboardLength(d.source)}));
   let blankId=null;
   const updateApply=()=>{apply.disabled=!chosen.size;apply.textContent=`Apply ${chosen.size} selected scene${chosen.size===1?'':'s'} to timeline`;};
@@ -488,17 +497,17 @@ function artworkPanel(d) {
     if(!chosen.size)return;
     apply.disabled=true;auto.disabled=true;search.disabled=true;probe.disabled=true;connection.disabled=true;
     try{
-      const snapshot=JSON.stringify(S.shots), selection=new Map(chosen);
-      let next=artworkSequence(S.shots,ranges,selection,blankId);
+      const snapshot=JSON.stringify(S.shots), selection=new Map(chosen), mode=framing.value;
+      let next=artworkSequence(S.shots,ranges,selection,blankId,mode);
       if(next.some(c=>!c.id)){
         blankId=await getTimelineGap(pid);
         if(project.id!==pid)return;
-        next=artworkSequence(S.shots,ranges,selection,blankId);
+        next=artworkSequence(S.shots,ranges,selection,blankId,mode);
       }
       if(project.id!==pid||!storyboardSourceMatches(d.source)||JSON.stringify(S.shots)!==snapshot)throw Error('Timeline changed; retry application.');
       stop();edit('Placed licensed artwork storyboard',()=>{S.shots=next;lane='video';selected=0;pos=0;multiClips.clear();selectionAnchor=-1;});
       status.textContent=`Placed ${selection.size} scenes. Unmatched existing footage preserved; uncovered gaps before selected scenes are black. Retry missing scenes or close this window.`;
-      auto.textContent='Retry missing scenes';
+      auto.textContent='Retry missing scenes';refreshFit();
     }catch(e){status.textContent=e.message;}finally{updateApply();auto.disabled=false;search.disabled=false;probe.disabled=false;connection.disabled=false;}
   };
   const scene=$('#artScene'), query=$('#artQuery'), status=$('#artStatus'), results=$('#artResults'), search=$('#artSearch'), source=$('#artSource');
@@ -633,7 +642,7 @@ function artworkPanel(d) {
               status.textContent=chosen.size+' / '+groups.length+' scenes selected';
             }else{
               const place=document.createElement('button');place.className='outline';place.textContent='Append to picture track';
-              place.onclick=()=>{if(project.id===pid){appendShot(asset.id);place.disabled=true;}};card.append(place);
+              place.onclick=()=>{if(project.id===pid){appendShot(asset.id,framing.value);place.disabled=true;refreshFit();}};card.append(place);
             }
           }catch(e){button.disabled=false;button.textContent='Retry import';status.textContent=e.message;trace(e.message);}
           finally{auto.disabled=!groups.length;search.disabled=false;probe.disabled=false;updateApply();}

@@ -562,6 +562,11 @@ header .avatar,
   object-fit: contain;
   position: absolute;
 }
+#frame[data-clip-fit="cover"] #still,
+#frame[data-clip-fit="cover"] #movie { object-fit: cover; object-position: center; }
+#clipFramingControl { margin: 0; }
+#clipFramingControl select { width: auto; max-width: 145px; padding: 5px 8px; font-size: 12px; }
+#clipFramingControl[hidden] { display: none; }
 #frame #blank {
   position:relative; z-index:2; display:flex; align-items:center;
   color: var(--muted);

@@ -78,6 +78,7 @@ const item={title:'Router',source:'https://example.org/router',image:'https://ap
  // Full direct browser search -> normalise -> automatic image upload -> selected scene.
  c.artworkPanel({group:1,captions:[{start:0,text:'forest'}]});
  assert.equal(n('artConnection').value,'browser');
+ assert.equal(n('artFit').value,'cover');
  const browserItem={...item,title:'Forest',transport:'browser',image:'https://upload.wikimedia.org/thumb.jpg',download_url:'https://upload.wikimedia.org/original.jpg'};
  const raw={query:{pages:[]}};
  const plan={transport:'browser',query:'forest',queries:['forest'],sourceCount:1,planToken:'plan',requests:[{id:'commons',variants:[{query:'forest',url:'https://commons.wikimedia.org/w/api.php?origin=*'}]}]};
@@ -101,6 +102,15 @@ const item={title:'Router',source:'https://example.org/router',image:'https://ap
  assert.equal(n('artApply').disabled,false);
  assert.match(n('artStatus').textContent,/1\/1 scenes selected/);
  assert.ok(c.project.assets.some(a=>a.id==='browserasset'));
+ // Existing artwork can be reframed without searching again or replacing shots.
+ c.S={shots:[{id:'browserasset',start:0,duration:3},{id:'other',start:0,duration:6}]};
+ c.A.browserasset.origin='artwork';
+ c.A.other={kind:'image'};
+ c.setClipFraming=(indices,mode)=>{for(const i of indices)c.S.shots[i].fit=mode;};
+ c.artworkPanel({group:1,captions:[{start:0,text:'forest'}]});
+ assert.equal(n('artFitExisting').disabled,false);
+ n('artFit').value='contain';n('artFitExisting').onclick();
+ assert.equal(c.S.shots[0].fit,'contain');assert.equal(c.S.shots[1].fit,undefined);
  // A refused direct API is not rerouted to the Studio server or queried again on cooldown.
  calls=[];remote=[];
  c.fetch=async(url,options)=>{remote.push({url,options});return new Response('',{status:403});};

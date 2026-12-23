@@ -92,6 +92,8 @@ Syllable-only and elongated vocal captions use nearby meaningful lyrics or are s
 
 Apply selected scenes at their saved caption boundaries, keeping unmatched existing footage and the soundtrack; uncovered gaps before selected scenes use a black placeholder. Retry missing scenes or search manually. Imports reuse matching project assets; pre-existing duplicate records are not automatically removed.
 
+**Image framing:** New licensed artwork uses **Fill frame** by default: scale proportionally until both frame dimensions are covered, and center-crop the excess. Choose **Entire image** to preserve the entire artwork with borders where needed. Set this in Find artwork before placing scenes, or press Apply to existing artwork to update artwork already on the picture track. The Preview toolbar controls the clip at the playhead; the timeline clip menu also offers framing. Existing project clips retain their original fit until changed. Framing is saved per clip, is undoable, and matches local clean, creative, range and timeline-reference exports; source files are unchanged. Black bars already encoded into a source video are not detected or removed automatically.
+
 Deployment diagnostics stream regression and dependency output to the watcher log, with elapsed-time heartbeats during silent operations. Ubuntu releases reuse verified compatible Python environments; incompatible runtimes are provisioned separately to preserve rollback.
 
 ## OpenAI storyboard images

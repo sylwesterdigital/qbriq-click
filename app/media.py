@@ -115,8 +115,16 @@ def ff(*args, timeout=240, cwd=None):
     )
 
 
-def fit(ratio, dimensions=None, pixel_format="yuv420p"):
+def fit(ratio, dimensions=None, pixel_format="yuv420p", framing="contain"):
     w, h = dimensions or SIZES[ratio]
+    if framing == "cover":
+        # Crop excess source area before scaling: avoids huge intermediates for
+        # panoramic images. A second centered crop removes rounding overshoot.
+        return (
+            f"crop=w='min(iw,max(2,ih*{w}/{h}))':h='min(ih,max(2,iw*{h}/{w}))':exact=1,"
+            f"scale={w}:{h}:force_original_aspect_ratio=increase:force_divisible_by=2,"
+            f"crop={w}:{h}:(iw-ow)/2:(ih-oh)/2,setsar=1,fps=24,format={pixel_format}"
+        )
     return (
         f"scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2,"
         f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=24,format={pixel_format}"
@@ -502,7 +510,7 @@ def render(state, assets, folder, dest, progress, window=None, burn_captions=Fal
             frame_time = max(0, int((shot["start"] + offset * speed) * 24 + 0.00001) / 24 - 0.00001)
             seek = ["-loop", "1", "-framerate", "24"] if picture else ["-ss", f"{frame_time:.6f}"]
             effects = f"settb=AVTB,setpts=(PTS-STARTPTS)/{speed},tpad=stop_mode=clone:stop_duration=1,"
-            filters = effects + fit(state["ratio"], dimensions, "rgb24" if native else "yuv420p")
+            filters = effects + fit(state["ratio"], dimensions, "rgb24" if native else "yuv420p", shot.get("fit", "contain"))
             # A separate trusted file per shot keeps captions synchronized through
             # picture cuts. Use a fixed relative path with subprocess cwd, never
             # interpolate a user path or text into the FFmpeg filter graph.

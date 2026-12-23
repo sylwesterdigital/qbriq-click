@@ -521,6 +521,10 @@ function sync(force = false) {
     still.hidden = a?.kind !== 'image';
     movie.hidden = a?.kind !== 'video';
     $('#frameReference').hidden = !a || a.origin==='timeline-gap';
+    const framing = s?.fit === 'cover' ? 'cover' : 'contain';
+    $('#frame').dataset.clipFit = framing;
+    $('#clipFramingControl').hidden = !a || a.origin === 'timeline-gap';
+    $('#clipFraming').value = framing;
     if (!a || movie.hidden) {
       movie.pause();
       if (movie.getAttribute('src')) {
@@ -604,7 +608,25 @@ function jump(i) {
   selected = clamp(i, 0, S.shots.length - 1);
   seek(startOf(selected));
 }
-function appendShot(id) {
+// Set framing without changing the source, time range, audio, or selection.
+function setClipFraming(indices, framing) {
+  if (!['cover','contain'].includes(framing)) return;
+  const clips = indices.map(i=>S.shots[i]).filter(c=>c && A[c.id]?.origin !== 'timeline-gap');
+  const changed = clips.filter(c=>(c.fit || 'contain')!==framing);
+  if (!changed.length) return;
+  stop();
+  edit(framing==='cover'?'Fill frame':'Fit entire image',()=>{
+    for (const clip of changed) {
+      if (framing==='cover') clip.fit='cover';
+      else delete clip.fit;
+    }
+  });
+}
+$('#clipFraming').onchange = e => {
+  const i=pos>=total()-0.000001?-1:indexAt(pos);
+  setClipFraming([i],e.target.value);
+};
+function appendShot(id, framing = A[id]?.origin === 'artwork' ? 'cover' : 'contain') {
   stop();
   const a = A[id],
     duration = a.kind === 'image' ? S.duration : a.duration;
@@ -614,7 +636,7 @@ function appendShot(id) {
     lane = 'video';
     selected = S.shots.length;
     pos = total();
-    S.shots.push({ id, start: 0, duration });
+    S.shots.push({ id, start: 0, duration, ...(framing==='cover'?{fit:'cover'}:{}) });
   });
 }
 async function soundtrackFromVideo(id, append = false) {

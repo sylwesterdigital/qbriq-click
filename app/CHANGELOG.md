@@ -1,5 +1,10 @@
 # Release history
 
+## v0.2.73
+- Add per-clip Fill frame and Entire image framing. Fill automatically uses the larger of the width/height scale factors to cover the video area, with centered cropping and no stretching; Entire image retains the full asset with borders when proportions differ. New artwork placements default to Fill frame, including custom-search append and Media insertion. Existing clips retain their previous framing.
+- Choose framing in Find artwork and apply it to newly selected scenes or all existing artwork clips. The Preview toolbar controls the picture under the playhead; the timeline clip menu also supports selected picture clips. All edits are undoable, persist in the project and preserve original media, attribution, soundtrack and timing.
+- Match preview and FFmpeg framing in clean, creative, selected-range and timeline reference rendering, including procedural overlays. Preserve framing across split/copy/replacement and protect pending timeline edits against stale framing snapshots. Add orientation, pixel, save/restore and UI regressions. No new dependencies.
+
 ## v0.2.72
 - Remove external browsing/manual-download workflow from Find Artwork. Default to direct anonymous Browser connection for Openverse, Wikimedia Commons, Chicago, Cleveland and Wellcome where the provider permits CORS; Studio server remains an explicit all-seven-source option. No API tokens, browser extensions, third-party proxy or manual file selection.
 - Browser queries use the same keyword planner and licence/result parsers as server searches. Automatically fetch original/large image bytes through approved HTTPS hosts, transfer them to the selected project, re-encode, retain attribution and select the scene. Show the project-local thumbnail after import, then apply selected scenes at their original timing. Single-result Use for scene performs import and selection in one click.

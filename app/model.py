@@ -238,6 +238,12 @@ def normalize(raw, assets):
             entry = dict(id=item["id"], duration=length, start=start)
             if speed != 1:
                 entry["speed"] = speed
+            if key == "shots":
+                framing = clip.get("fit", "contain")
+                check(isinstance(framing, str) and framing in ("contain", "cover"),
+                      "Choose Fill frame or Entire image.")
+                if framing == "cover":
+                    entry["fit"] = framing
             result.append(entry)
         check(sum(x["duration"] for x in result) <= 1200.001, "Timeline exceeds 20 minutes.")
         return result
