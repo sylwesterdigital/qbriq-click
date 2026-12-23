@@ -1,5 +1,10 @@
 # Release history
 
+## v0.2.54
+- Add OpenAI read-only connection and key validation with model catalog and rate-limit diagnostics.
+- Add optional organization Admin key usage and cost reporting; retain provider billing links and xAI prepaid checks.
+- No new runtime dependencies.
+
 ## v0.2.53
 - Add OpenAI GPT Image 2.5 Flare and Sunburst storyboard generation with encrypted per-account credentials.
 - Add low and medium quality, project aspect ratios, explicit variable-cost confirmation and per-scene worker persistence.

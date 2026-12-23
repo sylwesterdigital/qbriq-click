@@ -260,3 +260,6 @@ Artwork imports reuse existing project assets by repository record or image URL.
 
 ## OpenAI storyboard images
 Save a personal OpenAI API key in Workspace settings, then select GPT Image 2.5 Flare or Sunburst in Storyboard. Low and medium quality use variable API billing; confirm charges before queueing. Images are saved individually and use the project aspect ratio. Text-only generation; reference images and live credit lookup are not supported. Free artwork discovery remains separate.
+
+
+Workspace provider diagnostics validate entered or saved keys without generation. OpenAI organization usage and costs require a temporary Admin key; prepaid balance is checked in the billing dashboard. Meta and xAI usage dashboards remain available. Rate limits are not credits.

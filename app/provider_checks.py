@@ -1,6 +1,8 @@
 """User-initiated, non-generative provider diagnostics. Credentials never enter output."""
 import json
 import re
+import time
+from decimal import Decimal, InvalidOperation
 
 import requests
 
@@ -104,7 +106,7 @@ def not_expected(check, message):
 
 
 def test(provider, token):
-    base = META if provider == "meta" else XAI
+    base = {"meta": META, "xai": XAI, "openai": "https://api.openai.com/v1"}[provider]
     result = {"provider": provider, "checks": [], "models": [], "modelCount": 0,
               "state": "error", "message": "Connection check failed.", "rateLimits": {}}
     account = None
@@ -125,7 +127,7 @@ def test(provider, token):
     result["checks"].append(cat)
     if account is not None and any(account[k] for k in ("keyBlocked", "keyDisabled", "teamBlocked")):
         result.update(state="error", message="xAI reports that this key or its team is blocked or disabled.")
-    elif cat["ok"] and names and (provider == "meta" or account is not None):
+    elif cat["ok"] and names and (provider != "xai" or account is not None):
         result.update(state="ok", message="Connection verified. Model catalog received.")
     elif cat["ok"] or account is not None:
         result.update(state="limited", message="Provider responded, but model access or key status is limited.")
@@ -208,3 +210,34 @@ def generation_access(token, model, prefer=None):
         message = missing + ". " + summary + "."
     return dict(state="error", checks=checks, models=sorted(available)[:500],
                 modelCount=min(len(available), 500), message=message)
+
+
+def openai_usage(admin):
+    """Seven complete UTC days, organization-wide; never infer prepaid balance."""
+    end = int(time.time()) // 86400 * 86400
+    query = f"?start_time={end-7*86400}&end_time={end}&bucket_width=1d&limit=7"
+    checks, totals = [], {}
+    for route, label in (("usage/completions", "Text token usage"), ("usage/images", "Image usage"), ("costs", "Organization costs")):
+        status, payload, _ = get("https://api.openai.com/v1/organization/" + route + query, admin, label)
+        checks.append(status)
+        if not status["ok"]:
+            continue
+        try:
+            if payload.get("has_more") or not isinstance(payload["data"], list):
+                raise ValueError()
+            rows = [r for b in payload["data"] for r in b["results"]]
+            if route == "costs":
+                if any(r["amount"]["currency"].lower() != "usd" for r in rows):
+                    raise ValueError()
+                value = sum((Decimal(str(r["amount"]["value"])) for r in rows), Decimal(0))
+                if not value.is_finite(): raise ValueError()
+                totals["costUSD"] = str(value)
+            else:
+                fields = ("input_tokens", "output_tokens") if route.endswith("completions") else ("images",)
+                for field in fields:
+                    values = [r[field] for r in rows]
+                    if any(type(v) is not int or v < 0 for v in values): raise ValueError()
+                    totals[field] = sum(values)
+        except (KeyError, TypeError, ValueError, InvalidOperation, AttributeError):
+            not_expected(status, "Incomplete or unexpected usage response.")
+    return dict(state="ok" if all(c["ok"] for c in checks) else "limited" if totals else "error", checks=checks, usage=totals, message="Organization usage · previous seven complete UTC days. Prepaid balance is not available through this check.")

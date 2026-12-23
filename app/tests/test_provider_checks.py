@@ -74,6 +74,13 @@ class ProviderTests(unittest.TestCase):
         self.expect_get(0, pc.META + "/models", META_KEY)
         self.assertEqual(self.http.call_count, 1)
 
+    def test_openai_saved_key(self):
+        self.assertEqual(self.c.put("/api/openai-key", json={"token": "openai-test-key"}).status_code, 200)
+        self.http.return_value = Reply({"data": [{"id": "gpt-image-2.5-flare"}]})
+        result = self.call("openai/test")
+        self.assertEqual(result["state"], "ok")
+        self.expect_get(0, "https://api.openai.com/v1/models", "openai-test-key")
+
     def test_candidate_does_not_replace_saved(self):
         self.http.return_value = Reply(CATALOG)
         self.assertEqual(self.call("meta/test", {"token": "new-candidate-key"})["source"], "entered")

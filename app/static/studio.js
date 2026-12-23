@@ -779,20 +779,21 @@ function providerResult(el, result, elapsed, billing = false) {
   el.innerHTML = `<strong class="${status}">${esc(result.message || 'Connection check failed.')}</strong>
     <p class="small">${result.source === 'entered' ? 'Entered key (not saved)' : 'Saved key'} · ${elapsed.toFixed(1)} s · ${esc(new Date().toLocaleTimeString())}</p>
     ${(result.checks || []).map(c => `<div class="providerCheck"><span class="${c.ok ? 'accent' : 'danger'}">${c.ok ? '✓' : '✕'}</span><span>${esc(c.label)}${c.http != null ? ' · HTTP ' + esc(c.http) : ''}${!c.ok ? '<small>' + esc(c.message) + '</small>' : ''}</span></div>`).join('')}
-    ${billing && result.state === 'ok' ? `<div class="providerBalance"><strong>${esc(new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(result.creditCents/100))}</strong><span>Prepaid credits</span></div>${result.ledgerCents > 0 ? '<p>Signed ledger has a positive balance (not available credit).</p>' : ''}` : ''}
+    ${billing && result.creditCents != null ? `<div class="providerBalance"><strong>${esc(new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(result.creditCents/100))}</strong><span>Prepaid credits</span></div>${result.ledgerCents > 0 ? '<p>Signed ledger has a positive balance (not available credit).</p>' : ''}` : ''}
+    ${result.usage ? `<div>${Object.entries(result.usage).map(([k,v])=>`<p>${esc(({input_tokens:"Text input tokens",output_tokens:"Text output tokens",images:"Images",costUSD:"Organization cost (USD)"})[k]||k)}: ${esc(String(v))}</p>`).join('')}</div>` : ''}
     ${account ? `<p>Key: ${account.keyBlocked ? 'Blocked' : account.keyDisabled ? 'Disabled' : 'Enabled'} · Team: ${account.teamBlocked ? 'Blocked' : 'Enabled'}</p>` : ''}
     ${!billing && result.modelCount ? `<details class="providerModels"><summary>${fmt(result.modelCount)} models returned</summary><ul>${result.models.map(m=>'<li>'+esc(m)+'</li>').join('')}</ul></details>` : ''}
     ${!billing && rateRows ? '<div class="providerRates"><strong>Current rate-limit window</strong>' + rateRows + '<small>Rate limits are not account credits.</small></div>' : !billing ? '<p class="small">Rate-limit headers not returned.</p>' : ''}`;
 }
 function wireProviderTest(provider, inputId, saved) {
   const input = $(inputId), button = $('#' + provider + 'Test'), result = $('#' + provider + 'TestResult');
-  const management = provider === 'xai' ? $('#xaiManagementKey') : null;
-  const balanceButton = management ? $('#xaiBalanceTest') : null;
-  const balanceResult = management ? $('#xaiBalanceResult') : null;
+  const management = provider === 'meta' ? null : $('#' + provider + 'ManagementKey');
+  const balanceButton = management ? $('#' + provider + 'BalanceTest') : null;
+  const balanceResult = management ? $('#' + provider + 'BalanceResult') : null;
   let revision = 0, busy = false, billingBusy = false;
   const refresh = () => {
     button.disabled = busy || (!saved && !input.value.trim());
-    if(balanceButton) balanceButton.disabled = billingBusy || (!saved && !input.value.trim()) || !management.value.trim();
+    if(balanceButton) balanceButton.disabled = billingBusy || (provider === 'xai' && !saved && !input.value.trim()) || !management.value.trim();
   };
   input.addEventListener('input', () => {
     revision++;
@@ -813,9 +814,9 @@ function wireProviderTest(provider, inputId, saved) {
     refresh();
     control.textContent = billing ? 'Checking…' : 'Testing…';
     target.hidden = false;
-    target.textContent = billing ? 'Checking the xAI prepaid ledger…' : 'Contacting provider…';
+    target.textContent = billing ? 'Checking provider usage / billing…' : 'Contacting provider…';
     try {
-      const response = await api('/api/keys/' + provider + (billing ? '/balance' : '/test'), 'POST', payload);
+      const response = await api('/api/keys/' + provider + (billing ? (provider === 'openai' ? '/usage' : '/balance') : '/test'), 'POST', payload);
       if(target.isConnected && modal.open && revision === rev && input.value.trim() === token)
         providerResult(target,response,(performance.now()-start)/1000,billing);
     } catch(e) {
@@ -857,7 +858,7 @@ async function settings() {
  <form id="keyForm" class="stack"><label>Meta Model API key · <span class="${me.hasKey ? 'accent' : 'faint'}">${me.hasKey ? 'Saved' : 'Not connected'}</span>
  <input type="password" id="key" required autocomplete="off" placeholder="${me.hasKey ? 'Replace your key' : 'Paste your key here'}"></label>
  <p>Encrypted on this server for your account. Generation uses your Meta billing. Editing and export run on this machine.</p>
- <div class="row providerActions"><button type="button" class="outline" id="metaTest">Test connection</button><a class="subtle" href="https://dev.meta.ai/" rel="noopener noreferrer" target="_blank">Usage / billing ${icon('ArrowUpRight')}</a></div>
+ <div class="row providerActions"><button type="button" class="outline" id="metaTest">Test connection / validate key</button><a class="subtle" href="https://dev.meta.ai/" rel="noopener noreferrer" target="_blank">Usage / billing ${icon('ArrowUpRight')}</a></div>
  <div id="metaTestResult" class="providerResult" hidden role="status" aria-live="polite"></div>
  <div class="row"><a class="subtle" href="https://dev.meta.ai/" rel="noopener noreferrer" target="_blank">Get a key ${icon('ArrowUpRight')}</a><div class="spacer"></div>
  ${me.hasKey ? '<button type="button" class="subtle danger" data-act="forget">Remove</button>' : ''}<button class="primary">Save key</button></div></form>
@@ -865,7 +866,7 @@ async function settings() {
  <form id="xaiKeyForm" class="stack"><label>xAI / Grok API key · <span class="${me.hasXaiKey?'accent':'faint'}">${me.hasXaiKey?'Saved':'Not connected'}</span>
  <input type="password" id="xaiKey" required autocomplete="off" placeholder="${me.hasXaiKey?'Replace your xAI key':'Paste your xAI key'}"></label>
  <p class="small">Used only for selected Grok storyboard generations. Separate from Meta billing.</p>
- <div class="row providerActions"><button type="button" class="outline" id="xaiTest">Test connection</button></div>
+ <div class="row providerActions"><button type="button" class="outline" id="xaiTest">Test connection / validate key</button></div>
  <div id="xaiTestResult" class="providerResult" hidden role="status" aria-live="polite"></div>
  <details class="providerBilling"><summary>Check prepaid credits (optional)</summary>
  <p>xAI requires a separate Management API key with billing access. This key is used for this check only, not saved. Token usage is available in the xAI Console.</p>
@@ -875,11 +876,12 @@ async function settings() {
  </details>
  <div class="row"><a class="subtle" href="https://console.x.ai/" target="_blank" rel="noopener noreferrer">xAI Console ${icon('ArrowUpRight')}</a><div class="spacer"></div>
  ${me.hasXaiKey?'<button type="button" class="subtle danger" id="forgetXaiKey">Remove</button>':''}<button class="primary">Save xAI key</button></div></form>
- <hr class="providerDivider"><form id="openaiKeyForm" class="stack"><label>OpenAI API key · ${me.hasOpenaiKey?'Saved':'Not connected'}<input type="password" id="openaiKey" required autocomplete="off"></label><p>Encrypted per account. Image generation uses your OpenAI API credits.</p><div class="row"><a href="https://platform.openai.com/settings/organization/billing/overview" target="_blank" rel="noopener noreferrer">Billing</a><div class="spacer"></div>${me.hasOpenaiKey?'<button type="button" id="forgetOpenaiKey">Remove</button>':''}<button class="primary">Save OpenAI key</button></div></form>`,
+ <hr class="providerDivider"><form id="openaiKeyForm" class="stack"><label>OpenAI API key · ${me.hasOpenaiKey?'Saved':'Not connected'}<input type="password" id="openaiKey" required autocomplete="off"></label><p>Encrypted per account. Image generation uses your OpenAI API credits.</p><button type="button" class="outline" id="openaiTest">Test connection / validate key</button><div id="openaiTestResult" class="providerResult" hidden role="status" aria-live="polite"></div><details class="providerBilling"><summary>Check usage and costs</summary><p>Organization-wide totals for the previous seven complete UTC days. Requires a separate Admin API key, never saved. Remaining prepaid credits are available in Billing.</p><label>Admin API key<input type="password" id="openaiManagementKey" autocomplete="off"></label><button type="button" class="outline" id="openaiBalanceTest">Check usage</button><div id="openaiBalanceResult" class="providerResult" hidden role="status" aria-live="polite"></div></details><a href="https://platform.openai.com/usage" target="_blank" rel="noopener noreferrer">Usage dashboard</a><div class="row"><a href="https://platform.openai.com/settings/organization/billing/overview" target="_blank" rel="noopener noreferrer">Billing</a><div class="spacer"></div>${me.hasOpenaiKey?'<button type="button" id="forgetOpenaiKey">Remove</button>':''}<button class="primary">Save OpenAI key</button></div></form>`,
   );
   const saveOpenai=async token=>{me.hasOpenaiKey=(await api('/api/openai-key','PUT',{token})).hasOpenaiKey;hide();tell(token?'OpenAI key saved.':'OpenAI key removed.');};
   $('#openaiKeyForm').onsubmit=e=>{e.preventDefault();saveOpenai($('#openaiKey').value.trim()).catch(report);};
   if($('#forgetOpenaiKey'))$('#forgetOpenaiKey').onclick=()=>saveOpenai('').catch(report);
+  wireProviderTest('openai', '#openaiKey', me.hasOpenaiKey);
   wireProviderTest('meta', '#key', me.hasKey);
   wireProviderTest('xai', '#xaiKey', me.hasXaiKey);
   const saveXai=async token=>{

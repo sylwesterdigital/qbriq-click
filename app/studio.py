@@ -326,7 +326,7 @@ def create_app(root=None, public=None):
                 row = db.execute("SELECT token FROM users WHERE id=?", (g.user["id"],)).fetchone()
                 encrypted = row[0] if row else None
             else:
-                encrypted = store.provider_key(db, g.user["id"], "xai")
+                encrypted = store.provider_key(db, g.user["id"], provider)
         check(encrypted, "Enter a key or save one in Workspace first.")
         try:
             return store.vault.decrypt(encrypted).decode(), "saved"
@@ -335,12 +335,23 @@ def create_app(root=None, public=None):
 
     @app.post("/api/keys/<provider>/test")
     def test_provider_key(provider):
-        check(provider in ("meta", "xai"), "Unsupported provider.", 404)
+        check(provider in ("meta", "xai", "openai"), "Unsupported provider.", 404)
         rate("key-diagnostics", 12, 60)
         token, source = diagnostic_key(provider, data())
         check(diagnostic_busy.acquire(blocking=False), "Connection tests are busy. Try again shortly.", 429)
         try:
             return dict(provider_checks.test(provider, token), source=source)
+        finally:
+            diagnostic_busy.release()
+
+    @app.post("/api/keys/openai/usage")
+    def openai_usage():
+        rate("key-diagnostics", 12, 60)
+        admin = data().get("managementKey")
+        check(isinstance(admin, str) and re.fullmatch(r"[!-~]{8,4096}", admin), "Enter an OpenAI organization Admin API key.")
+        check(diagnostic_busy.acquire(blocking=False), "Connection tests are busy. Try again shortly.", 429)
+        try:
+            return dict(provider_checks.openai_usage(admin), source="entered")
         finally:
             diagnostic_busy.release()
 
