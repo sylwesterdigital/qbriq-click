@@ -2397,3 +2397,19 @@ kbd {
 .providerToolbar { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .providerLinks { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .providerLinks button { margin-left: auto; }
+
+/* Compact workspace only */
+.workspaceCompact { display:grid; gap:10px; min-width:0; }
+.workspaceCompact .workspaceStorage { padding:9px 10px; gap:5px; }
+.workspaceCompact .avatar { width:30px; height:30px; }
+.workspaceCompact .providerCard { padding:9px 10px; }
+.workspaceCompact .providerCard > form { margin-top:9px; gap:7px; }
+.workspaceCompact .providerToolbar { display:flex; flex-wrap:wrap; gap:6px; }
+.workspaceCompact .providerToolbar button { flex:1; min-width:0; padding:7px 9px; }
+.workspaceCompact .providerToolbar .danger { flex:0 0 auto; }
+.workspaceCompact .providerLinks { gap:10px; font-size:12px; }
+.workspaceCompact .providerBilling,.workspaceCompact .providerResult { padding:8px; gap:5px; }
+.workspaceCompact .providerBilling[open] > :not(summary) { margin-top:6px; }
+.workspaceCompact .providerManagement { display:flex; gap:6px; align-items:center; }
+.workspaceCompact .providerManagement input { flex:1; min-width:0; }
+.workspaceCompact .providerModels ul { max-height:120px; overflow:auto; }

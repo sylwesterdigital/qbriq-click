@@ -1,5 +1,16 @@
 # Release history
 
+## v0.2.57
+- Update provider credentials in place without rebuilding or reopening Workspace.
+- Preserve expanded provider and scroll position; prevent duplicate saves and refresh key status.
+- Extend browser regression checks for modal persistence. No new dependencies.
+
+## v0.2.56
+- Compact the entire Workspace layout and consolidate duplicate provider dashboard links.
+- Group key actions together and keep the selected provider open after saving or removing credentials.
+- Compact optional billing controls and bound model list height; update browser regression expectations.
+- No new dependencies.
+
 ## v0.2.55
 - Consolidate provider settings into consistent collapsible cards with aligned test/save controls and advanced billing details.
 - Prioritize creative models in diagnostics and update browser regression selectors.

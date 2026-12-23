@@ -103,3 +103,7 @@ Save a personal OpenAI API key in Workspace settings, then select GPT Image 2.5 
 
 
 Workspace provider diagnostics validate entered or saved keys without generation. OpenAI organization usage and costs require a temporary Admin key; prepaid balance is checked in the billing dashboard. Meta and xAI usage dashboards remain available. Rate limits are not credits.
+
+Workspace uses compact provider cards with adjacent Test, Save and Remove controls, consolidated dashboard links and optional temporary billing credentials. Saving keeps the selected provider open and clears the credential input.
+
+Workspace credential saves and removals update the existing provider card in place without closing the dialog.

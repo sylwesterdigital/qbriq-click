@@ -777,7 +777,7 @@ function providerResult(el, result, elapsed, billing = false) {
   const account = result.account;
   el.hidden = false;
   el.innerHTML = `<strong class="${status}">${esc(result.message || 'Connection check failed.')}</strong>
-    <p class="small">${result.source === 'entered' ? 'Entered key (not saved)' : 'Saved key'} · ${elapsed.toFixed(1)} s · ${esc(new Date().toLocaleTimeString())}</p>
+    <p class="small">${result.source === 'entered' ? 'Entered key (not saved)' : 'Saved key'} · ${elapsed.toFixed(1)} s</p>
     ${(result.checks || []).map(c => `<div class="providerCheck"><span class="${c.ok ? 'accent' : 'danger'}">${c.ok ? '✓' : '✕'}</span><span>${esc(c.label)}${c.http != null ? ' · HTTP ' + esc(c.http) : ''}${!c.ok ? '<small>' + esc(c.message) + '</small>' : ''}</span></div>`).join('')}
     ${billing && result.creditCents != null ? `<div class="providerBalance"><strong>${esc(new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(result.creditCents/100))}</strong><span>Prepaid credits</span></div>${result.ledgerCents > 0 ? '<p>Signed ledger has a positive balance (not available credit).</p>' : ''}` : ''}
     ${result.usage ? `<div>${Object.entries(result.usage).map(([k,v])=>`<p>${esc(({input_tokens:"Text input tokens",output_tokens:"Text output tokens",images:"Images",costUSD:"Organization cost (USD)"})[k]||k)}: ${esc(String(v))}</p>`).join('')}</div>` : ''}
@@ -792,8 +792,8 @@ function wireProviderTest(provider, inputId, saved) {
   const balanceResult = management ? $('#' + provider + 'BalanceResult') : null;
   let revision = 0, busy = false, billingBusy = false;
   const refresh = () => {
-    button.disabled = busy || (!saved && !input.value.trim());
-    if(balanceButton) balanceButton.disabled = billingBusy || (provider === 'xai' && !saved && !input.value.trim()) || !management.value.trim();
+    button.disabled = busy || (!providerSaved(provider) && !input.value.trim());
+    if(balanceButton) balanceButton.disabled = billingBusy || (provider === 'xai' && !providerSaved(provider) && !input.value.trim()) || !management.value.trim();
   };
   input.addEventListener('input', () => {
     revision++;
@@ -838,59 +838,69 @@ function wireProviderTest(provider, inputId, saved) {
   }
   refresh();
 }
-async function settings() {
+async function settings(activeProvider = null) {
   me = await api('/api/me');
   storageDisplay();
   show(
     'Workspace',
-    `<div class="row"><div class="avatar">${esc(me.user.slice(0, 1).toUpperCase())}</div><h3>${esc(me.user)}</h3><div class="spacer"></div>${action('logout', me.user === 'local' ? 'Switch account' : 'Sign out', 'LogOut', 'subtle')}</div>
+    `<div class="workspaceCompact"><div class="row"><div class="avatar">${esc(me.user.slice(0, 1).toUpperCase())}</div><strong>${esc(me.user)}</strong><div class="spacer"></div>${action('logout', me.user === 'local' ? 'Switch account' : 'Sign out', 'LogOut', 'subtle')}</div>
  <div class="workspaceStorage stack">
- <h3>Workspace media storage</h3>
+ <div class="row"><strong>Media storage</strong><div class="spacer"></div><span class="small">v${esc(me.version)}</span></div>
  <div class="row"><span>${storageFormat(me.used)} used of ${storageFormat(me.limit)}</span><div class="spacer"></div><span>${Math.round(me.used/me.limit*100)}%</span></div>
  <div class="storageMeter ${me.used>=me.limit?'storageFull':''}"><b style="width:${Math.min(100,100*me.used/me.limit)}%"></b></div>
  ${me.retained?`<p>Retained MP4 awaiting import or download: <strong>${storageFormat(me.retained)}</strong>. Open Render Jobs.</p>`:''}
- <p class="small">Applies to imported and generated media across all your projects. ${me.local?'Local quota · configurable with QBRIQ_QUOTA_MB.':'Per-account server quota.'}</p>
+ 
  ${Number.isFinite(me.diskFree)?`<p>Physical disk: <strong>${storageFormat(me.diskFree)} free</strong> on the data volume.</p>`:''}
  ${me.diskLow?'<p class="danger">Physical disk space is low. Free disk space before importing or rendering.</p>':''}
  ${me.used>=me.limit?'<p class="danger">Workspace quota reached. Increase the local quota if disk space permits, or contact the server operator.</p>':''}
- <p class="small">QBRIQ v${esc(me.version)}</p>
+ 
  </div>
- <h3>API providers</h3>
- <p class="small">Keys are encrypted per account. Generation is billed by the selected provider.</p>
+ <div class="row"><strong>API providers</strong><div class="spacer"></div><span class="small">Encrypted keys</span></div>
  ${[
- {id:'meta',name:'Meta',form:'keyForm',input:'key',saved:me.hasKey,remove:'data-act="forget"',usage:'https://dev.meta.ai/',billing:'https://dev.meta.ai/'},
+ {id:'meta',name:'Meta',form:'keyForm',input:'key',saved:me.hasKey,remove:'id="forgetMetaKey"',usage:'https://dev.meta.ai/',billing:'https://dev.meta.ai/'},
  {id:'xai',name:'xAI / Grok',form:'xaiKeyForm',input:'xaiKey',saved:me.hasXaiKey,remove:'id="forgetXaiKey"',usage:'https://console.x.ai/',billing:'https://console.x.ai/'},
  {id:'openai',name:'OpenAI',form:'openaiKeyForm',input:'openaiKey',saved:me.hasOpenaiKey,remove:'id="forgetOpenaiKey"',usage:'https://platform.openai.com/usage',billing:'https://platform.openai.com/settings/organization/billing/overview'}
  ].map(p=>`<details class="providerCard"><summary><strong>${p.name}</strong><span class="${p.saved?'accent':'faint'}">${p.saved?'Key saved':'Not connected'}</span></summary>
- <form id="${p.form}" class="stack"><label>API key<input type="password" id="${p.input}" required autocomplete="off" placeholder="${p.saved?'Enter replacement key':'Paste API key'}"></label>
- <div class="providerToolbar"><button type="button" class="outline" id="${p.id}Test">Test key</button><button class="primary">Save key</button></div>
+ <form id="${p.form}" class="stack"><input aria-label="${p.name} API key" type="password" id="${p.input}" required autocomplete="off" placeholder="${p.saved?'Replace saved key':'Paste API key'}">
+ <div class="providerToolbar"><button type="button" class="outline" id="${p.id}Test">Test key</button><button class="primary">Save key</button><button type="button" class="subtle danger" ${p.remove} ${p.saved?'':'hidden'}>Remove</button></div>
  <div id="${p.id}TestResult" class="providerResult" hidden role="status" aria-live="polite"></div>
- <div class="providerLinks"><a href="${p.usage}" target="_blank" rel="noopener noreferrer">Usage ↗</a><a href="${p.billing}" target="_blank" rel="noopener noreferrer">Billing ↗</a>${p.saved?`<button type="button" class="subtle danger" ${p.remove}>Remove key</button>`:''}</div>
- ${p.id==='meta'?'':`<details class="providerBilling"><summary>${p.id==='xai'?'Advanced · prepaid credits':'Advanced · organization usage'}</summary><p class="small">${p.id==='xai'?'Requires a Management API key.':'Requires an Admin API key. Reports seven complete UTC days; remaining credits are in Billing.'} Never saved.</p><label>${p.id==='xai'?'Management':'Admin'} API key<input type="password" id="${p.id}ManagementKey" autocomplete="off"></label><button type="button" class="outline" id="${p.id}BalanceTest">${p.id==='xai'?'Check balance':'Check usage'}</button><div id="${p.id}BalanceResult" class="providerResult" hidden role="status" aria-live="polite"></div></details>`}</form></details>`).join('')}`,
+ <div class="providerLinks"><a href="${p.usage}" target="_blank" rel="noopener noreferrer">${p.usage===p.billing?'Usage & billing ↗':'Usage ↗'}</a>${p.usage!==p.billing?`<a href="${p.billing}" target="_blank" rel="noopener noreferrer">Billing ↗</a>`:''}</div>
+ ${p.id==='meta'?'':`<details class="providerBilling"><summary>${p.id==='xai'?'Check credits':'Check organization usage'}</summary><p class="small">${p.id==='xai'?'Requires a Management API key.':'Requires an Admin API key. Reports seven complete UTC days; remaining credits are in Billing.'} Never saved.</p><div class="providerManagement"><input aria-label="${p.id==='xai'?'Management':'Admin'} API key" placeholder="${p.id==='xai'?'Management':'Admin'} key" type="password" id="${p.id}ManagementKey" autocomplete="off"><button type="button" class="outline" id="${p.id}BalanceTest">Check</button></div><div id="${p.id}BalanceResult" class="providerResult" hidden role="status" aria-live="polite"></div></details>`}</form></details>`).join('')}</div>`,
   );
   const cards = [...body.querySelectorAll('.providerCard')];
+  if (activeProvider && ['meta','xai','openai'].includes(activeProvider)) cards[['meta','xai','openai'].indexOf(activeProvider)].open = true;
   cards.forEach(card => card.addEventListener('toggle', () => { if(card.open) cards.forEach(other => { if(other !== card) other.open = false; }); }));
-  const saveOpenai=async token=>{me.hasOpenaiKey=(await api('/api/openai-key','PUT',{token})).hasOpenaiKey;hide();tell(token?'OpenAI key saved.':'OpenAI key removed.');};
-  $('#openaiKeyForm').onsubmit=e=>{e.preventDefault();saveOpenai($('#openaiKey').value.trim()).catch(report);};
-  if($('#forgetOpenaiKey'))$('#forgetOpenaiKey').onclick=()=>saveOpenai('').catch(report);
-  wireProviderTest('openai', '#openaiKey', me.hasOpenaiKey);
-  wireProviderTest('meta', '#key', me.hasKey);
-  wireProviderTest('xai', '#xaiKey', me.hasXaiKey);
-  const saveXai=async token=>{
-    me.hasXaiKey=(await api('/api/xai-key','PUT',{token})).hasXaiKey;
-    hide();tell(token?'xAI key saved. Review cost before generating.':'xAI key removed.');
-  };
-  $('#xaiKeyForm').onsubmit=e=>{e.preventDefault();saveXai($('#xaiKey').value.trim()).catch(report);};
-  if($('#forgetXaiKey'))$('#forgetXaiKey').onclick=()=>saveXai('').catch(report);
-  $('#keyForm').onsubmit = (e) => {
-    e.preventDefault();
-    saveKey($('#key').value.trim()).catch(report);
-  };
+  for (const [provider, selector] of Object.entries({meta:'#key',xai:'#xaiKey',openai:'#openaiKey'})) {
+    const input = $(selector), form = input.form;
+    wireProviderTest(provider, selector, providerSaved(provider));
+    form.onsubmit = e => { e.preventDefault(); updateProviderKey(provider, input.value.trim(), form).catch(report); };
+    form.querySelector('.providerToolbar .danger').onclick = () => updateProviderKey(provider, '', form).catch(report);
+  }
 }
-async function saveKey(token) {
-  me.hasKey = (await api('/api/key', 'PUT', { token })).hasKey;
-  hide();
-  tell(token ? 'Key saved. Review cost before generating.' : 'Key removed.');
+const providerFields = {meta:['/api/key','hasKey'],xai:['/api/xai-key','hasXaiKey'],openai:['/api/openai-key','hasOpenaiKey']};
+function providerSaved(provider) { return !!me[providerFields[provider][1]]; }
+async function updateProviderKey(provider, token, form) {
+  if (!form || form.dataset.saving) return;
+  const [path, field] = providerFields[provider];
+  const input = form.querySelector('input'), save = form.querySelector('button.primary'), remove = form.querySelector('.providerToolbar .danger');
+  form.dataset.saving = '1';
+  save.disabled = remove.disabled = input.disabled = true;
+  try {
+    me[field] = (await api(path, 'PUT', {token}))[field];
+    if (!form.isConnected || !modal.open) return;
+    const saved = providerSaved(provider);
+    const status = form.closest('.providerCard').querySelector('summary span');
+    status.textContent = saved ? 'Key saved' : 'Not connected';
+    status.className = saved ? 'accent' : 'faint';
+    input.value = '';
+    input.placeholder = saved ? 'Replace saved key' : 'Paste API key';
+    remove.hidden = !saved;
+    input.dispatchEvent(new Event('input'));
+    tell(token ? 'Key saved.' : 'Key removed.');
+  } finally {
+    delete form.dataset.saving;
+    save.disabled = remove.disabled = input.disabled = false;
+  }
 }
 function timelineReference() {
   stop();
@@ -1403,7 +1413,6 @@ Object.assign(handlers, {
     await api('/api/logout', 'POST', {});
     location.reload();
   },
-  forget: () => saveKey(''),
   import: () => browse(null),
   pickImport: () => browse(picking),
   deleteProject: () =>
