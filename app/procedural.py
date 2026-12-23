@@ -110,7 +110,7 @@ def compile_core(folder):
     return binary
 
 
-def pipeline(decode, effect, encode, folder, count, progress):
+def pipeline(decode, effect, encode, folder, count, progress, label="Procedural graphics"):
     processes = []
     logs = [folder / name for name in ("procedural-decode.log", "procedural-frames.log", "procedural-encode.log")]
     deadline = time.monotonic() + max(240, count/24*20)
@@ -133,18 +133,18 @@ def pipeline(decode, effect, encode, folder, count, progress):
                 if any(p.returncode not in (None,0) for p in processes):
                     break
                 if time.monotonic() >= deadline:
-                    raise media.MediaError("Procedural render timed out. Try a shorter range or 720p.")
+                    raise media.MediaError(f"{label} render timed out. Try a shorter range or 720p.")
                 lines = logs[1].read_text(errors="replace").splitlines()
                 if lines and re.fullmatch(r"FRAME \d+",lines[-1]):
                     n = int(lines[-1].split()[1])
                     if n != last:
                         last = n
-                        progress(f"Rendering procedural graphics · {min(100,round(n/count*100))}%")
+                        progress(f"{label} · {min(100,round(n/count*100))}%")
                 time.sleep(.25)
             if any(p.poll() != 0 for p in processes):
-                raise media.MediaError("Procedural graphics pipeline failed. Check FFmpeg, source media and disk space.")
+                raise media.MediaError(f"{label} pipeline failed. Check FFmpeg, source media and disk space.")
     except OSError as exc:
-        raise media.MediaError("Could not start the procedural graphics renderer.") from exc
+        raise media.MediaError(f"Could not start the {label} renderer.") from exc
     finally:
         for child in processes:
             if child.poll() is None:

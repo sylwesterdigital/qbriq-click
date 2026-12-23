@@ -435,14 +435,15 @@ def render(state, assets, folder, dest, progress, window=None, burn_captions=Fal
     from caption_overlay import current_rows, normalize_style, write_ass
     import creative
     finish_style = creative.normalize(creative_style) if creative_style else None
-    visual = creative.visual(finish_style)
+    continuous = creative.continuous(finish_style)
+    visual = creative.visual(finish_style) and not continuous
     audio_fx = creative.audio_filters(finish_style)
     native = creative.native_scan(finish_style)
     dimensions = creative.dimensions(finish_style, state["ratio"])
     post_style = creative.post_style(finish_style) if visual else None
     if native:
         import redline
-    if visual or audio_fx:
+    if visual or audio_fx or continuous:
         creative.check_filters(finish_style)
     folder, dest = Path(folder).resolve(), Path(dest).resolve()
     rows = current_rows(state, assets) if burn_captions else []
@@ -460,7 +461,7 @@ def render(state, assets, folder, dest, progress, window=None, burn_captions=Fal
         parts = []
         features = {}
         music = tmp / "mix.wav"
-        if visual or audio_fx:
+        if visual or audio_fx or continuous:
             if phase:
                 phase("Mixing edited soundtrack")
             write_audio(score or state["shots"], assets, folder, music, start / 24, (end-start) / 24)
@@ -473,6 +474,9 @@ def render(state, assets, folder, dest, progress, window=None, burn_captions=Fal
                 phase("Preparing REDLINE reference renderer · spectrum and temporal maps")
             binary = redline.compile_core(tmp)
             redline_features = redline.analyse(binary, music, end-start, tmp)
+        source_codec = CODEC.copy()
+        if continuous:
+            source_codec[source_codec.index("-crf")+1] = "15"
         previous_hold = None
         previous_count = 0
         for i, shot in enumerate(state["shots"]):
@@ -498,7 +502,7 @@ def render(state, assets, folder, dest, progress, window=None, burn_captions=Fal
             # A separate trusted file per shot keeps captions synchronized through
             # picture cuts. Use a fixed relative path with subprocess cwd, never
             # interpolate a user path or text into the FFmpeg filter graph.
-            ass = bool(rows and write_ass(tmp / "captions.ass", rows, style, *dimensions, left, right))
+            ass = bool(not continuous and rows and write_ass(tmp / "captions.ass", rows, style, *dimensions, left, right))
             if visual:
                 if phase:
                     phase(f"Creative render · shot {i+1}/{len(state['shots'])} · {count/24:.1f} s")
@@ -550,7 +554,7 @@ def render(state, assets, folder, dest, progress, window=None, burn_captions=Fal
                     "-an",
                     "-vf",
                     filters,
-                    *CODEC,
+                    *source_codec,
                     "-r",
                     "24",
                     "-frames:v",
@@ -571,10 +575,14 @@ def render(state, assets, folder, dest, progress, window=None, burn_captions=Fal
             mosh_video = datamosh.render(index, tmp, [count for _, count in parts], finish_style)
         if not music.exists():
             write_audio(score or state["shots"], assets, folder, music, start / 24, frames / 24)
+        if continuous:
+            import continuum
+            final_ass = bool(rows and write_ass(tmp / "continuum.ass", rows, style, *dimensions, start, end))
+            continuous_video = continuum.render(index, music, tmp, dimensions, frames, finish_style, phase, final_ass, [count for _, count in parts])
         if phase:
             phase("Muxing video and soundtrack")
         ff(
-            *(["-i", mosh_video] if mosh else ["-f", "concat", "-safe", "1", "-i", index]),
+            *(["-i", continuous_video] if continuous else ["-i", mosh_video] if mosh else ["-f", "concat", "-safe", "1", "-i", index]),
             "-i",
             music,
             "-map",
@@ -590,6 +598,6 @@ def render(state, assets, folder, dest, progress, window=None, burn_captions=Fal
             "-t",
             f"{frames/24:.6f}",
             "-movflags",
-            "+faststart+write_colr" if native else "+faststart",
+            "+faststart+write_colr" if native or continuous else "+faststart",
             dest,
         )

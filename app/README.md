@@ -30,7 +30,15 @@ The thumbnail grid keeps its aspect ratio and column sizing even with large stor
 
 For a short test export, enable **IN / OUT** in the timeline toolbar. Drag the two gold needles against the picture, waveform and captions, or position the green playhead and press **I** or **O**. Focus either marker and use arrow keys for one frame (Shift for one second). The marks follow timeline zoom and scrolling and cannot extend beyond the last picture. Choose **Export** to render the selected interval; **Adjust on timeline** returns to the editor without discarding unsent treatment and caption settings. Disable IN / OUT or choose **Use full timeline** for a full export. The range is an editor-only selection; it does not trim clips or change the saved project. Temporal effects start at IN.
 
-Choose **Export** and an **Export treatment**. Clean is the original exporter. Five creative presets add progressively stronger motion and finishing:
+Choose **Export** and an **Export treatment**. For an evolving single composition, choose one of the **Continuous** treatments:
+ 
+- **Liquid Continuum** — a slow spatial flow advects image material, with persistent feedback retaining texture and colours across cuts.
+- **Time Loom** — a moving fabric-like delay map samples and interpolates earlier full-resolution frames, weaving new and older images together.
+- **Contour Imprint** — local edges and motion differences leave travelling luminous trails without a forced colour grade.
+
+These treatments run over the complete selected range, including still images and shot boundaries. A spatially evolving reveal introduces the new source from the previous displayed composition without shifting timeline timing. Start with the defaults or lower Source fidelity to favour abstraction. Increase Temporal memory (0.25–3 s) to retain previous imagery for longer; Flow speed and Sound response change movement independently. A zero sound response still produces procedural motion; 100% Source fidelity bypasses the native effect. Intensity, deterministic seed and output resolution remain available. Temporal state starts at IN, so a test render begins afresh. These are continuous 2D image compositions rather than generated camera choreography or 3D scene reconstruction. All three use the existing local C++17/FFmpeg toolchain, preserve soundtrack and captions, and require additional intermediate disk space. 
+
+Clean is the original exporter. The earlier shot-based creative presets remain available:
 
 - **Cinematic Drift** – slow centred zoom and soft crossfades.
 - **Pulse** – smoothed bass and volume drive a centred zoom.

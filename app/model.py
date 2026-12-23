@@ -469,7 +469,9 @@ class Store:
         style = state.get("exportStyle") or {}
         per_second = 2_000_000 if style.get("resolution") == "1080p" or style.get("preset") == "redline" else 1_250_000
         estimate = math.ceil(seconds * per_second) + 16 * 1024**2
-        scratch = 2 * estimate + math.ceil(seconds * 4 * 192000) + 64 * 1024**2
+        # Whole-cut compositing keeps normalized source parts plus a separate video-only output.
+        from creative import continuous
+        scratch = (3 if continuous(style) else 2) * estimate + math.ceil(seconds * 4 * 192000) + 64 * 1024**2
         try:
             self.require_space(db, owner, estimate)
             self.require_disk(scratch)

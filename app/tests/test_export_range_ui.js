@@ -95,5 +95,28 @@ function dialog(){
  c.handlers.toggleExportRange();total=0;c.syncExportRangeTimeline();
  assert.equal(c.readExportRange(),null);
  assert.equal(node('#exportRangeToggle').disabled,true);
+ // Reopen the new continuous director controls and confirm they survive the same job snapshot.
+ c.icon=()=>'';c.S={ratio:'9:16',exportStyle:{preset:'continuum_loom',memory:2.5,motion:.75,fidelity:40,reactivity:80,seed:64}};
+ const markup=c.creativeExportUI();
+ for(const m of markup.matchAll(/id="([^"]+)"/g)){
+   const n=node('#'+m[1]);
+   Object.defineProperty(n,'valueAsNumber',{configurable:true,get(){return Number(this.value)}});
+ }
+ c.initCreativeExport();
+ assert.equal(node('#finishContinuum').hidden,false);
+ assert.equal(node('#customiseFinish').hidden,true);
+ assert.equal(node('#cont_memory').value,2.5);
+ node('#cont_memory').value=2.75;
+ node('#cont_fidelity').value=20;
+ node('#finishOptions').oninput();
+ assert.equal(c.readCreativeExport().memory,2.75);
+ assert.equal(c.readCreativeExport().fidelity,20);
+ assert.equal(c.readCreativeExport().reactivity,80);
+ node('#cont_motion').value=9;
+ node('#finishOptions').oninput();
+ assert.throws(()=>c.readCreativeExport(),/out of range/);
+ node('#exportPreset').value='clean';
+ node('#exportPreset').onchange();
+ assert.equal(node('#finishContinuum').hidden,true);
  console.log('PASS: timeline range coordinates, zoom/scroll, pointer capture, frame keys, treatment draft, queued snapshot, full export and project isolation.');
 })().catch(e=>{console.error(e);process.exitCode=1});

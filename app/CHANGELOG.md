@@ -1,5 +1,11 @@
 # Release history
 
+## v0.2.68
+- Add three whole-range continuous audiovisual compositions: Liquid Continuum (smooth evolving fluid transport and feedback), Time Loom (interpolated temporal folds) and Contour Imprint (source-coloured luminous contours and residual image trails). The native renderer maintains temporal state through cuts, uses spatially evolving reveals to introduce new imagery seamlessly and animates even a single still, without full-frame pulsation or camera shake.
+- Expose independent memory, speed, source fidelity, audio response, intensity and seed controls; defaults to Full HD class, with 720p for test renders. Audio energy is measured from the actual mixed soundtrack; there are no API calls or new runtime dependencies.
+- Process the selected range as one frame stream with bounded memory, consistent 24fps timing, source-colour preservation, final caption compositing and unchanged soundtrack. Temporal state begins at IN. This is procedural continuity, not AI reconstruction of a physical camera move.
+- Add whole-range render progress, disk-space checks, and native, real MP4 and UI regression tests; retain the existing effects and original timeline.
+
 ## v0.2.67
 - Add **Procedural FX** directly to the timeline toolbar and picture clip menu. Create an independent graphics clip or overlay it on existing still/video footage for the current clip, timeline IN/OUT or an interval from the playhead.
 - Original native grid renderer supports dots, lines, squares, crosses, triangles, diamonds, ASCII bitmap glyphs and mixed shapes; frequency matrix, ripple, wave and scatter patterns; grid density, shape size, colour palette, opacity, sensitivity, deterministic seed and 720p/1080p output.

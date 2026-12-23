@@ -34,6 +34,14 @@ ART_NAMES = {"art_bitplane":"Bitplane", "art_echo":"Temporal echo", "art_lag":"L
 NAMES.update(ART_NAMES)
 PRESETS.update({name:preset(75,resolution="1080p") for name in ART_NAMES})
 
+CONTINUUM_NAMES = {"continuum_flow":"Liquid Continuum", "continuum_loom":"Time Loom", "continuum_trace":"Contour Imprint"}
+NAMES.update(CONTINUUM_NAMES)
+PRESETS.update({name:preset(100,resolution="1080p",memory=1.5,motion=1.0,fidelity=35,reactivity=65)
+                for name in CONTINUUM_NAMES})
+
+def continuous(style):
+    return bool(style and style.get("preset") in CONTINUUM_NAMES)
+
 def art_filters(style):
     name=style["preset"]
     k=min(1.,style["strength"]/150)
@@ -87,6 +95,13 @@ def normalize(raw):
         check(type(value) in (int, float) and math.isfinite(value) and .15 <= value <= 1.5,
               "Transition duration must be 0.15–1.5 seconds.")
         result["transitionSeconds"] = value
+    if continuous(result):
+        for key, lo, hi in (("memory", .25, 3.), ("motion", .25, 2.), ("fidelity", 0, 100), ("reactivity", 0, 100)):
+            value = raw.get(key, result[key])
+            check(type(value) in (int, float) and math.isfinite(value) and lo <= value <= hi
+                  and (key not in ("fidelity","reactivity") or type(value) is int),
+                  "Continuous composition setting is out of range.")
+            result[key] = value
     if result["pulse"]:
         result.update(drift=False, shake=False)
     return result
@@ -123,12 +138,12 @@ def post_style(style):
 
 
 def visual(style):
-    return bool(style and (reference(style) or style["preset"] in ART_NAMES or style["resolution"] == "1080p" or any(style[k] for k in FLAGS[:5]) or style["grade"] != "original"
+    return bool(style and (continuous(style) or reference(style) or style["preset"] in ART_NAMES or style["resolution"] == "1080p" or any(style[k] for k in FLAGS[:5]) or style["grade"] != "original"
                            or style["scan"] != "off" or style["transition"] != "none"))
 
 
 def reactive(style):
-    return bool(style and (reference(style) or any(style[k] for k in ("pulse", "shake", "colour", "glitch"))
+    return bool(style and (continuous(style) or reference(style) or any(style[k] for k in ("pulse", "shake", "colour", "glitch"))
                            or style["scan"] != "off"))
 
 
@@ -174,7 +189,7 @@ def check_filters(style):
         needed.add("xfade")
     if reactive(original_style):
         needed.add("aresample")
-        if any(style[k] for k in ("pulse","shake","colour","glitch")):
+        if continuous(style) or any(style[k] for k in ("pulse","shake","colour","glitch")):
             needed.update(("lowpass","highpass"))
     if style["bassBoost"]:
         needed.add("bass")

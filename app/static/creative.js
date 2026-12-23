@@ -30,6 +30,17 @@ for(const [key,name] of Object.entries(artNames)){
   finishNames[key]='Art School · '+name;
   finishDescriptions[key]=name+' · native FFmpeg treatment. Intensity adjusts the effect; no added camera movement. Temporal effects reset at shot boundaries.';
 }
+const continuumNames={continuum_flow:'Liquid Continuum',continuum_loom:'Time Loom',continuum_trace:'Contour Imprint'};
+const continuumControls=[['memory','Temporal memory (s)',.25,3,.25],['motion','Flow speed',.25,2,.25],['fidelity','Source fidelity (%)',0,100,5],['reactivity','Sound response (%)',0,100,5]];
+for(const [key,name] of Object.entries(continuumNames)){
+  finishPresets[key]=finishPreset(100,{resolution:'1080p',memory:1.5,motion:1,fidelity:35,reactivity:65});
+  finishNames[key]='Continuous · '+name;
+}
+Object.assign(finishDescriptions,{
+  continuum_flow:'Fluid image material flows through a slow, audio-driven field and retains colour and texture from previous shots.',
+  continuum_loom:'Moving folds weave earlier and current frames together across cuts, with a continuously evolving temporal map.',
+  continuum_trace:'Luminous contours and texture trails move across the entire cut. Original source colours remain visible.'
+});
 let finishDraft=null;
 function creativeExportUI(draft=null) {
   const saved=draft||S.exportStyle||{...finishPresets.clean,preset:'clean',seed:42};
@@ -40,6 +51,7 @@ function creativeExportUI(draft=null) {
     {...defaults,preset:saved.preset,seed:saved.seed??42,
       strength:saved.strength??defaults.strength,transitionSeconds:saved.transitionSeconds??defaults.transitionSeconds,
       resolution:saved.resolution??defaults.resolution,scanDepth:saved.scanDepth??defaults.scanDepth,scanRate:saved.scanRate??defaults.scanRate});
+  if(saved.preset in continuumNames)for(const [key] of continuumControls)finishDraft[key]=saved[key]??defaults[key];
   return `<section class="creativeExport">
     <div class="row"><h3>Export treatment</h3><div class="spacer"></div><span class="small">Local render</span></div>
     <label class="finishSelect"><span class="srOnly">Creative export preset</span><select id="exportPreset">${Object.entries(finishNames).map(([v,n])=>`<option value="${v}" ${finishDraft.preset===v?'selected':''}>${n}</option>`).join('')}</select></label>
@@ -48,6 +60,9 @@ function creativeExportUI(draft=null) {
       <div class="row finishStrength"><label for="finishStrength">Intensity</label><input id="finishStrength" type="range" min="10" max="150" step="5"><output id="finishStrengthValue"></output></div>
       <label>Export resolution<select id="fin_resolution"><option value="720p">720p class</option><option value="1080p">1080p class · Full HD</option></select></label>
       <div class="finishSeed"><label>Seed<input id="finishSeed" type="number" min="0" max="4294967295" step="1" value="42"></label><button type="button" id="shuffleFinish" class="outline compact" title="Choose a new random seed">${icon('Repeat2')}Randomise</button></div>
+      <div id="finishContinuum" hidden><div class="finishGrid">
+        ${continuumControls.map(([key,label,min,max,step])=>`<label>${label}<input id="cont_${key}" type="number" min="${min}" max="${max}" step="${step}"></label>`).join('')}
+      </div></div>
       <button class="outline compact" id="customiseFinish" type="button">${icon('SlidersHorizontal')}Customise this preset</button>
       <div id="finishCustom" hidden>
         <h4>Motion & optical effects</h4>
@@ -80,7 +95,11 @@ function initCreativeExport() {
     $('#finishDescription').textContent=finishDescriptions[s.preset];
     $('#finishOptions').hidden=s.preset==='clean';
     $('#finishCustom').hidden=!custom;
-    $('#customiseFinish').hidden=custom||s.preset==='datamosh'||s.preset in artNames;
+    const continuous=s.preset in continuumNames;
+    $('#customiseFinish').hidden=custom||s.preset==='datamosh'||s.preset in artNames||continuous;
+    $('#finishContinuum').hidden=!continuous;
+    if(continuous)for(const [key] of continuumControls)$('#cont_'+key).value=s[key];
+    $('#finishSafety').textContent=continuous?'Effects evolve across the whole selected range, including cuts. No camera zoom or shake. Original soundtrack and timing are preserved; temporal memory begins at IN.':'Effects follow the mixed soundtrack. Shot order, duration and audio stay intact. The REDLINE reference mixer and temporal scans require a local C++17 compiler.';
     $('#finishStrength').value=s.strength||50;
     $('#finishStrengthValue').textContent=(s.strength||50)+'%';
     $('#finishSeed').value=s.seed;
@@ -100,6 +119,7 @@ function initCreativeExport() {
     s.strength=+$('#finishStrength').value;
     s.seed=$('#finishSeed').valueAsNumber;
     s.resolution=$('#fin_resolution').value;
+    if(s.preset in continuumNames)for(const [key] of continuumControls)s[key]=$('#cont_'+key).valueAsNumber;
     if(s.preset==='custom'){
       for(const f of finishFlags)s[f]=$('#fin_'+f).checked;
       if(s.pulse){s.drift=false;s.shake=false;}
@@ -128,6 +148,9 @@ function readCreativeExport() {
   if(style.preset!=='clean'){
     if(!Number.isInteger(style.seed)||style.seed<0||style.seed>4294967295)throw Error('Enter a whole seed from 0 to 4294967295.');
     if(!Number.isInteger(style.scanDepth)||style.scanDepth<1||style.scanDepth>32||!Number.isInteger(style.scanRate)||style.scanRate<0||style.scanRate>100)throw Error('Choose a scan spread of 1–32 frames and coverage of 0–100%.');
+    if(style.preset in continuumNames)for(const [key,label,min,max] of continuumControls){
+      const v=style[key];if(!Number.isFinite(v)||v<min||v>max||(['fidelity','reactivity'].includes(key)&&!Number.isInteger(v)))throw Error(label+' is out of range.');
+    }
     if(!Number.isFinite(style.transitionSeconds)||style.transitionSeconds<.15||style.transitionSeconds>1.5)throw Error('Transition duration must be 0.15–1.5 seconds.');
   }
   return structuredClone(style);

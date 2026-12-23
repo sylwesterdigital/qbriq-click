@@ -40,7 +40,7 @@ class CreativeBrowserTests(unittest.TestCase):
         expect(p.locator("#exportRangeSummary")).to_contain_text("00:05.00")
         expect(p.locator("#submitJob")).to_have_text("Test Export MP4")
         expect(p.locator("#exportPreset")).to_have_value("clean")
-        expect(p.locator("#exportPreset option")).to_have_count(16)
+        expect(p.locator("#exportPreset option")).to_have_count(19)
         p.select_option("#exportPreset","redline")
         expect(p.locator("#finishDescription")).to_contain_text("slit-scan")
         expect(p.locator("#finishStrength")).to_have_value("135")

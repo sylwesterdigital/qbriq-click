@@ -1,0 +1,165 @@
+// Continuous RGB compositor. All state spans the entire export, not individual shots.
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <random>
+#include <string>
+#include <vector>
+using Bytes = std::vector<unsigned char>;
+static constexpr float pi=3.14159265358979323846f;
+static float clip(float x,float a=0,float b=1){return std::clamp(x,a,b);}
+static unsigned char byte(float x){return (unsigned char)(clip(x,0,255)+.5f);}
+struct Tap {int i0,i1; float f;};
+static Tap tap(float x,int size){
+    x=clip(x,0,float(size-1)); int i=int(x);return {i,std::min(i+1,size-1),x-i};
+}
+static float mix(float a,float b,float f){return a+(b-a)*f;}
+static float sample(const Bytes& image,int w,const Tap& x,const Tap& y,int c){
+    int a=(y.i0*w+x.i0)*3+c,b=(y.i1*w+x.i0)*3+c;
+    int dx=(x.i1-x.i0)*3;
+    return mix(mix(image[a],image[a+dx],x.f),mix(image[b],image[b+dx],x.f),y.f);
+}
+int main(int argc,char** argv){
+    if(argc!=12)return 2;
+    int w=std::atoi(argv[1]),h=std::atoi(argv[2]),count=std::atoi(argv[3]);
+    std::string mode=argv[4];
+    float strength=std::atoi(argv[5])/100.f, memory=std::atof(argv[6]), speed=std::atof(argv[7]);
+    float retain=std::atoi(argv[8])/100.f, react=std::atoi(argv[9])/100.f;
+    if(w<2||h<2||w>1920||h>1920||count<1||count>28800||
+       (mode!="continuum_flow"&&mode!="continuum_loom"&&mode!="continuum_trace")||
+       strength<.1f||strength>1.5f||memory<.25f||memory>3||speed<.25f||speed>2||
+       retain<0||retain>1||react<0||react>1)return 2;
+    std::mt19937 gen(std::stoul(argv[10]));
+    auto randphase=[&](){return float(gen()/4294967296.0)*2*pi;};
+    float p=randphase(),q=randphase(),r=randphase();
+    std::ifstream features(argv[11]);if(!features)return 3;
+    size_t size=size_t(w)*h*3;
+    Bytes current(size),previous(size),output(size),next(size),anchor(size),shown(size);
+    int last_cut=-1000;
+    // Eight interval samples + current input, at full resolution; bounded even for long cuts.
+    constexpr int slots=9;
+    int stride=std::max(1,int(std::round(memory*24/(slots-1)))),head=0;
+    bool loom=mode=="continuum_loom",flow=mode=="continuum_flow";
+    std::vector<Bytes> history;
+    if(loom)history.resize(slots,Bytes(size));
+    std::vector<float> xs(w),ys(h),ux(w),vy(h),xs2(w),ys2(h);
+    float phase=0, bass=0,mid=0,top=0,level=0,accent=0;
+    float scale=float(std::min(w,h))/720;
+    for(int n=0;n<count;++n){
+        if(std::fread(current.data(),1,size,stdin)!=size)return 4;
+        float a,b,c,d,e;int cut;if(!(features>>a>>b>>c>>d>>e>>cut))return 5;
+        if(n>0&&cut){anchor=shown;last_cut=n;}
+        level+=(clip(a)-level)*.09f;bass+=(clip(b)-bass)*.12f;
+        mid+=(clip(c)-mid)*.10f;top+=(clip(d)-top)*.08f;accent+=(clip(e)-accent)*.12f;
+        // Time never resets and soundtrack response affects velocity, not camera scale.
+        phase+=speed*(.60f+react*(.65f*bass+.35f*level))/24;
+        if(n==0){previous=current;for(auto& im:history)im=current;}
+        if(loom&&n%stride==0){head=(head+1)%slots;history[head]=current;}
+        for(int x=0;x<w;++x){
+            float u=float(x)/w;
+            xs[x]=std::sin(u*2*pi*1.15f-phase*.78f+p);
+            xs2[x]=std::cos(u*2*pi*2.2f+phase*.48f+r);
+            ux[x]=std::sin(u*2*pi*1.7f+phase*.71f+q);
+        }
+        for(int y=0;y<h;++y){
+            float v=float(y)/h;
+            ys[y]=std::sin(v*2*pi*1.4f+phase*.91f+q);
+            ys2[y]=std::cos(v*2*pi*2.1f-phase*.63f+p);
+            vy[y]=std::sin(v*2*pi*1.1f-phase*.45f+r);
+        }
+        float amount=clip(strength*(1-retain));
+        if(amount<.00001f){output=current;next=current;}
+        else if(loom){
+            // Traveling cloth-like folds cross the frame and carry earlier imagery.
+            // Interpolate in time, including between the latest sample and current frame.
+            float horizon=std::min(float((slots-1)*stride),memory*24);
+            int lag=n%stride;
+            for(int y=0;y<h;++y)for(int x=0;x<w;++x){
+                size_t i=(size_t(y)*w+x)*3;
+                float fold=clip(.5f+.27f*xs[x]+.22f*ys[y]+.12f*xs2[x]*ys2[y]);
+                float depth=clip(.12f+.83f*fold+react*.12f*mid);
+                float delay=horizon*depth;
+                const Bytes *recent,*older;float f;
+                if(lag>0&&delay<lag){recent=&current;older=&history[head];f=delay/lag;}
+                else{
+                    float age=clip((delay-lag)/stride,0,float(slots-1));
+                    int k=int(age);recent=&history[(head+slots-k)%slots];
+                    older=&history[(head+slots-std::min(k+1,slots-1))%slots];f=age-k;
+                }
+                float opacity=clip(amount*(.75f+.40f*fold));
+                // A mild travelling spatial pleat also animates single still images.
+                Tap sx=tap(x+scale*strength*18*ys[y]*xs2[x],w);
+                Tap sy=tap(y+scale*strength*12*xs[x]*ys2[y],h);
+                for(int ch=0;ch<3;++ch)output[i+ch]=byte(mix(current[i+ch],mix(sample(*recent,w,sx,sy,ch),sample(*older,w,sx,sy,ch),f),opacity));
+            }
+        }else{
+            // Advect accumulated image material through a coherent, smooth velocity field.
+            // Decay controls temporal persistence; no zoom, global rotation or random jitter.
+            float decay=std::exp(-1.f/(24*memory));
+            float dx=scale*strength*(1.3f+react*3.2f*bass)*speed;
+            float dy=scale*strength*(1.3f+react*2.5f*mid)*speed;
+            float displacement=scale*strength*(14+react*24*mid);
+            for(int y=0;y<h;++y)for(int x=0;x<w;++x){
+                size_t i=(size_t(y)*w+x)*3;
+                float wx=ys[y]*(.65f+.35f*xs2[x]),wy=ux[x]*(.65f+.35f*ys2[y]);
+                Tap px=tap(x-dx*wx,w),py=tap(y-dy*wy,h);
+                Tap cx=tap(x+displacement*wx,w),cy=tap(y+displacement*wy,h);
+                if(flow){
+                    float mask=clip(.52f+.28f*xs[x]+.23f*vy[y]);
+                    float ink=clip(amount*(.55f+.6f*mask));
+                    for(int ch=0;ch<3;++ch){
+                        float source=mix(current[i+ch],sample(current,w,cx,cy,ch),amount*.65f);
+                        float carry=sample(previous,w,px,py,ch);
+                        // Keep a second persistent material buffer, independent of visible source fidelity.
+                        float exchange=clip((1-decay)*(.7f+1.7f*mask));
+                        next[i+ch]=byte(mix(carry,source,exchange));
+                        output[i+ch]=byte(mix(source,float(next[i+ch]),ink));
+                    }
+                }else{
+                    // Fine contour registration and moving engraved ribbons retain the source hues.
+                    // Motion difference and neighbouring contrast reveal texture rather than tinting it.
+                    size_t right=i+(x+1<w?3:0), below=i+(y+1<h?size_t(w)*3:0);
+                    float edge=0,change=0;
+                    for(int ch=0;ch<3;++ch){
+                        edge+=std::abs(int(current[i+ch])-int(current[right+ch]))+std::abs(int(current[i+ch])-int(current[below+ch]));
+                        change+=std::abs(int(current[i+ch])-int(previous[i+ch]));
+                    }
+                    edge=clip(edge/240.f);change=clip(change/420.f);
+                    float ribbon=clip(.5f+.35f*xs2[x]+.35f*ys2[y]);
+                    float trace=clip(amount*(.12f+.8f*std::max(edge,change)*(.55f+.45f*ribbon)));
+                    float line=amount*edge*(.10f+.50f*ribbon+react*.2f*top);
+                    for(int ch=0;ch<3;++ch){
+                        float carry=sample(previous,w,px,py,ch);
+                        float base=mix(current[i+ch],carry,trace*decay);
+                        // Pull existing colours toward a luminous edge, without channel remapping.
+                        next[i+ch]=byte(mix(carry,current[i+ch],clip((1-decay)*(2+3*(1-edge)))));
+                        output[i+ch]=byte(mix(base,255,line));
+                    }
+                }
+            }
+        }
+        // A spatially modulated reveal starts from exactly the previous displayed image,
+        // letting each new shot enter organically instead of imposing another hard cut.
+        // The reveal does not shorten, shift or duplicate timeline frames.
+        int reveal_frames=std::max(4,int((.20f+.26f*memory)*24));
+        int elapsed=n-last_cut;
+        if(amount>.00001f&&elapsed>=0&&elapsed<reveal_frames){
+            float t=float(elapsed)/reveal_frames;
+            for(int y=0;y<h;++y)for(int x=0;x<w;++x){
+                size_t i=(size_t(y)*w+x)*3;
+                float threshold=clip(.5f+.28f*xs[x]+.23f*ys[y])*.46f;
+                float reveal=clip((t-threshold)/.54f);
+                reveal=reveal*reveal*(3-2*reveal);
+                for(int ch=0;ch<3;++ch)output[i+ch]=byte(mix(anchor[i+ch],output[i+ch],reveal));
+            }
+        }
+        if(std::fwrite(output.data(),1,size,stdout)!=size)return 6;
+        shown.swap(output);
+        if(!loom)previous.swap(next);
+        if((n+1)%12==0||n+1==count){std::fprintf(stderr,"FRAME %d\n",n+1);std::fflush(stderr);}
+    }
+    return std::fflush(stdout)==0?0:6;
+}

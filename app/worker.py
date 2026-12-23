@@ -281,6 +281,7 @@ class Worker:
                             self.change(ident, status="rendering", message=f"Shot {i} of {count}")
 
                         def phase(message):
+                            self.store.require_disk()
                             self.change(ident, status="rendering", message=message)
                             self.event(ident, message)
 
