@@ -2,7 +2,16 @@ import unittest
 from unittest.mock import patch
 import artwork
 
-class ArtworkTests(unittest.TestCase):
+class OfflineRepos(unittest.TestCase):
+    def setUp(self):
+        # Every global search test isolates all external sources, including newly added adapters.
+        for name in ("cleveland","wellcome"):
+            m=patch("artwork."+name,return_value=[])
+            m.start();self.addCleanup(m.stop)
+        cp=patch.dict(artwork._cooldown,{},clear=True)
+        cp.start();self.addCleanup(cp.stop)
+
+class ArtworkTests(OfflineRepos):
     def test_artwork_identity(self):
         a={'image':'a','source':'record','repository':'commons','title':'same'}
         self.assertTrue(artwork.same_artwork(a,dict(a,image='b')))
@@ -48,11 +57,7 @@ class ArtworkTests(unittest.TestCase):
             self.assertEqual(met.call_count,1)
 
 
-class OpenverseArtworkTests(unittest.TestCase):
-    def setUp(self):
-        self.cooldowns=patch.dict(artwork._cooldown,{},clear=True)
-        self.cooldowns.start()
-        self.addCleanup(self.cooldowns.stop)
+class OpenverseArtworkTests(OfflineRepos):
 
     @staticmethod
     def record(**updates):
@@ -157,3 +162,69 @@ class ArtworkUITests(unittest.TestCase):
         if not shutil.which("node"):self.skipTest("Optional Node.js unavailable")
         proc=subprocess.run(["node",str(Path(__file__).with_name("test_artwork_ui.js"))],capture_output=True,text=True,timeout=15)
         self.assertEqual(proc.returncode,0,proc.stdout+proc.stderr)
+
+class AdditionalSourcesTests(unittest.TestCase):
+    def test_cleveland_strict_rights_and_larger_image(self):
+        item=dict(share_license_status="CC0", title="Landscape with forest",
+                  url="https://www.clevelandart.org/art/123",creators=[{"description":"Artist"}],
+                  images={"web":{"url":"https://openaccess-cdn.clevelandart.org/art_web.jpg"},
+                          "print":{"url":"https://openaccess-cdn.clevelandart.org/art_print.jpg"}})
+        with patch("artwork.get",return_value={"data":[item,dict(item,share_license_status="Copyrighted")]}) as fetch:
+            found=list(artwork.cleveland("forest"))
+        self.assertEqual(len(found),1)
+        self.assertEqual(found[0]["license"],"CC0")
+        self.assertTrue(found[0]["download_url"].endswith("print.jpg"))
+        self.assertEqual(fetch.call_args.args[1]["cc0"],1)
+
+    def test_wellcome_uses_image_location_rights(self):
+        loc=dict(locationType={"id":"iiif-image"},url="https://iiif.wellcomecollection.org/image/L123/info.json",
+                 license={"id":"cc-by","url":"https://creativecommons.org/licenses/by/4.0/"},credit="Wellcome Collection")
+        item=dict(id="abcd1234",source={"id":"efgh1234","title":"Forest scenery","contributors":[{"agent":{"label":"Artist"}}]},locations=[loc])
+        blocked=dict(loc,accessConditions=[{"status":{"id":"restricted"}}])
+        unknown=dict(loc,license={"id":"cc-by-nc"})
+        with patch("artwork.get",return_value={"results":[item,dict(item,locations=[blocked]),dict(item,locations=[unknown]),dict(item,locations=[])]}) as fetch:
+            found=list(artwork.wellcome("forest"))
+        self.assertEqual(len(found),1)
+        self.assertEqual(found[0]["license"],"CC BY 4.0")
+        self.assertEqual(found[0]["creator"],"Artist")
+        self.assertTrue(found[0]["image"].endswith("full/800,/0/default.jpg"))
+        self.assertIn("locations.license",fetch.call_args.args[1])
+
+    def test_vocalisation_context_not_searching_syllables(self):
+        lyric="Marrriiiiiinnnnnnaaaaaaaa nananananaaaaa"
+        self.assertTrue(artwork.vocal_only(lyric))
+        self.assertTrue(artwork.vocal_only("La la la, ooh ooh"))
+        self.assertFalse(artwork.vocal_only("Gdzie jest nóż?"))
+        self.assertFalse(artwork.vocal_only("night train"))
+        self.assertEqual(artwork.resolve_query(lyric,["Dlaczego?","Gdzie jest nóż?"])[0],"Gdzie jest nóż?")
+        self.assertEqual(artwork.resolve_query(lyric,["la la la"])[0],"")
+        self.assertEqual(artwork.resolve_query("mountain",["forest"])[0],"mountain")
+
+    def test_diagnostics_distinguish_proxy_and_non_json(self):
+        import requests
+        reply=requests.Response()
+        reply.status_code=403;reply.headers.update({"Content-Type":"text/html; charset=utf-8","Via":"private gateway"})
+        reason=artwork.reason(requests.HTTPError(response=reply))
+        self.assertIn("HTTP 403",reason)
+        self.assertIn("text/html",reason)
+        self.assertIn("proxy/CDN indicated",reason)
+        self.assertNotIn("private gateway",reason)
+        reply.status_code=200;reply._content=b"<html>verification</html>";reply._content_consumed=True
+        with patch("artwork.request",return_value=reply):
+            with self.assertRaisesRegex(artwork.RepositoryResponseError,"HTTP 200 returned text/html"):
+                artwork.get("https://commons.wikimedia.org/w/api.php",{})
+        self.assertGreater(artwork.cooldown_duration(artwork.RepositoryResponseError("invalid JSON")),0)
+
+    def test_commons_accepts_formatversion_two_and_identifies_client(self):
+        record={"title":"File:Forest.jpg","imageinfo":[{"mime":"image/jpeg","url":"https://upload.wikimedia.org/forest.jpg",
+          "extmetadata":{"LicenseShortName":{"value":"CC0"}}}]}
+        with patch("artwork.get",return_value={"query":{"pages":[record]}}) as fetch:
+            self.assertEqual(len(list(artwork.commons("forest"))),1)
+        self.assertEqual(fetch.call_args.args[1]["formatversion"],2)
+        import requests
+        response=requests.Response();response.status_code=200
+        with patch("requests.get",return_value=response) as fetch:
+            artwork.request("https://commons.wikimedia.org/w/api.php")
+        headers=fetch.call_args.kwargs["headers"]
+        self.assertEqual(headers["Accept"],"application/json")
+        self.assertIn("qbriq.click",headers["Api-User-Agent"])

@@ -1,5 +1,12 @@
 # Release history
 
+## v0.2.71
+- Add free keyless Cleveland Museum of Art and Wellcome Collection sources with explicit per-image licence checks, creator/source attribution and large-image downloads. Keep all five existing sources.
+- Recognise sung syllables, elongated vocals and non-visual filler captions: use nearby meaningful caption context or skip with an editable keyword prompt. Preserve scene-specific keyword overrides throughout automatic search.
+- Add a Test connections action using a known visual query independently of the lyrics, reporting individual source responses, content types, proxy/CDN indicators and retry windows without exposing raw remote errors or proxy credentials. Distinguish a blocked repository from a legitimate empty search.
+- Use descriptive API-specific request headers, Commons formatversion 2 and maxlag, validate JSON result shapes and isolate retired Met records. Respect rate limits and access refusals, and pause all-source failures rather than resubmitting automatically.
+- Offer manual official Openverse/Commons search links and import a downloaded image directly into the chosen scene when outbound server access is unavailable. Manual imports are user-reviewed, not automatically licence-verified. No new runtime dependencies.
+
 ## v0.2.70
 - Add anonymous Openverse photo/artwork discovery alongside Wikimedia Commons, Art Institute of Chicago, the Metropolitan Museum and Library of Congress. Search all repositories or choose one; no API keys, AI tokens or new dependencies. Openverse broadens coverage through its indexed collections, with public-domain, CC0 and attributable CC BY filtering.
 - Extract broader visual queries offline, including Polish technology, domestic objects and descriptive subjects; show suggested alternatives and preserve per-source progress, HTTP status and rate-limit retry details. Stop automated scene searches when all sources are unavailable, retaining successful imports and selected scenes.

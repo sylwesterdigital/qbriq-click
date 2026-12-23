@@ -50,6 +50,36 @@ const item={title:'Router',source:'https://example.org/router',image:'https://ap
  assert.equal(n('artApply').disabled,false);
  assert.match(n('artStatus').textContent,/1\/3 scenes selected.*HTTP 503/);
  assert.equal(n('artDiagnostics').open,true);
+ // Probe a known keyword without changing the selected scene or applying irrelevant results.
+ calls=[];
+ responses=[{query:'forest',items:[],errors:['openverse: HTTP 403'],candidateCount:0,sourceStatus:[{id:'openverse',error:'openverse: HTTP 403'}],proxyConfigured:true,unavailable:true}];
+ await n('artProbe').onclick();
+ assert.equal(calls[0].data.probe,true);
+ assert.equal(calls[0].data.query,'forest');
+ assert.match(n('artStatus').textContent,/0 \/ 1 repositories responded/);
+ assert.equal(n('artManual').open,true);
+ assert.match(n('artLog').children.at(-1).textContent,/outbound proxy/);
+ // Scene replacement keywords survive changes in selection and are reused by automatic search.
+ c.artworkPanel({group:1,captions:[{start:0,text:'Marrriiiiiinnnnnnaaaaaaaa nananananaaaaa'},{start:3,text:'forest'},{start:6,text:'night train'}]});
+ calls=[];
+ responses=[{query:'forest',queries:['forest'],items:[],errors:[],hint:'Using a nearby caption.'}];
+ await n('artSearch').onclick();
+ assert.deepEqual(Array.from(calls[0].data.context),['forest','night train']);
+ n('artQuery').value='polar teddy bear';n('artQuery').oninput();
+ n('artScene').value='1';n('artScene').onchange();n('artScene').value='0';n('artScene').onchange();
+ assert.equal(n('artQuery').value,'polar teddy bear');
+ calls=[];
+ responses=[{query:'polar teddy bear',items:[],errors:['openverse: HTTP 403'],unavailable:true}];
+ await n('artAuto').onclick();
+ assert.equal(calls[0].data.query,'polar teddy bear');
+ assert.equal(calls[0].data.context,undefined);
+ // Manual browser-download import assigns the image at the selected scene, not another scene.
+ c.uploadWithProgress=async()=>({id:'manual',kind:'image',name:'Forest photo'});
+ n('artFile').files=[{name:'Forest photo.jpg'}];
+ await n('artFile').onchange();
+ assert.equal(n('artApply').disabled,false);
+ assert.match(n('artStatus').textContent,/Imported local image for scene 1/);
+ assert.ok(c.project.assets.some(a=>a.id==='manual'));
  const studio=fs.readFileSync(path.join(__dirname,'../static/studio.js'),'utf8');
  vm.runInContext(studio.slice(studio.indexOf('async function api('),studio.indexOf('function tell(')),c);
  c.fetch=async()=>({ok:false,status:503,headers:{get:()=>null},json:async()=>({error:'Workspace database is busy'})});

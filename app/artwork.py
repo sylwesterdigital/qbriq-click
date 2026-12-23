@@ -12,12 +12,14 @@ from urllib.parse import urljoin, urlparse
 import requests
 from model import Problem, VERSION
 
-HEADERS = {"User-Agent":f"qbriq.click/{VERSION} (https://qbriq.click)",
-           "Accept":"application/json, image/jpeg, image/png, image/webp"}
+USER_AGENT=f"QBRIQArtwork/{VERSION} (+https://qbriq.click; licensed artwork search)"
+HEADERS = {"User-Agent":USER_AGENT,"Api-User-Agent":USER_AGENT}
 HOSTS = {"upload.wikimedia.org", "www.artic.edu", "api.artic.edu", "images.metmuseum.org",
          "cdn.loc.gov", "tile.loc.gov", "images.nypl.org", "iiif.nypl.org",
-         "live.staticflickr.com", "ids.si.edu", "api.openverse.org"}
-API_HOSTS = {"commons.wikimedia.org","api.artic.edu","collectionapi.metmuseum.org","www.loc.gov","api.openverse.org"}
+         "live.staticflickr.com", "ids.si.edu", "api.openverse.org",
+         "openaccess-cdn.clevelandart.org", "iiif.wellcomecollection.org"}
+API_HOSTS = {"commons.wikimedia.org","api.artic.edu","collectionapi.metmuseum.org","www.loc.gov","api.openverse.org",
+             "openaccess-api.clevelandart.org","api.wellcomecollection.org"}
 MIMES = {"image/jpeg","image/png","image/webp"}
 UUID = re.compile(r"[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}",re.I)
 LICENSE_BY = re.compile(r"CC BY (1\.0|2\.0|2\.5|3\.0|4\.0)",re.I)
@@ -48,30 +50,45 @@ def public_link(url, fallback=""):
     except ValueError:pass
     return fallback
 
+class RepositoryResponseError(ValueError):
+    """A bounded safe diagnostic instead of arbitrary remote HTML or JSON."""
+def response_kind(r):
+    mime=(r.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+    return mime if re.fullmatch(r"[a-z0-9.+-]+/[a-z0-9.+-]+",mime) and len(mime)<70 else "unknown content type"
+
 def request(url, params=None, stream=False, image=False):
     """Follow only explicitly approved HTTPS redirects; never arbitrary Openverse origins."""
     valid=allowed if image else lambda u:https_host(u,API_HOSTS)
     for _ in range(4):
-        if not valid(url):raise ValueError("Repository redirected outside approved hosts")
-        r=requests.get(url,params=params,headers=HEADERS,timeout=(4,12 if image else 8),
+        if not valid(url):raise RepositoryResponseError("redirect blocked: destination is not an approved HTTPS repository")
+        headers={**HEADERS,"Accept":"image/jpeg, image/png, image/webp" if image else "application/json"}
+        r=requests.get(url,params=params,headers=headers,timeout=(4,12 if image else 8),
                        stream=stream,allow_redirects=False)
         if r.status_code not in (301,302,303,307,308):return r
         target=r.headers.get("Location")
         r.close()
-        if not target:raise ValueError("Repository redirect without destination")
+        if not target:raise RepositoryResponseError("redirect missing Location header")
         url=urljoin(url,target);params=None
-    raise ValueError("Too many repository redirects")
+    raise RepositoryResponseError("too many repository redirects")
 
 def get(url, params):
     with request(url,params) as r:
         r.raise_for_status()
-        obj=r.json()
-        if not isinstance(obj,dict):raise ValueError("Invalid repository response")
+        try:obj=r.json()
+        except (ValueError,requests.RequestException):
+            raise RepositoryResponseError(f"HTTP {r.status_code} returned {response_kind(r)}, not valid JSON") from None
+        if not isinstance(obj,dict):raise RepositoryResponseError("unexpected JSON response shape")
         if obj.get("error"):
             # MediaWiki errors can arrive in an HTTP 200 response.
             code=obj["error"].get("code","unknown") if isinstance(obj["error"],dict) else "unknown"
-            raise ValueError("API error "+str(code)[:60])
+            code=str(code)[:60]
+            raise RepositoryResponseError("repository API error: "+(code if re.fullmatch(r"[a-zA-Z0-9_.-]+",code) else "unknown"))
         return obj
+
+def records(obj,key):
+    rows=obj.get(key)
+    if not isinstance(rows,list):raise RepositoryResponseError("missing "+key+" list in repository JSON")
+    return rows
 
 def clean(s):
     return html.unescape(re.sub("<[^>]*>","",str(s or "")))[:500]
@@ -91,9 +108,11 @@ def open_licence(name, link, creator):
 def commons(q):
     obj=get("https://commons.wikimedia.org/w/api.php",dict(action="query",generator="search",
            gsrsearch=q+" filetype:bitmap",gsrnamespace=6,gsrlimit=24,prop="imageinfo",
-           iiprop="url|extmetadata|mime",iiurlwidth=1000,format="json"))
-    pages=obj.get("query",{}).get("pages",{})
-    for p in sorted(pages.values(),key=lambda p:p.get("index",10000)):
+           iiprop="url|extmetadata|mime",iiurlwidth=1000,format="json",formatversion=2,maxlag=5))
+    pages=obj.get("query",{}).get("pages",[])
+    if isinstance(pages,dict):pages=list(pages.values())
+    if not isinstance(pages,list):raise RepositoryResponseError("Commons returned unexpected image records")
+    for p in sorted(pages,key=lambda p:p.get("index",10000)):
         info=p.get("imageinfo") or []
         if not info:continue
         i=info[0];m=i.get("extmetadata",{})
@@ -112,7 +131,7 @@ def commons(q):
 def chicago(q):
     obj=get("https://api.artic.edu/api/v1/artworks/search",{"q":q,
             "query[term][is_public_domain]":"true","fields":"id,title,artist_display,image_id,is_public_domain,description","limit":18})
-    for p in obj.get("data",[]):
+    for p in records(obj,"data"):
         ident=p.get("image_id") or ""
         if p.get("is_public_domain") is not True or not re.fullmatch("[a-f0-9-]{36}",ident):continue
         base=f"https://www.artic.edu/iiif/2/{ident}/full/"
@@ -127,7 +146,10 @@ def met(q):
     ids=(obj.get("objectIDs") or [])[:4]
     if not ids:return
     def detail(ident):
-        return ident,get(base+"objects/"+str(int(ident)),{})
+        try:return ident,get(base+"objects/"+str(int(ident)),{})
+        except requests.HTTPError as e:
+            if getattr(e.response,"status_code",None) in (404,410):return ident,{}
+            raise
     with ThreadPoolExecutor(max_workers=4) as pool:
         for ident,p in pool.map(detail,ids):
             image=p.get("primaryImageSmall","")
@@ -141,7 +163,7 @@ def met(q):
 
 def loc(q):
     obj=get("https://www.loc.gov/photos/",{"q":q,"fo":"json","c":25})
-    for p in obj.get("results",[]):
+    for p in records(obj,"results"):
         rights=p.get("rights_advisory") or []
         if isinstance(rights,str):rights=[rights]
         if not any(re.fullmatch(r"(?:in the )?public domain[.]?",str(r).strip(),re.I) for r in rights):continue
@@ -156,7 +178,7 @@ def loc(q):
 def openverse(q):
     """Anonymous documented Openverse API. Import original only through fixed hosts or the official proxy."""
     obj=get("https://api.openverse.org/v1/images/",{"q":q[:200],"license":"by,cc0,pdm","mature":"false","page_size":20})
-    for p in obj.get("results",[]):
+    for p in records(obj,"results"):
         ident=str(p.get("id",""))
         if not UUID.fullmatch(ident) or p.get("mature") is True:continue
         code=str(p.get("license","")).lower();creator=clean(p.get("creator"))
@@ -176,6 +198,53 @@ def openverse(q):
                    collection=provider,record_id=ident,
                    download_url=original if allowed(original) else proxy+"?full_size=true&compressed=false",
                    fallback_url=proxy+"?full_size=true&compressed=false")
+
+def cleveland(q):
+    obj=get("https://openaccess-api.clevelandart.org/api/artworks/",{"q":q,"cc0":1,"has_image":1,"limit":18})
+    for p in records(obj,"data"):
+        if p.get("share_license_status")!="CC0":continue
+        images=p.get("images") or {}
+        web=(images.get("web") or {}).get("url")
+        large=(images.get("print") or {}).get("url")
+        if not allowed(web):continue
+        creator=", ".join(clean(c.get("description") or c.get("name")) for c in (p.get("creators") or []) if isinstance(c,dict))
+        source=public_link(p.get("url"))
+        if not source:continue
+        yield dict(title=clean(p.get("title")) or "Untitled artwork",creator=creator,
+                   description=clean(p.get("description") or p.get("tombstone")),
+                   license="CC0",license_url="https://creativecommons.org/publicdomain/zero/1.0/",
+                   source=source,image=web,download_url=large if allowed(large) else web,
+                   repository="Cleveland Museum of Art")
+
+def wellcome(q):
+    obj=get("https://api.wellcomecollection.org/catalogue/v2/images",
+            {"query":q,"pageSize":18,"locations.license":"cc0,pdm,cc-by","include":"source.contributors,source.subjects"})
+    for p in records(obj,"results"):
+        src=p.get("source") or {};ident=str(src.get("id",""));image_id=str(p.get("id",""))
+        if not re.fullmatch(r"[a-zA-Z0-9]{4,40}",ident) or not re.fullmatch(r"[a-zA-Z0-9]{4,40}",image_id):continue
+        creator=", ".join(clean(c.get("agent",{}).get("label")) for c in (src.get("contributors") or []) if isinstance(c,dict))
+        for loc in p.get("locations") or []:
+            # Rights apply to the specific image location, not the catalogue description or a thumbnail.
+            if (loc.get("locationType") or {}).get("id")!="iiif-image":continue
+            if any((a.get("status") or {}).get("id") not in (None,"open") for a in (loc.get("accessConditions") or [])):continue
+            info=loc.get("url")
+            if not isinstance(info,str) or not re.fullmatch(r"https://iiif\.wellcomecollection\.org/(?:image|thumbs)/[a-zA-Z0-9_.-]+/info\.json",info):continue
+            rights=loc.get("license") or {};code=rights.get("id")
+            link=str(rights.get("url") or "")
+            credited=creator or clean(loc.get("credit"))
+            if code in ("cc0","pdm"):lic=open_licence(code,link,credited)
+            elif code=="cc-by":
+                match=re.fullmatch(r"https?://creativecommons\.org/licenses/by/(1\.0|2\.0|2\.5|3\.0|4\.0)/?",link)
+                lic=open_licence("CC BY "+match[1],link,credited) if match else None
+            else:lic=None
+            if not lic:continue
+            base=info[:-len("info.json")]
+            yield dict(title=clean(src.get("title")) or "Untitled image",creator=credited,
+                       description=clean(" ".join(str(x.get("label") or "") for x in src.get("subjects",[]) if isinstance(x,dict))),
+                       license=lic[0],license_url=lic[1],source=f"https://wellcomecollection.org/works/{ident}/images?id={image_id}",
+                       image=base+"full/800,/0/default.jpg",download_url=base+"full/1800,/0/default.jpg",
+                       repository="Wellcome Collection",record_id=image_id)
+            break
 
 # Local, conservative visual vocabulary. Keep multiple concrete words, not just the first match.
 TRANSLATIONS={
@@ -213,6 +282,23 @@ def terms(text):
         if len(w)>3 and w.endswith("s") and not w.endswith(("ss","us","is")):return w[:-1]
         return w
     return {stem(w) for w in words if w not in STOP and len(w)>1}
+
+def vocal_only(text):
+    words=re.findall(r"[^\W_]+",str(text).casefold())
+    useful=[w for w in words if w not in STOP and not w.isdigit()]
+    if not useful:return True
+    def vocal(w):
+        reduced=re.sub(r"(.)\1{2,}",r"\1",w)
+        return bool(re.search(r"(.)\1{2,}",w) or
+                    re.fullmatch(r"(?:na|la|ha|oh|oo|ah|ow|da|ba|ma|ta|pa|hey|yo|hmm|mmm|ooh|uh|eh|mm|aa)+",reduced))
+    return all(vocal(w) for w in useful)
+
+def resolve_query(q,context=()):
+    if not vocal_only(q):return q,""
+    for near in context:
+        if near and not vocal_only(near):
+            return near,"Vocalisation or non-visual lyric: using a nearby caption."
+    return "","Vocalisation or non-visual lyric: enter visual keywords."
 
 def query_plan(q):
     text=" ".join(q.strip().split())[:500]
@@ -253,7 +339,7 @@ def relevance(item,q):
     if not wanted:return 0
     return 4*len(wanted&title)+2*len(wanted&tags)+len(wanted&desc)
 
-SOURCES = ("openverse","commons","chicago","met","loc")
+SOURCES = ("openverse","commons","chicago","met","loc","cleveland","wellcome")
 _cooldown={}
 _lock=threading.Lock()
 
@@ -265,19 +351,26 @@ def cooldown_duration(e):
         try:seconds=float(value)
         except (ValueError,TypeError):
             try:seconds=parsedate_to_datetime(value).timestamp()-time.time()
-            except (ValueError,TypeError,OverflowError):seconds=60
+            except (ValueError,TypeError,OverflowError,AttributeError):seconds=60
         return min(3600,max(15,seconds)) if math.isfinite(seconds) else 60
-    if status in (403,410):return 300
+    if status in (401,403):return 300
+    if status==410:return 3600
+    if isinstance(e,RepositoryResponseError):return 60
     if status in (500,502,503,504) or isinstance(e,requests.RequestException):return 25
     return 0
 
 def reason(e):
     status=getattr(getattr(e,"response",None),"status_code",None)
     if status:
-        return f"HTTP {status}"+(" (rate limit)" if status==429 else " (access refused)" if status==403 else "")
+        label={401:"authentication required",403:"access refused",410:"resource gone",429:"rate limit"}.get(status,"")
+        response=e.response
+        kind=response_kind(response)
+        proxy=" · proxy/CDN indicated" if any(k in response.headers for k in ("Via","CF-Ray","X-Cache","X-Squid-Error")) else ""
+        return f"HTTP {status}"+(f" ({label})" if label else "")+f" · {kind}"+proxy
     if isinstance(e,requests.Timeout):return "connection/read timeout"
     if isinstance(e,requests.ConnectionError):return "network/DNS/TLS connection failed"
-    if isinstance(e,ValueError):return "invalid response / redirect"
+    if isinstance(e,RepositoryResponseError):return str(e)
+    if isinstance(e,ValueError):return "invalid repository data"
     return type(e).__name__
 
 def same_artwork(a,b):
@@ -289,7 +382,7 @@ def same_artwork(a,b):
 
 def search(q, source=None):
     plan=query_plan(q)
-    providers={"openverse":openverse,"commons":commons,"chicago":chicago,"met":met,"loc":loc}
+    providers={"openverse":openverse,"commons":commons,"chicago":chicago,"met":met,"loc":loc,"cleveland":cleveland,"wellcome":wellcome}
     names=[source] if source in providers else list(SOURCES)
     started=time.monotonic()
     def run(name):

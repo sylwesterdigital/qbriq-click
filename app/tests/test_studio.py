@@ -48,6 +48,25 @@ class StudioTests(unittest.TestCase):
             self.assertEqual(response.json["error"], "Test download reached")
             download.assert_called_once()
 
+    def test_artwork_vocals_context_and_connection_probe(self):
+        url=self.url+"/artwork/search"
+        lyric="Marrriiiiiinnnnnnaaaaaaaa nananananaaaaa"
+        with patch("artwork.search",return_value=([],[])) as search:
+            r=self.c.post(url,json={"query":lyric,"context":[],"source":"openverse"})
+            self.assertEqual(r.status_code,200)
+            self.assertTrue(r.json["skipped"])
+            search.assert_not_called()
+            r=self.c.post(url,json={"query":lyric,"context":["Gdzie jest nóż?"],"source":"openverse"})
+            self.assertEqual(r.status_code,200)
+            self.assertEqual(r.json["query"],"knife")
+            search.assert_called_once_with("Gdzie jest nóż?","openverse")
+        with patch("artwork.search",return_value=([],["openverse: HTTP 403"])) as search:
+            r=self.c.post(url,json={"query":lyric,"probe":True,"source":"openverse"})
+            self.assertEqual(r.status_code,200)
+            search.assert_called_once_with("forest","openverse")
+            self.assertTrue(r.json["unavailable"])
+            self.assertEqual(r.json["sourceStatus"],[{"id":"openverse","error":"openverse: HTTP 403"}])
+
     def test_artwork_reuses_existing_asset(self):
         item = dict(title="Art", creator="Artist", license="CC0", source="https://www.artic.edu/artworks/1", image="https://www.artic.edu/a.jpg", repository="Art Institute of Chicago")
         with patch("artwork.search", return_value=([item.copy()], [])):

@@ -133,7 +133,7 @@ def create_app(root=None, public=None):
         r.headers["X-Content-Type-Options"] = "nosniff"
         r.headers["Referrer-Policy"] = "no-referrer"
         r.headers["Content-Security-Policy"] = (
-            "default-src 'self'; img-src 'self' data: blob: https://upload.wikimedia.org https://www.artic.edu https://api.artic.edu https://images.metmuseum.org https://cdn.loc.gov https://tile.loc.gov https://images.nypl.org https://iiif.nypl.org https://live.staticflickr.com https://ids.si.edu https://api.openverse.org; media-src 'self' blob:; "
+            "default-src 'self'; img-src 'self' data: blob: https://upload.wikimedia.org https://www.artic.edu https://api.artic.edu https://images.metmuseum.org https://cdn.loc.gov https://tile.loc.gov https://images.nypl.org https://iiif.nypl.org https://live.staticflickr.com https://ids.si.edu https://api.openverse.org https://openaccess-cdn.clevelandart.org https://iiif.wellcomecollection.org; media-src 'self' blob:; "
             "style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
         )
         r.headers["Permissions-Policy"] = "camera=(self), microphone=(self), display-capture=(self)"
@@ -615,6 +615,18 @@ def create_app(root=None, public=None):
         check(isinstance(q, str) and 0 < len(q.strip()) <= 500, "Enter search keywords (up to 500 characters).")
         source = obj.get("source", "all")
         check(isinstance(source,str) and source in ("all",)+artwork_repository.SOURCES,"Unknown artwork source.")
+        probe=obj.get("probe") is True
+        context=obj.get("context")
+        hint=""
+        names=list(artwork_repository.SOURCES) if source=="all" else [source]
+        if probe:
+            q="forest"
+        elif context is not None:
+            check(isinstance(context,list) and len(context)<=4 and all(isinstance(x,str) and len(x)<=500 for x in context),"Invalid caption context.")
+            q,hint=artwork_repository.resolve_query(q,context)
+            if not q:
+                return {"query":"","queries":[],"items":[],"errors":[],"sourceCount":len(names),"unavailable":False,
+                        "skipped":True,"hint":hint}
         plan=artwork_repository.query_plan(q)
         check(artwork_busy.acquire(blocking=False),"Artwork search is busy. Wait for the current searches to finish.",429)
         try:
@@ -624,10 +636,14 @@ def create_app(root=None, public=None):
         # Signed result tokens prevent clients from forging licences or download URLs.
         from itsdangerous import URLSafeTimedSerializer
         signer = URLSafeTimedSerializer(store.cookie, salt="artwork-v1")
-        for item in results:
-            item["token"] = signer.dumps([g.user["id"],pid,dict(item)])
-        count=len(artwork_repository.SOURCES) if source=="all" else 1
-        return {"query":plan[0],"queries":plan,"items":results,"errors":errors,"sourceCount":count,"unavailable":not results and len(errors)>=count}
+        status=[{"id":name,"error":next((e for e in errors if e.startswith(name+":")),"")} for name in names]
+        if not probe:
+            for item in results:
+                item["token"] = signer.dumps([g.user["id"],pid,dict(item)])
+        return {"query":plan[0],"queries":plan,"items":[] if probe else results,"errors":errors,
+                "sourceCount":len(names),"sourceStatus":status,"unavailable":not results and len(errors)>=len(names),
+                "hint":hint,"probe":probe,"candidateCount":len(results),
+                "proxyConfigured":any(os.environ.get(k) for k in ("HTTP_PROXY","HTTPS_PROXY","ALL_PROXY","http_proxy","https_proxy","all_proxy"))}
 
     @app.post("/api/projects/<pid>/artwork/import")
     def artwork_import(pid):
