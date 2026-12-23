@@ -71,6 +71,7 @@ def create_app(root=None, public=None):
     upload_lock = threading.Lock()
     busy = threading.BoundedSemaphore(2)
     diagnostic_busy = threading.BoundedSemaphore(2)
+    artwork_busy = threading.BoundedSemaphore(2)
     limits = defaultdict(deque)
     mutex = threading.Lock()
 
@@ -132,7 +133,7 @@ def create_app(root=None, public=None):
         r.headers["X-Content-Type-Options"] = "nosniff"
         r.headers["Referrer-Policy"] = "no-referrer"
         r.headers["Content-Security-Policy"] = (
-            "default-src 'self'; img-src 'self' data: blob: https://upload.wikimedia.org https://www.artic.edu; media-src 'self' blob:; "
+            "default-src 'self'; img-src 'self' data: blob: https://upload.wikimedia.org https://www.artic.edu https://api.artic.edu https://images.metmuseum.org https://cdn.loc.gov https://tile.loc.gov https://images.nypl.org https://iiif.nypl.org https://live.staticflickr.com https://ids.si.edu https://api.openverse.org; media-src 'self' blob:; "
             "style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
         )
         r.headers["Permissions-Policy"] = "camera=(self), microphone=(self), display-capture=(self)"
@@ -143,7 +144,17 @@ def create_app(root=None, public=None):
 
     @app.errorhandler(Problem)
     def invalid(e):
+        if e.status >= 500:
+            app.logger.warning("Studio %s %s · HTTP %s · %s", request.method, request.endpoint, e.status, str(e))
         return {"error": str(e)}, e.status
+
+    @app.errorhandler(sqlite3.OperationalError)
+    def database_error(e):
+        if getattr(e,"sqlite_errorcode",0) in (getattr(sqlite3,"SQLITE_BUSY",5),getattr(sqlite3,"SQLITE_LOCKED",6)) or "database is locked" in str(e).lower():
+            app.logger.warning("Studio %s %s · database busy",request.method,request.endpoint)
+            return {"error":"Workspace database is busy. Wait briefly and retry; no new job was confirmed."},503
+        app.logger.error("Database operation failed: %s",getattr(e,"sqlite_errorname",type(e).__name__))
+        return {"error":"Workspace database operation failed. Check the Studio log."},500
 
     @app.errorhandler(HTTPException)
     def http(e):
@@ -602,14 +613,21 @@ def create_app(root=None, public=None):
             project(db, pid)
         q = obj.get("query", "")
         check(isinstance(q, str) and 0 < len(q.strip()) <= 500, "Enter search keywords (up to 500 characters).")
-        q = artwork_repository.keywords(q)
-        results, errors = artwork_repository.search(q)
+        source = obj.get("source", "all")
+        check(isinstance(source,str) and source in ("all",)+artwork_repository.SOURCES,"Unknown artwork source.")
+        plan=artwork_repository.query_plan(q)
+        check(artwork_busy.acquire(blocking=False),"Artwork search is busy. Wait for the current searches to finish.",429)
+        try:
+            results, errors = artwork_repository.search(q) if source=="all" else artwork_repository.search(q,source)
+        finally:
+            artwork_busy.release()
         # Signed result tokens prevent clients from forging licences or download URLs.
         from itsdangerous import URLSafeTimedSerializer
         signer = URLSafeTimedSerializer(store.cookie, salt="artwork-v1")
         for item in results:
             item["token"] = signer.dumps([g.user["id"],pid,dict(item)])
-        return {"query":q,"items":results,"errors":errors}
+        count=len(artwork_repository.SOURCES) if source=="all" else 1
+        return {"query":plan[0],"queries":plan,"items":results,"errors":errors,"sourceCount":count,"unavailable":not results and len(errors)>=count}
 
     @app.post("/api/projects/<pid>/artwork/import")
     def artwork_import(pid):
@@ -639,8 +657,10 @@ def create_app(root=None, public=None):
             store.require_disk(20*1024**2)
             with tempfile.TemporaryDirectory(dir=store.root) as tmp:
                 path=Path(tmp)/"artwork.jpg"
-                artwork_repository.download(item,path)
+                download_info=artwork_repository.download(item,path)
                 info=media.ingest(path,"image",store.files,uid(),ratio)
+            if download_info:
+                item["importedFrom"]=download_info
             info.update(name=item["title"][:85] or "Artwork",origin="artwork",attribution=item)
             try:
                 with store.db(True) as db:

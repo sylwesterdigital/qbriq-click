@@ -259,21 +259,14 @@ Before queuing an export and again before rendering, Studio estimates the MP4 si
 In Workspace, add a separate xAI API key. In Storyboard choose Meta Muse Image 2, Grok Imagine Image 2.0, Grok Imagine Video 1.5 Lite, or Grok Imagine Video 1.5. xAI models generate from caption text and shared visual direction; visual references and previous-image continuity remain Meta-only in this release. Image 2.0 offers 1K/low ($0.04/image) or 2K/medium ($0.08/image); video offers 480p or 720p, with Lite estimated at $0.02/$0.03 per second and 1.5 at $0.08/$0.14 per second. Generated duration rounds up to whole seconds, with longer scenes split into 15-second-or-shorter requests, and clips are placed at exact caption group timings. Generated video is requested without audio to preserve the edited soundtrack. Estimates are based on the published model rates, not a live account balance. Each request ID is saved before polling, and a known interrupted request is resumed without paying for a second submission. Completed media is imported individually. Captions/transcription and lyrics correction remain Meta-powered.
 
 ### Find artwork
-Open Storyboard → Find existing licensed artwork. Select a caption group or custom keywords, search, review source rights, and import. Apply any selected scenes at their original timestamps. Attribution is retained in asset metadata.
+Storyboard → Find artwork searches Openverse (including its indexed Flickr and other collections), Wikimedia Commons, Art Institute of Chicago, Metropolitan Museum of Art and Library of Congress. Choose all repositories or a single source, search a caption group or custom visual keywords, and review source rights and visible watermarks. The free search uses anonymous APIs and local keyword adaptation, including a limited Polish visual vocabulary; no AI tokens or provider keys are required. Results are restricted to public domain, CC0 or supported attributable CC BY licences.
 
-Artwork discovery also searches the Metropolitan Museum of Art, isolates repository failures and supports a limited offline Polish visual keyword vocabulary; no paid LLM is used.
+Automated scene searches rank relevant candidates and avoid reusing the same source records or originals across scenes. Search details show attempted queries, source errors and retry times; unavailable repositories are not treated as ordinary zero matches. If all sources are unavailable, automation pauses, retaining completed selections. Import requests use approved HTTPS hosts, prefer original/large images and identify preview-sized fallbacks. Attribution stays in asset metadata. Upstream availability, licence accuracy and watermark-free results are not guaranteed.
 
-Automatic artwork mode searches and imports candidates for all caption groups sequentially, with progress, stop control and review before applying. Keyword extraction is offline and limited; failed scenes can be filled manually.
+Apply selected scenes at their saved caption boundaries, keeping unmatched existing footage and the soundtrack; uncovered gaps before selected scenes use a black placeholder. Retry missing scenes or search manually. Imports reuse matching project assets; pre-existing duplicate records are not automatically removed.
 
 ### Ubuntu runtime reuse
 Deployment verifies pinned dependencies, CPU Whisper, imports and pip consistency before reusing an existing runtime. A separate environment is provisioned only if no compatible runtime is available. Existing runtime directories must be retained for rollback.
-
-Artwork automation rejects zero-relevance matches, shows the active scene, retains prior automatic selections, and temporarily skips blocked repositories. Library of Congress photographs with explicit public-domain rights are an additional source. Offline vocabulary remains limited.
-
-Partial artwork sequences can be applied without filling every scene. Existing unmatched picture footage is preserved; uncovered gaps before selected scenes use an imported black placeholder. Retry missing scenes in the same dialog.
-
-Artwork imports reuse existing project assets by repository record or image URL. Automatic selection avoids already selected assets; existing duplicate records are not deleted automatically.
-
 
 ## OpenAI storyboard images
 Save a personal OpenAI API key in Workspace settings, then select GPT Image 2.5 Flare or Sunburst in Storyboard. Low and medium quality use variable API billing; confirm charges before queueing. Images are saved individually and use the project aspect ratio. Text-only generation; reference images and live credit lookup are not supported. Free artwork discovery remains separate.

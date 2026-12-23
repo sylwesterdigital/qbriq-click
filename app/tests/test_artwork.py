@@ -28,7 +28,7 @@ class ArtworkTests(unittest.TestCase):
         self.assertEqual(artwork.keywords('still life'),'still life')
     def test_repository_failure_isolated(self):
         import requests
-        with patch('artwork.commons',return_value=[{'title':'Work'}]), patch('artwork.chicago',side_effect=requests.HTTPError('blocked')), patch('artwork.met',return_value=[]), patch('artwork.loc',return_value=[]):
+        with patch('artwork.openverse',return_value=[]), patch('artwork.commons',return_value=[{'title':'Work'}]), patch('artwork.chicago',side_effect=requests.HTTPError('blocked')), patch('artwork.met',return_value=[]), patch('artwork.loc',return_value=[]):
             items,errors=artwork.search('knife')
             self.assertEqual(len(items),1)
             self.assertEqual(len(errors),1)
@@ -43,6 +43,117 @@ class ArtworkTests(unittest.TestCase):
     def test_cooldown(self):
         import requests
         response=requests.Response();response.status_code=410
-        with patch.dict(artwork._cooldown,{},clear=True), patch('artwork.commons',return_value=[]), patch('artwork.chicago',return_value=[]), patch('artwork.loc',return_value=[]), patch('artwork.met',side_effect=requests.HTTPError(response=response)) as met:
+        with patch.dict(artwork._cooldown,{},clear=True), patch('artwork.openverse',return_value=[]), patch('artwork.commons',return_value=[]), patch('artwork.chicago',return_value=[]), patch('artwork.loc',return_value=[]), patch('artwork.met',side_effect=requests.HTTPError(response=response)) as met:
             artwork.search('knife');artwork.search('forest')
             self.assertEqual(met.call_count,1)
+
+
+class OpenverseArtworkTests(unittest.TestCase):
+    def setUp(self):
+        self.cooldowns=patch.dict(artwork._cooldown,{},clear=True)
+        self.cooldowns.start()
+        self.addCleanup(self.cooldowns.stop)
+
+    @staticmethod
+    def record(**updates):
+        item=dict(id="12345678-1234-1234-1234-123456789abc",title="Wi-Fi router",
+                  creator="Photographer",license="by",license_version="4.0",
+                  license_url="https://creativecommons.org/licenses/by/4.0/",
+                  foreign_landing_url="https://example.org/photo/1",url="https://example.org/a.jpg",
+                  provider="flickr",source="flickr",mature=False,filetype="jpg",
+                  tags=[dict(name="wireless router"),dict(name="network")])
+        item.update(updates)
+        return item
+
+    def test_openverse_anonymous_and_safe_original_proxy(self):
+        good=self.record()
+        flickr=self.record(id="12345678-1234-1234-1234-123456789abd",url="https://live.staticflickr.com/a.jpg")
+        with patch("artwork.get",return_value={"results":[good,flickr,self.record(license="by-nc"),
+             self.record(license="by-sa"),self.record(creator=""),
+             self.record(mature=True),self.record(title="watermarked watermark"),self.record(id="../../internal")]}) as fetch:
+            items=list(artwork.openverse("wifi router"))
+        self.assertEqual(len(items),2)
+        self.assertIn("api.openverse.org/v1/images/",items[0]["image"])
+        self.assertIn("full_size=true",items[0]["download_url"])
+        self.assertTrue(artwork.allowed(items[0]["download_url"]))
+        self.assertFalse(artwork.allowed(good["url"]))
+        self.assertEqual(items[1]["download_url"],flickr["url"])
+        self.assertEqual(items[0]["license"],"CC BY 4.0")
+        self.assertEqual(items[0]["collection"],"flickr")
+        self.assertGreater(artwork.relevance(items[0],"wireless router"),0)
+        url,params=fetch.call_args.args
+        self.assertEqual(url,"https://api.openverse.org/v1/images/")
+        self.assertEqual(params["license"],"by,cc0,pdm")
+
+    def test_polish_network_and_broadening(self):
+        self.assertEqual(artwork.keywords("Połączono brak dostępu do internetu."),"wifi router")
+        plan=artwork.query_plan("Nóż schowany w kurzu za routerem Wi-Fi")
+        self.assertIn("knife",plan[0]);self.assertIn("dust",plan[0])
+        self.assertIn("wireless router",plan)
+        self.assertIn("bears",artwork.keywords("Chórek małych białych niedźwiadków w IKEA"))
+        self.assertEqual(artwork.keywords("still life"),"still life")
+
+    def test_search_source_fallback_and_429_diagnostics(self):
+        import requests
+        reply=requests.Response();reply.status_code=429;reply.headers["Retry-After"]="87"
+        item=dict(title="Wireless router",source="https://example.org/photo",image="https://upload.wikimedia.org/photo.jpg")
+        def commons(q):
+            return [item.copy()] if q=="wireless router" else []
+        with patch("artwork.openverse",side_effect=requests.HTTPError(response=reply)) as ov, \
+             patch("artwork.commons",side_effect=commons) as wm, \
+             patch("artwork.chicago",return_value=[]),patch("artwork.met",return_value=[]),patch("artwork.loc",return_value=[]):
+            # For an English query, the second visual variant can be tried when Commons has no match.
+            with patch("artwork.query_plan",return_value=["wifi router","wireless router"]):
+                items,errors=artwork.search("network")
+                self.assertEqual(len(items),1)
+                self.assertGreater(items[0]["relevance"],0)
+                self.assertEqual(wm.call_count,2)
+                self.assertIn("HTTP 429",errors[0]);self.assertIn("retry in",errors[0])
+                _,cool=artwork.search("network","openverse")
+                self.assertEqual(ov.call_count,1)
+                self.assertIn("HTTP 429",cool[0])
+
+    def test_openverse_empty_result_broadens(self):
+        item=dict(title="Wireless router",source="https://example.org/photo",image="https://upload.wikimedia.org/photo.jpg")
+        with patch("artwork.openverse",side_effect=[[],[item]]) as ov:
+            items,errors=artwork.search("Połączono brak dostępu do internetu.","openverse")
+        self.assertEqual([c.args[0] for c in ov.call_args_list],["wifi router","wireless router"])
+        self.assertEqual(len(items),1);self.assertEqual(errors,[])
+
+    def test_cross_source_duplicate_and_invalid_redirect(self):
+        import requests
+        a=dict(image="https://api.openverse.org/v1/images/12345678-1234-1234-1234-123456789abc/thumb/",
+               original_url="https://upload.wikimedia.org/a.jpg",source="https://example.org/photo")
+        b=dict(image="https://upload.wikimedia.org/thumb.jpg",download_url=a["original_url"],source="https://commons.wikimedia.org/wiki/File:A.jpg")
+        self.assertTrue(artwork.same_artwork(a,b))
+        response=requests.Response();response.status_code=302;response.headers["Location"]="http://127.0.0.1/private"
+        response._content=b"";response._content_consumed=True
+        with patch("requests.get",return_value=response) as fetch:
+            with self.assertRaises(ValueError):
+                artwork.request(a["image"],image=True)
+            self.assertEqual(fetch.call_count,1)
+
+    def test_download_full_quality_then_labelled_preview(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import MagicMock
+        ident=self.record()["id"]
+        proxy="https://api.openverse.org/v1/images/"+ident+"/thumb/"
+        item=dict(image=proxy,download_url=proxy+"?full_size=true&compressed=false",repository="Openverse")
+        bad=MagicMock();bad.__enter__.return_value=bad;bad.status_code=404
+        ok=MagicMock();ok.__enter__.return_value=ok;ok.status_code=200
+        ok.headers={"Content-Type":"image/jpeg"};ok.iter_content.return_value=[b"jpeg bytes"]
+        with tempfile.TemporaryDirectory() as tmp,patch("artwork.request",side_effect=[bad,ok]) as fetch:
+            path=Path(tmp)/"result.jpg"
+            result=artwork.download(item,path)
+            self.assertEqual(path.read_bytes(),b"jpeg bytes")
+            self.assertTrue(result["previewFallback"])
+            self.assertEqual(fetch.call_args_list[0].args[0],item["download_url"])
+
+class ArtworkUITests(unittest.TestCase):
+    def test_browser_controls_and_service_errors(self):
+        import shutil,subprocess
+        from pathlib import Path
+        if not shutil.which("node"):self.skipTest("Optional Node.js unavailable")
+        proc=subprocess.run(["node",str(Path(__file__).with_name("test_artwork_ui.js"))],capture_output=True,text=True,timeout=15)
+        self.assertEqual(proc.returncode,0,proc.stdout+proc.stderr)

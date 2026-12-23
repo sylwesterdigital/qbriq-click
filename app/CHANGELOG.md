@@ -1,5 +1,11 @@
 # Release history
 
+## v0.2.70
+- Add anonymous Openverse photo/artwork discovery alongside Wikimedia Commons, Art Institute of Chicago, the Metropolitan Museum and Library of Congress. Search all repositories or choose one; no API keys, AI tokens or new dependencies. Openverse broadens coverage through its indexed collections, with public-domain, CC0 and attributable CC BY filtering.
+- Extract broader visual queries offline, including Polish technology, domestic objects and descriptive subjects; show suggested alternatives and preserve per-source progress, HTTP status and rate-limit retry details. Stop automated scene searches when all sources are unavailable, retaining successful imports and selected scenes.
+- Deduplicate source records and original URLs across aggregators, allow only approved HTTPS image hosts and redirects, try original/full-size downloads first and label preview-sized fallbacks. Retain source, creator and licence metadata. Visible watermark and rights review remains necessary.
+- Log HTTP 5xx and database-lock failures, show actionable job API response details, and back off failed status polling without resubmitting paid work. Offline tests cover search variants, licences, downloads, duplicates and unavailable repositories.
+
 ## v0.2.69
 - Expand Caption appearance into a compact animated typography editor with an automatically looping sample, draggable video position and four display modes: full caption, one word at a time, karaoke current-word highlighting and progressive word reveal. Word timings are estimated within saved caption intervals.
 - Add separate active-word colour, six entrance choices (none, fade, pop, rise, slide, spin), entrance duration, adjustable text size and position, as well as existing typography, outlines and background.

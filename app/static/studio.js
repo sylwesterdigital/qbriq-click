@@ -56,6 +56,7 @@ let tick,
   showId = null,
   toastTimer,
   pollTimer,
+  pollFailures = 0,
   picking = null,
   cleanup = () => {},
   pending = new Set();
@@ -86,10 +87,15 @@ async function api(path, method = 'GET', data) {
     headers: { 'X-Qbriq': 'studio', ...(!form && data ? { 'Content-Type': 'application/json' } : {}) },
     body: form ? data : JSON.stringify(data),
   });
-  const raw = await response
-    .json()
-    .catch(() => ({ error: 'Server unavailable. Check the service and upload size.' }));
-  if (!response.ok) throw Error(raw.error || 'Request failed.');
+  const raw = await response.json().catch(() => null);
+  if (!response.ok || raw === null) {
+    const status=response.status, route=path.split('?')[0].split('/').pop();
+    const unavailable=[502,503,504].includes(status);
+    const detail=raw?.error || (unavailable?'Studio service temporarily unavailable. Check server health or deployment logs.':'Unexpected server response.');
+    const error=Error(detail+' (HTTP '+status+' · '+method+' '+route+')');
+    error.status=status;error.retryAfter=Number(response.headers.get('Retry-After'))||0;
+    throw error;
+  }
   return raw;
 }
 function tell(message) {
@@ -1251,7 +1257,8 @@ function jobPanel() {
 function planPoll() {
   clearTimeout(pollTimer);
   const job = activeJob();
-  if (job || pending.size) pollTimer = setTimeout(poll, job?.kind === 'muse' ? 10000 : 2200);
+  if (job || pending.size) pollTimer = setTimeout(poll, Math.min(60000,(job?.kind === 'muse' ? 10000 : 2200)*2**Math.min(5,pollFailures)));
+  else pollFailures=0;
 }
 async function poll() {
   clearTimeout(pollTimer);
@@ -1259,6 +1266,7 @@ async function poll() {
   try {
     const list = (await api(endpoint('/jobs'))).items;
     if (current !== project) return;
+    pollFailures=0;
     const finished = list.find(
       (j) =>
         (j.status === 'completed' || j.status === 'failed') &&
@@ -1321,7 +1329,10 @@ async function poll() {
       } else tell(finished.output ? 'Ready in Media' : 'Job failed. Open Jobs for details.');
     } else if (changed && body.dataset.jobs && activeJob()) jobPanel();
   } catch (e) {
-    if (current === project && activeJob()) tell('Reconnecting to job status…');
+    if (current === project) {
+      pollFailures++;
+      if (activeJob() && (pollFailures===1||pollFailures%5===0)) tell('Job status unavailable · '+e.message+' · reconnecting without resubmitting.');
+    }
   }
   if (current === project) planPoll();
 }

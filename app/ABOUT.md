@@ -84,20 +84,13 @@ This inventory is maintained with the codebase. CHANGELOG.md records release cha
 Uploads display transfer percentage, elapsed time and server processing stages, with persistent failure messages. Video imports are converted to browser-compatible MP4 and limited to five minutes.
 
 ## Existing artwork discovery
-Storyboard Find Artwork searches Wikimedia Commons and Art Institute of Chicago using manual keywords or automatic free scene searches. Results are filtered to public domain, CC0 and supported CC BY licences; previews and source links support manual rights and watermark review. Imported images retain attribution metadata and can be appended or assigned to timed caption groups. External availability and third-party rights are not guaranteed.
+Storyboard → Find artwork searches Openverse (including its indexed Flickr and other collections), Wikimedia Commons, Art Institute of Chicago, Metropolitan Museum of Art and Library of Congress. Choose all repositories or a single source, search a caption group or custom visual keywords, and review source rights and visible watermarks. The free search uses anonymous APIs and local keyword adaptation, including a limited Polish visual vocabulary; no AI tokens or provider keys are required. Results are restricted to public domain, CC0 or supported attributable CC BY licences.
+
+Automated scene searches rank relevant candidates and avoid reusing the same source records or originals across scenes. Search details show attempted queries, source errors and retry times; unavailable repositories are not treated as ordinary zero matches. If all sources are unavailable, automation pauses, retaining completed selections. Import requests use approved HTTPS hosts, prefer original/large images and identify preview-sized fallbacks. Attribution stays in asset metadata. Upstream availability, licence accuracy and watermark-free results are not guaranteed.
+
+Apply selected scenes at their saved caption boundaries, keeping unmatched existing footage and the soundtrack; uncovered gaps before selected scenes use a black placeholder. Retry missing scenes or search manually. Imports reuse matching project assets; pre-existing duplicate records are not automatically removed.
 
 Deployment diagnostics stream regression and dependency output to the watcher log, with elapsed-time heartbeats during silent operations. Ubuntu releases reuse verified compatible Python environments; incompatible runtimes are provisioned separately to preserve rollback.
-
-Artwork discovery also searches the Metropolitan Museum of Art, isolates repository failures and supports a limited offline Polish visual keyword vocabulary; no paid LLM is used.
-
-Automatic artwork mode searches and imports candidates for all caption groups sequentially, with progress, stop control and review before applying. Keyword extraction is offline and limited; failed scenes can be filled manually.
-
-Artwork automation rejects zero-relevance matches, shows the active scene, retains prior automatic selections, and temporarily skips blocked repositories. Library of Congress photographs with explicit public-domain rights are an additional source. Offline vocabulary remains limited.
-
-Partial artwork sequences can be applied without filling every scene. Existing unmatched picture footage is preserved; uncovered gaps before selected scenes use an imported black placeholder. Retry missing scenes in the same dialog.
-
-Artwork imports reuse existing project assets by repository record or image URL. Automatic selection avoids already selected assets; existing duplicate records are not deleted automatically.
-
 
 ## OpenAI storyboard images
 Save a personal OpenAI API key in Workspace settings, then select GPT Image 2.5 Flare or Sunburst in Storyboard. Low and medium quality use variable API billing; confirm charges before queueing. Images are saved individually and use the project aspect ratio. Text-only generation; reference images and live credit lookup are not supported. Free artwork discovery remains separate.

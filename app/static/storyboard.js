@@ -477,7 +477,7 @@ function artworkSequence(shots, ranges, chosen, blankId) {
 function artworkPanel(d) {
   const pid=project.id, groups=[], chosen=new Map(), selectedImages=new Map();
   for(let i=0;i<d.captions.length;i+=d.group)groups.push(d.captions.slice(i,i+d.group).map(c=>c.text).join(' '));
-  show('Find artwork',`<div class="stack"><p>Search existing images from Wikimedia Commons, the Art Institute of Chicago the Metropolitan Museum of Art and the Library of Congress. Review rights and visible watermarks before importing.</p><label>Scene<select id="artScene"><option value="-1">Custom search</option>${groups.map((g,i)=>`<option value="${i}">${i+1} · ${esc(g.slice(0,100))}</option>`).join('')}</select></label><label>Keywords / visual description<input id="artQuery" maxlength="500"></label><p>Free repository search · no AI tokens or API keys.</p><button id="artAuto" class="primary" ${groups.length?'':'disabled'}>Find and import artwork for all scenes</button><button id="artCancel" class="outline" disabled>Stop automatic search</button><div class="actions"><button id="artBack" class="outline">Back to storyboard</button><button id="artSearch" class="primary">Search artwork</button></div><p id="artStatus" role="status"></p><div id="artResults" class="storyResultGrid"></div><button id="artApply" class="primary" disabled>Apply selected scene sequence</button></div>`,true);
+  show('Find artwork',`<div class="stack"><p>Search free licensed photos and artwork using Openverse, Wikimedia Commons and museum collections. Check the original licence and visible watermarks before use.</p><label>Scene<select id="artScene"><option value="-1">Custom search</option>${groups.map((g,i)=>`<option value="${i}">${i+1} · ${esc(g.slice(0,100))}</option>`).join('')}</select></label><div class="artSearchFields"><label>Keywords / visual description<input id="artQuery" maxlength="500"></label><label>Source<select id="artSource"><option value="all">All sources</option><option value="openverse">Openverse</option><option value="commons">Wikimedia Commons</option><option value="chicago">Art Institute of Chicago</option><option value="met">Metropolitan Museum</option><option value="loc">Library of Congress</option></select></label></div><p class="small">No API keys or AI tokens · search is automatically adapted to visual keywords.</p><button id="artAuto" class="primary" ${groups.length?'':'disabled'}>Find and import artwork for all scenes</button><button id="artCancel" class="outline" disabled>Stop automatic search</button><div class="actions"><button id="artBack" class="outline">Back to storyboard</button><button id="artSearch" class="primary">Search artwork</button></div><p id="artStatus" role="status" aria-live="polite"></p><div id="artAlternatives" class="artAlternatives"></div><details id="artDiagnostics" hidden><summary>Search details</summary><div id="artLog" class="small" role="log"></div></details><div id="artResults" class="storyResultGrid"></div><button id="artApply" class="primary" disabled>Apply selected scene sequence</button></div>`,true);
   const rememberAsset=asset=>{A[asset.id]=asset;if(!project.assets.some(a=>a.id===asset.id))project.assets.unshift(asset);mediaBin();refreshStorage();};
   const apply=$('#artApply');
   const ranges=groups.map((_,i)=>({start:i?d.captions[i*d.group].start:0,end:d.captions[(i+1)*d.group]?.start??storyboardLength(d.source)}));
@@ -501,17 +501,34 @@ function artworkPanel(d) {
       auto.textContent='Retry missing scenes';
     }catch(e){status.textContent=e.message;}finally{updateApply();auto.disabled=false;search.disabled=false;}
   };
-  const scene=$('#artScene'), query=$('#artQuery'), status=$('#artStatus'), results=$('#artResults'), search=$('#artSearch');
-  scene.onchange=()=>{query.value=(groups[+scene.value]||'').slice(0,500);};
+  const scene=$('#artScene'), query=$('#artQuery'), status=$('#artStatus'), results=$('#artResults'), search=$('#artSearch'), source=$('#artSource');
+  const diagnostics=$('#artDiagnostics'), log=$('#artLog'), alternatives=$('#artAlternatives');
+  const identity=item=>[item.image,item.source,item.original_url,item.download_url,item.record_id].filter(Boolean);
+  const trace=message=>{diagnostics.hidden=false;const line=document.createElement('div');line.textContent=message;log.append(line);while(log.children.length>200)log.firstElementChild.remove();};
+  const resetTrace=()=>{log.replaceChildren();alternatives.replaceChildren();diagnostics.hidden=true;};
+  const searchRequest=key=>api('/api/projects/'+pid+'/artwork/search','POST',{query:key,llm:false,source:source.value});
+  function showDetails(r,prefix=''){
+    trace(prefix+'Search: '+r.query+(r.items.length?' · '+r.items.length+' candidates':' · no licensed candidates'));
+    for(const error of r.errors||[])trace(error);
+  }
+  function showAlternatives(r){
+    alternatives.replaceChildren();
+    for(const q of (r.queries||[]).filter(q=>q!==query.value).slice(0,3)){
+      const b=document.createElement('button');b.className='outline compact';b.textContent=q;
+      b.onclick=()=>{query.value=q;search.click();};alternatives.append(b);
+    }
+  }
+  scene.onchange=()=>{query.value=(groups[+scene.value]||'').slice(0,500);alternatives.replaceChildren();};
   if(groups.length){scene.value='0';scene.onchange();}
   $('#artBack').onclick=()=>storyboardPanel().catch(report);
   const auto=$('#artAuto'), cancel=$('#artCancel');
   let cancelled=false;
   cancel.onclick=()=>{cancelled=true;status.textContent='Stopping after current request…';};
   auto.onclick=async()=>{
-    cancelled=false;auto.disabled=true;search.disabled=true;apply.disabled=true;cancel.disabled=false;scene.disabled=true;query.disabled=true;
+    cancelled=false;resetTrace();auto.disabled=true;search.disabled=true;apply.disabled=true;cancel.disabled=false;scene.disabled=true;query.disabled=true;source.disabled=true;
     const used=new Set(selectedImages.values()), failures=[], sourceErrors=new Set(), cache=new Map();
-    for(const id of chosen.values()){const a=A[id]?.attribution;if(a?.source)used.add(a.source);if(a?.image)used.add(a.image);}
+    let interrupted='';
+    for(const id of chosen.values()){const a=A[id]?.attribution;if(a)for(const k of identity(a))used.add(k);}
     const active=()=>!cancelled&&results.isConnected&&project.id===pid;
     try{
       for(let i=0;i<groups.length&&active();i++){
@@ -520,50 +537,60 @@ function artworkPanel(d) {
         status.textContent=`Scene ${i+1}/${groups.length} · searching: ${query.value}`;
         try{
           const key=groups[i].slice(0,500);
-          let r=cache.get(key);if(!r){r=await api('/api/projects/'+pid+'/artwork/search','POST',{query:key,llm:false});cache.set(key,r);}
-          for(const error of r.errors)sourceErrors.add(error);
+          let r=cache.get(key);if(!r){r=await searchRequest(key);if(!(r.errors||[]).length)cache.set(key,r);}
+          for(const error of r.errors||[])sourceErrors.add(error);
           if(!active())break;
-          const ranked=r.items.filter(item=>item.relevance>0&&!used.has(item.image)&&!used.has(item.source));
+          showDetails(r,'Scene '+(i+1)+' · ');
+          if(r.unavailable){interrupted='All selected sources are unavailable. Wait for their retry times, then retry missing scenes.';break;}
+          const ranked=r.items.filter(item=>item.relevance>0&&!identity(item).some(k=>used.has(k)));
           let asset=null, selectedItem=null;
           for(const item of ranked.slice(0,3)){
             if(!active())break;
             status.textContent=`Scene ${i+1}/${groups.length} · downloading ${item.title}…`;
-            try{asset=await api('/api/projects/'+pid+'/artwork/import','POST',{token:item.token});if([...chosen.values()].includes(asset.id)){asset=null;continue;}selectedItem=item;break;}catch(e){status.textContent=e.message;}
+            try{asset=await api('/api/projects/'+pid+'/artwork/import','POST',{token:item.token});if([...chosen.values()].includes(asset.id)){asset=null;continue;}selectedItem=item;break;}
+            catch(e){trace('Scene '+(i+1)+' · '+item.title+' · '+e.message);if([413,429,503,507].includes(e.status)){interrupted=e.message;break;}}
           }
           if(project.id!==pid)break;
-          if(!asset){failures.push(`${i+1}: no relevant downloadable match`);continue;}
+          if(interrupted)break;
+          if(!asset){const msg=`Scene ${i+1}: no relevant, unused downloadable match`;failures.push(msg);trace(msg);continue;}
           rememberAsset(asset);
-          chosen.set(i,asset.id);used.add(selectedItem.image);selectedImages.set(i,selectedItem.image);if(selectedItem.source)used.add(selectedItem.source);
+          chosen.set(i,asset.id);for(const k of identity(selectedItem))used.add(k);selectedImages.set(i,selectedItem.image);
+          trace('Scene '+(i+1)+' · imported '+selectedItem.title+(asset.attribution?.importedFrom?.previewFallback?' · preview-sized fallback':''));
           if(!results.isConnected)break;
           const card=document.createElement('article'),img=document.createElement('img'),label=document.createElement('p');
           img.src=selectedItem.image;img.loading='lazy';img.referrerPolicy='no-referrer';img.alt=selectedItem.title;
-          label.textContent=`Scene ${i+1} · ${selectedItem.title} · ${selectedItem.license} · ${selectedItem.repository}`;
+          label.textContent=`Scene ${i+1} · ${selectedItem.title} · ${selectedItem.license} · ${selectedItem.repository}${selectedItem.collection?' / '+selectedItem.collection:''}${asset.attribution?.importedFrom?.previewFallback?' · preview-sized import':''}`;
           const remove=document.createElement('button');remove.className='outline';remove.textContent='Remove selection';remove.onclick=()=>{if(chosen.get(i)===asset.id){chosen.delete(i);selectedImages.delete(i);updateApply();}card.remove();};card.append(img,label,remove);results.append(card);
-        }catch(e){failures.push(`${i+1}: ${e.message}`);}
+        }catch(e){const msg=`Scene ${i+1}: ${e.message}`;failures.push(msg);trace(msg);if([429,502,503,504,507].includes(e.status)){interrupted=e.message;break;}}
       }
     }finally{
-      auto.disabled=false;search.disabled=false;cancel.disabled=true;scene.disabled=false;query.disabled=false;updateApply();
-      status.textContent=`${chosen.size}/${groups.length} scenes selected${cancelled?' · stopped':''}${failures.length?' · '+failures.length+' unmatched scenes':''}${sourceErrors.size?' · Sources: '+[...sourceErrors].join('; '):''}. Review images before applying. Partial sequences are supported.`;
+      auto.disabled=false;search.disabled=false;cancel.disabled=true;scene.disabled=false;query.disabled=false;source.disabled=false;updateApply();
+      if(chosen.size<groups.length)auto.textContent='Retry missing scenes';
+      status.textContent=`${chosen.size}/${groups.length} scenes selected${cancelled?' · stopped':''}${failures.length?' · '+failures.length+' unmatched scenes':''}. ${interrupted|| (chosen.size?'Review and apply the selected scenes.':'No images imported. Try the suggested visual keywords or another source.')}`;
+      if(interrupted||sourceErrors.size)diagnostics.open=true;
     }
   };
   search.onclick=async()=>{
-    search.disabled=true;results.replaceChildren();status.textContent='Searching repositories…';
+    search.disabled=true;auto.disabled=true;source.disabled=true;scene.disabled=true;resetTrace();results.replaceChildren();status.textContent='Searching selected repositories…';
     try{
       const sceneIndex=+scene.value;
-      const r=await api('/api/projects/'+pid+'/artwork/search','POST',{query:query.value,llm:false});
+      const r=await searchRequest(query.value);
       if(!results.isConnected||project.id!==pid)return;
-      status.textContent=`${r.items.length} results · ${r.query}${!r.items.length?' · Try a concrete English visual keyword.':''}${r.errors.length?' · Source errors: '+r.errors.join(', '):''}`;
+      showDetails(r);showAlternatives(r);
+      status.textContent=r.unavailable?'Repositories unavailable — this is not a zero-match result. See retry details below.':`${r.items.length} licensed candidates · ${r.query}${!r.items.length?' · Try a shorter visual keyword or another source.':''}`;
+      if((r.errors||[]).length)diagnostics.open=true;
       for(const item of r.items){
         const card=document.createElement('article'), img=document.createElement('img'), text=document.createElement('p'), link=document.createElement('a'), button=document.createElement('button');
         img.src=item.image;img.loading='lazy';img.referrerPolicy='no-referrer';img.alt=item.title;
-        text.textContent=[item.title,item.creator,item.license,item.repository].filter(Boolean).join(' · ');
+        text.textContent=[item.title,item.creator,item.license,item.repository,item.collection].filter(Boolean).join(' · ');
         link.href=item.source;link.target='_blank';link.rel='noopener noreferrer';link.textContent='Source / licence';
         button.textContent='Import to media';button.className='outline';
-        button.onclick=async()=>{button.disabled=true;button.textContent='Downloading…';try{const asset=await api('/api/projects/'+pid+'/artwork/import','POST',{token:item.token});if(project.id!==pid)return;rememberAsset(asset);button.textContent='Imported';const place=document.createElement('button');place.className='outline';place.textContent='Append to picture track';place.onclick=()=>{if(project.id===pid){appendShot(asset.id);place.disabled=true;}};card.append(place);if(sceneIndex>=0){const choose=document.createElement('button');choose.className='outline';choose.textContent='Use for scene '+(sceneIndex+1);choose.onclick=()=>{chosen.set(sceneIndex,asset.id);selectedImages.set(sceneIndex,item.image);updateApply();status.textContent=chosen.size+' / '+groups.length+' scenes selected';};card.append(choose);}}catch(e){button.disabled=false;button.textContent='Retry import';status.textContent=e.message;}};
+        button.onclick=async()=>{button.disabled=true;button.textContent='Downloading…';try{const asset=await api('/api/projects/'+pid+'/artwork/import','POST',{token:item.token});if(project.id!==pid)return;rememberAsset(asset);button.textContent=asset.attribution?.importedFrom?.previewFallback?'Imported · preview sized':'Imported';const place=document.createElement('button');place.className='outline';place.textContent='Append to picture track';place.onclick=()=>{if(project.id===pid){appendShot(asset.id);place.disabled=true;}};card.append(place);if(sceneIndex>=0){const choose=document.createElement('button');choose.className='outline';choose.textContent='Use for scene '+(sceneIndex+1);choose.onclick=()=>{chosen.set(sceneIndex,asset.id);selectedImages.set(sceneIndex,item.image);updateApply();status.textContent=chosen.size+' / '+groups.length+' scenes selected';};card.append(choose);}}catch(e){button.disabled=false;button.textContent='Retry import';status.textContent=e.message;}};
         card.append(img,text,link,button);results.append(card);
       }
-    }catch(e){status.textContent=e.message;}finally{search.disabled=false;}
+    }catch(e){status.textContent=e.message;trace(e.message);diagnostics.open=true;}finally{search.disabled=false;auto.disabled=!groups.length;source.disabled=false;scene.disabled=false;}
   };
+  query.onkeydown=e=>{if(e.key==='Enter'&&!search.disabled){e.preventDefault();search.click();}};
 }
 
 // Context-sensitive image director. The original generation recipe lives on the immutable media asset.

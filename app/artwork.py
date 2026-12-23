@@ -1,128 +1,363 @@
-"""Licensed artwork discovery. Only fixed repository hosts may be downloaded."""
-import logging
-import time
-import threading
-from concurrent.futures import ThreadPoolExecutor
+"""Free, licensed artwork discovery. Network destinations are explicitly allowlisted."""
 import html
+import logging
+import math
 import re
-from urllib.parse import urlparse
-import requests
-from model import Problem
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from email.utils import parsedate_to_datetime
+from urllib.parse import urljoin, urlparse
 
-HEADERS={'User-Agent':'qbriq.click/0.2.50 (https://qbriq.click)'}
-HOSTS={'upload.wikimedia.org','www.artic.edu','images.metmuseum.org','cdn.loc.gov','tile.loc.gov','images.nypl.org'}
+import requests
+from model import Problem, VERSION
+
+HEADERS = {"User-Agent":f"qbriq.click/{VERSION} (https://qbriq.click)",
+           "Accept":"application/json, image/jpeg, image/png, image/webp"}
+HOSTS = {"upload.wikimedia.org", "www.artic.edu", "api.artic.edu", "images.metmuseum.org",
+         "cdn.loc.gov", "tile.loc.gov", "images.nypl.org", "iiif.nypl.org",
+         "live.staticflickr.com", "ids.si.edu", "api.openverse.org"}
+API_HOSTS = {"commons.wikimedia.org","api.artic.edu","collectionapi.metmuseum.org","www.loc.gov","api.openverse.org"}
+MIMES = {"image/jpeg","image/png","image/webp"}
+UUID = re.compile(r"[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}",re.I)
+LICENSE_BY = re.compile(r"CC BY (1\.0|2\.0|2\.5|3\.0|4\.0)",re.I)
+LOGGER = logging.getLogger(__name__)
+
+def https_host(url, hosts):
+    if not isinstance(url,str) or len(url)>3000:
+        return False
+    try:
+        p=urlparse(url)
+        return p.scheme=="https" and p.netloc in hosts and not p.username and not p.fragment
+    except ValueError:
+        return False
 
 def allowed(url):
+    if not https_host(url,HOSTS):return False
     p=urlparse(url)
-    return p.scheme=='https' and p.netloc in HOSTS and not p.username
+    if p.netloc=="api.openverse.org":
+        return bool(re.fullmatch(r"/v1/images/[a-fA-F0-9-]{36}/thumb/",p.path))
+    return True
+
+def public_link(url, fallback=""):
+    if not isinstance(url,str) or len(url)>2000:return fallback
+    try:
+        p=urlparse(url)
+        if p.scheme in ("https","http") and p.hostname and not p.username and not p.password:
+            return url
+    except ValueError:pass
+    return fallback
+
+def request(url, params=None, stream=False, image=False):
+    """Follow only explicitly approved HTTPS redirects; never arbitrary Openverse origins."""
+    valid=allowed if image else lambda u:https_host(u,API_HOSTS)
+    for _ in range(4):
+        if not valid(url):raise ValueError("Repository redirected outside approved hosts")
+        r=requests.get(url,params=params,headers=HEADERS,timeout=(4,12 if image else 8),
+                       stream=stream,allow_redirects=False)
+        if r.status_code not in (301,302,303,307,308):return r
+        target=r.headers.get("Location")
+        r.close()
+        if not target:raise ValueError("Repository redirect without destination")
+        url=urljoin(url,target);params=None
+    raise ValueError("Too many repository redirects")
 
 def get(url, params):
-    r=requests.get(url,params=params,headers=HEADERS,timeout=(5,15),allow_redirects=False)
-    r.raise_for_status()
-    return r.json()
+    with request(url,params) as r:
+        r.raise_for_status()
+        obj=r.json()
+        if not isinstance(obj,dict):raise ValueError("Invalid repository response")
+        if obj.get("error"):
+            # MediaWiki errors can arrive in an HTTP 200 response.
+            code=obj["error"].get("code","unknown") if isinstance(obj["error"],dict) else "unknown"
+            raise ValueError("API error "+str(code)[:60])
+        return obj
 
 def clean(s):
-    return html.unescape(re.sub('<[^>]*>','',str(s or '')))[:500]
+    return html.unescape(re.sub("<[^>]*>","",str(s or "")))[:500]
+
+def open_licence(name, link, creator):
+    if name.lower() in ("cc0","cc0 1.0","public domain","public domain mark","pdm"):
+        pd=name.lower() in ("public domain","public domain mark","pdm")
+        return ("Public domain" if pd else "CC0",
+                "https://creativecommons.org/publicdomain/mark/1.0/" if pd else "https://creativecommons.org/publicdomain/zero/1.0/")
+    match=LICENSE_BY.fullmatch(name)
+    if match and creator:
+        version=match[1]
+        if link.rstrip("/") in (f"https://creativecommons.org/licenses/by/{version}",f"http://creativecommons.org/licenses/by/{version}"):
+            return "CC BY "+version,f"https://creativecommons.org/licenses/by/{version}/"
+    return None
 
 def commons(q):
-    obj=get('https://commons.wikimedia.org/w/api.php',dict(action='query',generator='search',gsrsearch=q+' filetype:bitmap',gsrnamespace=6,gsrlimit=15,prop='imageinfo',iiprop='url|extmetadata|mime',iiurlwidth=1000,format='json'))
-    for p in obj.get('query',{}).get('pages',{}).values():
-        i=p['imageinfo'][0]; m=i.get('extmetadata',{})
-        val=lambda k: m.get(k,{}).get('value','')
-        lic=val('LicenseShortName'); link=val('LicenseUrl')
-        if not (lic in ('CC0','Public domain') or re.fullmatch(r'CC BY [1-4]\.0',lic)): continue
-        if not allowed(i.get('thumburl','')) or i.get('mime') not in ('image/jpeg','image/png','image/webp'): continue
-        if 'watermark' in (p['title']+' '+val('ImageDescription')).lower(): continue
-        if lic.startswith('CC BY') and (not val('Artist') or not link.startswith('https://creativecommons.org/licenses/by/')): continue
-        yield dict(title=clean(p['title'].removeprefix('File:')),creator=clean(val('Artist')),description=clean(val('ImageDescription')),license=lic,license_url=link,source=i['descriptionurl'],image=i['thumburl'],repository='Wikimedia Commons')
+    obj=get("https://commons.wikimedia.org/w/api.php",dict(action="query",generator="search",
+           gsrsearch=q+" filetype:bitmap",gsrnamespace=6,gsrlimit=24,prop="imageinfo",
+           iiprop="url|extmetadata|mime",iiurlwidth=1000,format="json"))
+    pages=obj.get("query",{}).get("pages",{})
+    for p in sorted(pages.values(),key=lambda p:p.get("index",10000)):
+        info=p.get("imageinfo") or []
+        if not info:continue
+        i=info[0];m=i.get("extmetadata",{})
+        val=lambda k:m.get(k,{}).get("value","")
+        title=clean(p.get("title","").removeprefix("File:"));desc=clean(val("ImageDescription"))
+        creator=clean(val("Artist"))
+        lic=open_licence(str(val("LicenseShortName")),str(val("LicenseUrl")),creator)
+        thumb=i.get("thumburl") or i.get("url")
+        if not lic or not allowed(thumb) or i.get("mime") not in MIMES:continue
+        if "watermark" in (title+" "+desc).lower():continue
+        original=i.get("url")
+        yield dict(title=title,creator=creator,description=desc,license=lic[0],license_url=lic[1],
+                   source=public_link(i.get("descriptionurl")),image=thumb,
+                   download_url=original if allowed(original) else thumb,repository="Wikimedia Commons")
 
 def chicago(q):
-    obj=get('https://api.artic.edu/api/v1/artworks/search',{'q':q,'fields':'id,title,artist_display,image_id,is_public_domain','limit':12})
-    for p in obj.get('data',[]):
-        ident=p.get('image_id') or ''
-        if p.get('is_public_domain') is not True or not re.fullmatch('[a-f0-9-]{36}',ident): continue
-        yield dict(title=clean(p['title']),creator=clean(p.get('artist_display')),license='CC0',license_url='https://creativecommons.org/publicdomain/zero/1.0/',source='https://www.artic.edu/artworks/'+str(int(p['id'])),image=f'https://www.artic.edu/iiif/2/{ident}/full/843,/0/default.jpg',repository='Art Institute of Chicago')
-
-def keywords(q):
-    # Conservative offline vocabulary; other languages can use optional Muse Spark.
-    words=re.findall(r"[^\W_]+",q.lower())
-    translations={'nóż':'knife','noża':'knife','noże':'knives','ostrze':'blade','krew':'blood','miłość':'love','noc':'night','morze':'sea','las':'forest','ogień':'fire','deszcz':'rain','samotność':'solitude','śmierć':'death','miasta':'city','miasto':'city','ulica':'street','ulicy':'street','światło':'light','ciemność':'darkness','cień':'shadow','twarz':'face','ręce':'hands','ręka':'hand','serce':'heart','dom':'house','okno':'window','drzwi':'door','woda':'water','wiatr':'wind','niebo':'sky','słońce':'sun','księżyc':'moon','droga':'road','sen':'dream','oczy':'eyes','płomień':'flame','łzy':'tears','kamień':'stone','lustro':'mirror','ptak':'bird','pociąg':'train','człowiek':'person','kobieta':'woman','mężczyzna':'man'}
-    translated=[translations[w] for w in words if w in translations]
-    return ' '.join(dict.fromkeys(translated)) if translated else q.strip()
+    obj=get("https://api.artic.edu/api/v1/artworks/search",{"q":q,
+            "query[term][is_public_domain]":"true","fields":"id,title,artist_display,image_id,is_public_domain,description","limit":18})
+    for p in obj.get("data",[]):
+        ident=p.get("image_id") or ""
+        if p.get("is_public_domain") is not True or not re.fullmatch("[a-f0-9-]{36}",ident):continue
+        base=f"https://www.artic.edu/iiif/2/{ident}/full/"
+        yield dict(title=clean(p["title"]),creator=clean(p.get("artist_display")),description=clean(p.get("description")),
+                   license="CC0",license_url="https://creativecommons.org/publicdomain/zero/1.0/",
+                   source="https://www.artic.edu/artworks/"+str(int(p["id"])),image=base+"843,/0/default.jpg",
+                   download_url=base+"1686,/0/default.jpg",repository="Art Institute of Chicago")
 
 def met(q):
-    base='https://collectionapi.metmuseum.org/public/collection/v1/'
-    obj=get(base+'search',{'q':q,'hasImages':'true','isPublicDomain':'true'})
-    for ident in (obj.get('objectIDs') or [])[:4]:
-        p=get(base+'objects/'+str(int(ident)),{})
-        image=p.get('primaryImageSmall','')
-        if p.get('isPublicDomain') is not True or not allowed(image): continue
-        yield dict(title=clean(p.get('title')),creator=clean(p.get('artistDisplayName')),license='CC0',license_url='https://creativecommons.org/publicdomain/zero/1.0/',source='https://www.metmuseum.org/art/collection/search/'+str(int(ident)),image=image,repository='Metropolitan Museum of Art')
-
-# Cooldowns are per worker; a blocked source must not be hammered per scene.
-_cooldown = {}
-_lock = threading.Lock()
+    base="https://collectionapi.metmuseum.org/public/collection/v1/"
+    obj=get(base+"search",{"q":q,"hasImages":"true","isPublicDomain":"true"})
+    ids=(obj.get("objectIDs") or [])[:4]
+    if not ids:return
+    def detail(ident):
+        return ident,get(base+"objects/"+str(int(ident)),{})
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for ident,p in pool.map(detail,ids):
+            image=p.get("primaryImageSmall","")
+            if p.get("isPublicDomain") is not True or not allowed(image):continue
+            original=p.get("primaryImage")
+            yield dict(title=clean(p.get("title")),creator=clean(p.get("artistDisplayName")),
+                       description=clean(" ".join(str(p.get(k) or "") for k in ("objectName","medium","culture"))),
+                       license="CC0",license_url="https://creativecommons.org/publicdomain/zero/1.0/",
+                       source="https://www.metmuseum.org/art/collection/search/"+str(int(p.get("objectID") or ident)),
+                       image=image,download_url=original if allowed(original) else image,repository="Metropolitan Museum of Art")
 
 def loc(q):
-    obj=get('https://www.loc.gov/photos/',{'q':q,'fo':'json','c':25})
-    for p in obj.get('results',[]):
-        # Only explicit public-domain rights, not merely unknown restrictions.
-        rights=p.get('rights_advisory') or []
-        if isinstance(rights,str): rights=[rights]
-        if not any(re.fullmatch(r'(?:in the )?public domain[.]?',str(r).strip(),re.I) for r in rights): continue
-        images=p.get('image_url') or []
+    obj=get("https://www.loc.gov/photos/",{"q":q,"fo":"json","c":25})
+    for p in obj.get("results",[]):
+        rights=p.get("rights_advisory") or []
+        if isinstance(rights,str):rights=[rights]
+        if not any(re.fullmatch(r"(?:in the )?public domain[.]?",str(r).strip(),re.I) for r in rights):continue
+        images=p.get("image_url") or []
         image=next((u for u in reversed(images) if allowed(u)),None)
-        if not image: continue
-        yield dict(title=clean(p.get('title')),creator=clean(', '.join(p.get('contributor') or [])),license='Public domain',license_url='',source=p.get('id',''),image=image,repository='Library of Congress')
+        if not image:continue
+        yield dict(title=clean(p.get("title")),creator=clean(", ".join(p.get("contributor") or [])),
+                   description=clean(" ".join(str(v) for v in p.get("subject",[]) or [])),
+                   license="Public domain",license_url="",source=public_link(p.get("id","")),image=image,
+                   repository="Library of Congress")
 
+def openverse(q):
+    """Anonymous documented Openverse API. Import original only through fixed hosts or the official proxy."""
+    obj=get("https://api.openverse.org/v1/images/",{"q":q[:200],"license":"by,cc0,pdm","mature":"false","page_size":20})
+    for p in obj.get("results",[]):
+        ident=str(p.get("id",""))
+        if not UUID.fullmatch(ident) or p.get("mature") is True:continue
+        code=str(p.get("license","")).lower();creator=clean(p.get("creator"))
+        name={"cc0":"CC0","pdm":"Public domain","by":"CC BY "+str(p.get("license_version",""))}.get(code)
+        lic=open_licence(name,str(p.get("license_url","")),creator) if name else None
+        if not lic:continue
+        title=clean(p.get("title")) or "Untitled image"
+        tags=" ".join(clean(t.get("name","")) for t in (p.get("tags") or []) if isinstance(t,dict))[:600]
+        if "watermark" in (title+" "+tags).lower():continue
+        if str(p.get("filetype") or "").lower() not in ("","jpg","jpeg","png","webp","tif","tiff"):continue
+        proxy=f"https://api.openverse.org/v1/images/{ident}/thumb/"
+        original=p.get("url")
+        source=public_link(p.get("foreign_landing_url"),f"https://openverse.org/image/{ident}")
+        provider=clean(p.get("provider") or p.get("source") or "Openverse")
+        yield dict(title=title,creator=creator,description=tags,tags=tags,license=lic[0],license_url=lic[1],
+                   source=source,image=proxy,original_url=public_link(original),repository="Openverse",
+                   collection=provider,record_id=ident,
+                   download_url=original if allowed(original) else proxy+"?full_size=true&compressed=false",
+                   fallback_url=proxy+"?full_size=true&compressed=false")
+
+# Local, conservative visual vocabulary. Keep multiple concrete words, not just the first match.
+TRANSLATIONS={
+    'nóż':'knife','noża':'knife','noże':'knives','ostrze':'blade','krew':'blood','miłość':'love',
+    'noc':'night','morze':'sea','las':'forest','ogień':'fire','deszcz':'rain','samotność':'solitude',
+    'śmierć':'death','miasta':'city','miasto':'city','ulica':'street','ulicy':'street','światło':'light',
+    'ciemność':'darkness','cień':'shadow','twarz':'face','ręce':'hands','ręka':'hand','serce':'heart',
+    'dom':'house','okno':'window','drzwi':'door','woda':'water','wiatr':'wind','niebo':'sky',
+    'słońce':'sun','księżyc':'moon','droga':'road','sen':'dream','oczy':'eyes','płomień':'flame',
+    'łzy':'tears','kamień':'stone','lustro':'mirror','ptak':'bird','pociąg':'train','człowiek':'person',
+    'kobieta':'woman','mężczyzna':'man','niedźwiedź':'bear','niedźwiadków':'bears','niedźwiadek':'bear',
+    'niedźwiedzia':'bear','miś':'teddy bear','misio':'teddy bear','misia':'teddy bear','misiu':'teddy bear',
+    'biały':'white','białych':'white','polarny':'polar','polarnych':'polar','białe':'white',
+    'chórek':'choir','chór':'choir','śpiew':'singing','śpiewają':'singing','śpiewający':'singing',
+    'router':'router','routerem':'router','routera':'router','internet':'internet','internetu':'internet',
+    'sieć':'network','sieci':'network','komputer':'computer','komputera':'computer','komputery':'computers',
+    'telefon':'phone','telefonu':'phone','ekran':'screen','ekranu':'screen','kabel':'cable','kabla':'cable',
+    'połączenie':'connection','połączono':'connected','dostępu':'access','dostęp':'access','bezprzewodowy':'wireless',
+    'kurz':'dust','kurzu':'dust','korytarz':'hallway','korytarzu':'hallway','podłoga':'floor','podłodze':'floor',
+    'chodnik':'carpet','chodniku':'carpet','stół':'table','stole':'table','szafa':'wardrobe','szafy':'wardrobe',
+    'pokój':'room','pokoju':'room','kuchnia':'kitchen','kuchni':'kitchen','łóżko':'bed','krzesło':'chair',
+    'drzewo':'tree','drzewa':'trees','góra':'mountain','góry':'mountains','kot':'cat','kota':'cat','pies':'dog',
+    'samochód':'car','samochodu':'car','kwiat':'flower','kwiaty':'flowers','śnieg':'snow','lód':'ice',
+    'zima':'winter','zimą':'winter','pustynia':'desert','ocean':'ocean','plaża':'beach','rzeka':'river',
+    'fabryka':'factory','maszyna':'machine','robot':'robot','telewizor':'television','książka':'book',
+    'książki':'books','biblioteka':'library','sklep':'shop','sklepu':'shop','tłum':'crowd','twarze':'faces',
+    'stary':'old','stare':'old','czerwony':'red','czerwone':'red','czarny':'black','czarne':'black',
+}
+STOP=set("the a an of in is where and file jpg png jpeg to for with from on at by it was are be do not no this that you have will what how why when just about as or i me my we our your there".split())|set("gdzie jest czy nie sie się to na do w z i co jak że o dlaczego brak za pod nad oraz od po dla przez ten ta te tam tutaj ale już jeszcze".split())
 def terms(text):
-    return set(re.findall(r"[^\W_]+",text.lower()))-{'the','a','an','of','in','is','where','and','file','jpg','png','jpeg','gdzie','jest','czy','nie','sie','się','to','na','do','w','z','i','co','jak','że','o','dlaczego'}
+    words=re.findall(r"[^\W_]+",str(text).lower().replace("wi-fi","wifi"))
+    def stem(w):
+        if w=="knives":return "knife"
+        if len(w)>4 and w.endswith("ies"):return w[:-3]+"y"
+        if len(w)>3 and w.endswith("s") and not w.endswith(("ss","us","is")):return w[:-1]
+        return w
+    return {stem(w) for w in words if w not in STOP and len(w)>1}
+
+def query_plan(q):
+    text=" ".join(q.strip().split())[:500]
+    lower=text.lower()
+    words=re.findall(r"[^\W_]+",lower.replace("wi-fi","wifi"))
+    # A connected-but-offline lyric is a visual technology topic, not an exact phrase on museum labels.
+    if (("internet" in lower or "wi-fi" in lower or "wifi" in lower) and
+        any(w in lower for w in ("połącz","dostęp","brak","router","connect","network"))):
+        extra=[TRANSLATIONS[w] for w in words if w in TRANSLATIONS and TRANSLATIONS[w] in ("dust","hallway","table","knife","cable","computer","phone")]
+        return list(dict.fromkeys(["wifi router"+(" "+" ".join(dict.fromkeys(extra[:2])) if extra else ""),
+                                    "wireless router", "computer network"]))
+    mapped=list(dict.fromkeys(TRANSLATIONS[w] for w in words if w in TRANSLATIONS))
+    if mapped:
+        # Preserve distinctive proper names and recognised English terms (not arbitrary Polish fillers).
+        for w in words:
+            if w in ("ikea","wifi","usb","ascii","crt","vhs","internet") and w not in mapped:mapped.append(w)
+        main=" ".join(mapped[:6])
+        variants=[main]
+        if len(mapped)>2:
+            if "bears" in mapped or "bear" in mapped or "teddy bear" in mapped:
+                animal=next(w for w in mapped if w in ("bears","bear","teddy bear"))
+                variants.append(" ".join([w for w in ("white","polar") if w in mapped]+[animal]))
+            else:variants.append(" ".join(mapped[:3]))
+        if len(mapped)>1:variants.append(" ".join(mapped[:2]))
+        # The original language remains useful to Commons for multilingual descriptions.
+        if len(variants)<3 and text.casefold()!=main.casefold():variants.append(text[:200])
+        return list(dict.fromkeys(variants))[:3]
+    useful=[w for w in words if w not in STOP]
+    if len(useful)>6:
+        return list(dict.fromkeys([" ".join(useful[:6])," ".join(useful[:3]),text[:200]]))
+    return [text[:200]]
+
+def keywords(q):
+    return query_plan(q)[0]
 
 def relevance(item,q):
-    wanted=terms(q); title=terms(item.get('title','')); description=terms(item.get('description',''))
-    if not wanted: return 0
-    return 3*len(wanted & title)+len(wanted & description)
+    wanted=terms(q);title=terms(item.get("title",""));desc=terms(item.get("description",""));tags=terms(item.get("tags",""))
+    if not wanted:return 0
+    return 4*len(wanted&title)+2*len(wanted&tags)+len(wanted&desc)
 
-def search(q):
-    results=[]; errors=[]
-    q=keywords(q)
-    def run(source):
-        name,fn=source
-        with _lock:
-            if _cooldown.get(name,0)>time.monotonic(): return [],name+': temporarily unavailable'
-        items=[]; error=None
-        try:
-            for item in fn(q): items.append(item)
-        except (requests.RequestException,ValueError,KeyError,TypeError,IndexError,AttributeError) as e:
-            status=getattr(getattr(e,'response',None),'status_code',None)
-            if status in (403,410,429):
-                with _lock: _cooldown[name]=time.monotonic()+900
-            error=name+': '+(f'HTTP {status}' if status else type(e).__name__)
-            logging.getLogger(__name__).warning('Artwork source %s',error)
-        return items,error
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        for items,error in pool.map(run,(('commons',commons),('chicago',chicago),('met',met),('loc',loc))):
-            results.extend(items)
-            if error: errors.append(error)
-    results.sort(key=lambda item: relevance(item,q),reverse=True)
-    for item in results: item['relevance']=relevance(item,q)
-    return results,errors
+SOURCES = ("openverse","commons","chicago","met","loc")
+_cooldown={}
+_lock=threading.Lock()
 
-def download(item,path):
-    if not allowed(item['image']): raise Problem('Unapproved artwork host.')
-    try:
-        with requests.get(item['image'],headers=HEADERS,timeout=(5,20),stream=True,allow_redirects=False) as r:
-            if r.status_code!=200 or r.headers.get('Content-Type','').split(';')[0] not in ('image/jpeg','image/png','image/webp'): raise Problem('Repository did not return a supported image.')
-            size=0
-            with path.open('wb') as f:
-                for chunk in r.iter_content(65536):
-                    size+=len(chunk)
-                    if size>20*1024**2: raise Problem('Artwork exceeds 20 MiB.')
-                    f.write(chunk)
-    except requests.RequestException as e: raise Problem('Artwork download failed.') from e
+def cooldown_duration(e):
+    response=getattr(e,"response",None)
+    status=getattr(response,"status_code",None)
+    if status==429:
+        value=response.headers.get("Retry-After","")
+        try:seconds=float(value)
+        except (ValueError,TypeError):
+            try:seconds=parsedate_to_datetime(value).timestamp()-time.time()
+            except (ValueError,TypeError,OverflowError):seconds=60
+        return min(3600,max(15,seconds)) if math.isfinite(seconds) else 60
+    if status in (403,410):return 300
+    if status in (500,502,503,504) or isinstance(e,requests.RequestException):return 25
+    return 0
 
+def reason(e):
+    status=getattr(getattr(e,"response",None),"status_code",None)
+    if status:
+        return f"HTTP {status}"+(" (rate limit)" if status==429 else " (access refused)" if status==403 else "")
+    if isinstance(e,requests.Timeout):return "connection/read timeout"
+    if isinstance(e,requests.ConnectionError):return "network/DNS/TLS connection failed"
+    if isinstance(e,ValueError):return "invalid response / redirect"
+    return type(e).__name__
 
 def same_artwork(a,b):
-    """Match stable repository records or identical image URLs, never titles alone."""
-    return bool((a.get('image') and a.get('image')==b.get('image')) or
-                (a.get('source') and a.get('source')==b.get('source') and a.get('repository')==b.get('repository')))
+    """Match stable source records or trusted original URLs across aggregators."""
+    for ka in ("image","download_url","original_url"):
+        if a.get(ka) and any(a[ka]==b.get(kb) for kb in ("image","download_url","original_url")):return True
+    if a.get("source") and a["source"]==b.get("source"):return True
+    return bool(a.get("record_id") and a.get("record_id")==b.get("record_id") and a.get("repository")==b.get("repository"))
+
+def search(q, source=None):
+    plan=query_plan(q)
+    providers={"openverse":openverse,"commons":commons,"chicago":chicago,"met":met,"loc":loc}
+    names=[source] if source in providers else list(SOURCES)
+    started=time.monotonic()
+    def run(name):
+        fn=providers[name]
+        with _lock:
+            entry=_cooldown.get(name)
+            if entry and entry[0]>time.monotonic():
+                return [],f"{name}: {entry[1]} · retry in {math.ceil(entry[0]-time.monotonic())}s"
+        items=[];error=None
+        # Avoid spending the anonymous aggregator rate budget on multiple variants per scene.
+        variants=plan[:1] if name in ("met","loc") else plan[:2]
+        if name=="commons" and len(plan)>1 and any(c in q.lower() for c in "ąćęłńóśźż"):
+            variants=list(dict.fromkeys([*plan[:2],q[:200]]))[:3]
+        for variant in variants:
+            if time.monotonic()-started>18:break
+            try:
+                LOGGER.info("Artwork %s · searching %s",name,variant)
+                for item in fn(variant):
+                    item["matched_query"]=variant
+                    item["relevance"]=max(relevance(item,v) for v in plan)
+                    items.append(item)
+                if any(i["relevance"]>0 for i in items):break
+            except (requests.RequestException,ValueError,KeyError,TypeError,IndexError,AttributeError) as e:
+                msg=reason(e);delay=cooldown_duration(e)
+                if delay:
+                    with _lock:_cooldown[name]=(time.monotonic()+delay,msg)
+                error=f"{name}: {msg}"+(f" · retry in {math.ceil(delay)}s" if delay else "")
+                LOGGER.warning("Artwork source %s",error)
+                break
+        LOGGER.info("Artwork %s · %s result(s) · %.1fs",name,len(items),time.monotonic()-started)
+        return items,error
+    results=[];errors=[]
+    with ThreadPoolExecutor(max_workers=len(names)) as pool:
+        for items,error in pool.map(run,names):
+            results.extend(items)
+            if error:errors.append(error)
+    # Prefer relevant records and collapse the same asset across indexing sources.
+    results.sort(key=lambda i:i.get("relevance",0),reverse=True)
+    unique=[]
+    for item in results:
+        if not any(same_artwork(item,old) for old in unique):unique.append(item)
+    return unique[:60],errors
+
+def download(item,path):
+    """Original/large source first, then approved full-size proxy, then labelled preview fallback."""
+    urls=list(dict.fromkeys(u for u in (item.get("download_url"),item.get("fallback_url"),item.get("image")) if allowed(u)))
+    if not urls:raise Problem("Unapproved artwork host.")
+    failures=[]
+    for url in urls:
+        try:
+            with request(url,stream=True,image=True) as r:
+                if r.status_code!=200:
+                    failures.append(f"HTTP {r.status_code}");continue
+                if r.headers.get("Content-Type","").split(";")[0].lower() not in MIMES:
+                    failures.append("unsupported image type");continue
+                length=r.headers.get("Content-Length")
+                if length and length.isdigit() and int(length)>20*1024**2:
+                    failures.append("image exceeds 20 MiB");continue
+                size=0
+                with path.open("wb") as f:
+                    for chunk in r.iter_content(65536):
+                        size+=len(chunk)
+                        if size>20*1024**2:raise ValueError("image exceeds 20 MiB")
+                        f.write(chunk)
+                if not size:raise ValueError("empty image")
+                return {"url":url,"previewFallback":bool(url==item.get("image") and url!=item.get("download_url"))}
+        except (requests.RequestException,ValueError) as e:
+            failures.append(reason(e) if isinstance(e,requests.RequestException) else str(e)[:100])
+    path.unlink(missing_ok=True)
+    LOGGER.warning("Artwork download failed · %s · %s",item.get("repository"),"; ".join(failures))
+    raise Problem("Repository download failed: "+("; ".join(dict.fromkeys(failures)) or "image unavailable"),502)
