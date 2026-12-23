@@ -1,5 +1,20 @@
 # Release history
 
+## v0.2.62
+- Fix all three xAI regression failures by disabling demo-project reference images in text-only and continuity-only test fixtures.
+- Explicitly test image reference-only and combined reference/continuity modes, comparing the actual bytes sent for each scene.
+- Preserve the production reference editing, generation and recovery paths. No new dependencies.
+
+## v0.2.61
+- Separate text-only generation regression fixtures from reference continuity fixtures.
+- Verify continuity submits the previous generated JPEG; validate reference files before submission.
+- Preserve synchronous result recovery and existing reference editing.
+
+## v0.2.60
+- Grok Imagine 2.0 image editing with up to five private image references, including storyboard continuity.
+- Select individual reference thumbnails in the timeline image director; submit actual image bytes to the edit endpoint.
+- Add single and multiple reference payload regression coverage. No new dependencies.
+
 ## v0.2.59
 - Contextual image director for selected timeline image clips, with prompt, model and quality.
 - Meta image references and reviewable single-image replacement preserving clip timing.

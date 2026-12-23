@@ -1,5 +1,6 @@
 """Fixed-provider xAI integration. No automatic retry of billable POST requests."""
 import math
+import base64
 from urllib.parse import quote, urlsplit
 
 import requests
@@ -91,7 +92,7 @@ class Client:
         check(isinstance(data, dict), "Invalid xAI response.")
         return data
 
-    def submit(self, model, quality, ratio, prompt, seconds=None, standard=True):
+    def submit(self, model, quality, ratio, prompt, seconds=None, standard=True, references=()):
         check(model in MODELS, "Unsupported xAI model.")
         body = dict(model=model, prompt=prompt, aspect_ratio=ratio)
         if video(model):
@@ -108,6 +109,14 @@ class Client:
             if not standard:
                 body["deferred"] = True
             route="/images/generations"
+        if references:
+            check(model == IMAGE and 1 <= len(references) <= 5 and standard, "Grok image edits require Imagine 2.0 and up to five references.")
+            images = []
+            for path in references:
+                check(path.stat().st_size <= 20*1024**2, "Reference image exceeds 20 MiB.")
+                images.append({"type":"image_url", "url":"data:image/jpeg;base64,"+base64.b64encode(path.read_bytes()).decode("ascii")})
+            body["image" if len(images)==1 else "images"] = images[0] if len(images)==1 else images
+            route = "/images/edits"
         reply=self.request("POST",route,json=body,timeout=(10,180) if standard and not video(model) else (10,90))
         # The standard image endpoint can return media in the original response.
         # Accept that documented shape, even if a server ignores deferred mode.

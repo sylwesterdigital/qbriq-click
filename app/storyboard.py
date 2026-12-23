@@ -61,8 +61,8 @@ def normalize_draft(raw, assets):
     model = raw.get("model", "meta")
     check(model in ("meta",) + xai.MODELS + openai_images.MODELS, "Unsupported storyboard model.")
     return dict(**({"model": model} if model != "meta" else {}), source=source, captions=captions(raw.get("captions", []), duration), group=group,
-                quality=quality, style=style.strip(), lyrics=lyrics, refs=model=="meta" and raw.get("refs") is True,
-                continuity=model=="meta" and raw.get("continuity") is True)
+                quality=quality, style=style.strip(), lyrics=lyrics, refs=model in ("meta", xai.IMAGE) and raw.get("refs") is True,
+                continuity=model in ("meta", xai.IMAGE) and raw.get("continuity") is True)
 
 
 def plan(draft):
@@ -124,7 +124,7 @@ def enqueue_task(kind, state, assets, obj):
         check(quality in ("preview", "hd"), "Invalid quality.")
         refs = obj.get("imageRefs", [])
         check(isinstance(refs, list) and len(refs) <= 10 and all(isinstance(i,str) and i in assets and assets[i]["kind"] == "image" for i in refs), "Invalid image references.")
-        check(not refs or model == "meta", "References are currently supported only by Meta in QBRIQ.")
+        check(not refs or (model in ("meta", xai.IMAGE) and len(refs) <= (5 if model == xai.IMAGE else 10)), "References require Meta or Grok Imagine 2.0 (maximum five for Grok).")
         state["refs"] = list(dict.fromkeys(refs))
         draft = dict(model=model, source=source, captions=[], group=1, quality=quality, style=prompt.strip(), lyrics="", refs=bool(refs), continuity=False)
         state["storyboard"] = draft
@@ -156,8 +156,8 @@ def enqueue_task(kind, state, assets, obj):
         shots = plan(draft)
     if draft["refs"]:
         images = [i for i in state["refs"] if assets[i]["kind"] == "image"]
-        check(len(images) <= (9 if draft["continuity"] else 10),
-              "Use up to nine visual references with continuity, or ten without.")
+        check(len(images) <= ((5 if draft.get("model") == xai.IMAGE else 10) - int(draft["continuity"])),
+              "Too many references for the selected model and continuity setting.")
     state["storyboardTask"] = {"plan": shots}
     state["storyboardResult"] = {"images": []}
     return batch_price(draft, shots)
@@ -357,7 +357,15 @@ def xai_step(client, worker, job, state, assets, tmp):
             worker.change(job["id"],state=dumps(state))
             worker.event(job["id"],"xAI model verified",f"{model} · {base}")
         client.base=base
-        prompt=image_prompt(draft,shots,index,0,False)
+        refs = [i for i in state["refs"] if assets[i]["kind"] == "image"] if draft["refs"] else []
+        previous = model == xai.IMAGE and draft["continuity"] and bool(ids)
+        ref_ids = refs + ([ids[-1]] if previous else [])
+        check(all(i in assets and assets[i]["kind"] == "image" for i in ref_ids), "A reference image is no longer available. Restore it before resuming.")
+        paths = [worker.store.files / assets[i]["file"] for i in ref_ids]
+        check(all(path.is_file() for path in paths), "A reference image file is missing. Restore it before resuming.")
+        prompt=image_prompt(draft,shots,index,len(refs),previous)
+        if paths:
+            prompt = prompt.replace("@Image", "source image ")
         if is_video:
             prompt=prompt.replace("one distinct cinematic still","one distinct cinematic moving shot").replace("Compose an image","Compose a video")
             prompt+="\nNatural continuous motion and a coherent camera shot; no printed text."
@@ -365,7 +373,7 @@ def xai_step(client, worker, job, state, assets, tmp):
         standard=not is_video
         worker.event(job["id"],"Submitting xAI",f"{model} · {index+1}/{len(shots)} · {base} · {'standard' if standard else 'deferred'}")
         args=(model,draft["quality"],state["ratio"],prompt,shot.get("seconds"))
-        submitted=client.submit(*args,standard=True) if standard else client.submit(*args)
+        submitted=client.submit(*args,standard=True,references=paths) if paths else (client.submit(*args,standard=True) if standard else client.submit(*args))
         if isinstance(submitted,dict):
             # Persist the paid synchronous result before download/import. A resume
             # can save it without another generation even if the import fails.

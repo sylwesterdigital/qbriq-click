@@ -113,3 +113,5 @@ Select a single caption in Generation scope to generate one image with the chose
 
 ### Timeline image regeneration
 Select an image clip to open the contextual image director. Generate a replacement with Meta, xAI or OpenAI; Meta supports selected and existing image references. Review before replacing the exact clip; original media remains available.
+
+Grok Imagine 2.0 supports single and multi-image editing with up to five source images, including previous-scene continuity.

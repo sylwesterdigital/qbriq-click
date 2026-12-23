@@ -226,7 +226,7 @@ async function storyboardPanel(jobId=null, captionsOnly=false) {
     const model=$('#storyModel').value;
     return {...draft, model, captions:readRows(), group:$('#storyGroup').valueAsNumber,
       quality:$('#storyQuality').value, style:$('#storyStyle').value.trim(), lyrics:$('#storyLyrics').value,
-      refs:model==='meta'&&$('#storyRefs').checked, continuity:model==='meta'&&$('#storyContinuity').checked};
+      refs:(model==='meta'||model==='grok-imagine-image-2.0')&&$('#storyRefs').checked, continuity:(model==='meta'||model==='grok-imagine-image-2.0')&&$('#storyContinuity').checked};
   }
   function validate(d, needsRows=true) {
     if (d.captions.length>600) throw Error('Use up to 600 captions.');
@@ -252,9 +252,9 @@ async function storyboardPanel(jobId=null, captionsOnly=false) {
     $('#storyModelCheckRow').hidden=!x||storyOpenai(d.model);
     options[0].textContent=storyOpenai(d.model)?'Low quality · draft':video?'480p · preview':d.model==='grok-imagine-image'?'1K':x?'1K · low':('Preview · '+storyboardSizes[S.ratio][0]);
     options[1].textContent=storyOpenai(d.model)?'Medium quality':video?'720p · HD':d.model==='grok-imagine-image'?'2K':x?'2K · medium':('HD · '+storyboardSizes[S.ratio][1]);
-    $('#storyRefs').disabled=$('#storyContinuity').disabled=x;
+    $('#storyRefs').disabled=$('#storyContinuity').disabled=x&&d.model!=='grok-imagine-image-2.0';
     $('#storyProviderNote').textContent=storyOpenai(d.model)?'OpenAI · variable token billing; check API credits. Text-only generation at project aspect ratio. No fixed price estimate available.':x
-      ? 'xAI · model access is checked before generation. Text-driven generation from caption groups. Visual references and previous-image continuity are currently Meta-only. Video scenes over 15 seconds are split into shorter clips. Costs are estimates; check your xAI credits before generating.'
+      ? 'xAI · model access is checked before generation. Text-driven generation from caption groups. Imagine 2.0 supports up to five reference images including continuity. Video scenes over 15 seconds are split into shorter clips. Costs are estimates; check your xAI credits before generating.'
       : 'Muse Image 2 · $0.01 per image. Review the results and replace the picture track in one undoable edit. The soundtrack stays unchanged.';
     $('#storySourceWarning').hidden=storyboardSourceMatches(d.source);
     generation.disabled=true;
@@ -264,7 +264,7 @@ async function storyboardPanel(jobId=null, captionsOnly=false) {
     try {
       validate(d);
       if (!storyboardSourceMatches(d.source)) throw Error('Review timing for the changed soundtrack.');
-      if (d.refs&&refs>(d.continuity?9:10)) throw Error('Use fewer visual references (9 with continuity, 10 without).');
+      if (d.refs&&refs>((d.model==='grok-imagine-image-2.0'?5:10)-(d.continuity?1:0))) throw Error('Too many references for this model.');
       if(single&&video)throw Error("Choose an image model for a single caption.");
       if(single&&d.captions[+scope.value].end-d.captions[+scope.value].start<.09999)throw Error("Caption must last at least 0.1 seconds.");
       const plan=single?[{}]:storyPlan(d), count=plan.length, price=storyPrice(d,plan), noun=video?'video clips':'images';
@@ -536,10 +536,10 @@ function imageDirector(){
   if(key===imageDirectorKey)return;
   imageDirectorKey=key;
   const start=clipStart(), lyric=S.storyboard?.captions?.filter(c=>c.start<start+clip.duration&&c.end>start).map(c=>c.text).join(' ')||'';
-  panel.innerHTML=`<div class="stack"><small>${esc(asset.name)} · ${clip.duration.toFixed(2)} s</small><label>Image model<select id="clipImageModel">${Object.entries(storyModels).filter(([m])=>!storyVideo(m)).map(([m,n])=>`<option value="${m}">${esc(n)}</option>`).join('')}</select></label><label>Prompt<textarea id="clipImagePrompt" rows="7" maxlength="2500" placeholder="Describe the replacement image">${esc(lyric)}</textarea></label><label>Quality<select id="clipImageQuality"><option value="preview">Preview / low</option><option value="hd" selected>HD / medium</option></select></label><div id="clipImageRefs"><label>Visual references (Meta only)</label><label><input type="checkbox" id="clipSelfRef" checked> Selected image</label><label><input type="checkbox" id="clipOtherRefs"> Existing image references</label></div><small id="clipImageCost"></small><button class="primary" id="clipImageGenerate">Generate replacement</button><small>Review result before replacing this clip. Original stays in Media.</small><button class="outline" id="clipImageJobs">Results / jobs</button></div>`;
+  panel.innerHTML=`<div class="stack"><small>${esc(asset.name)} · ${clip.duration.toFixed(2)} s</small><label>Image model<select id="clipImageModel">${Object.entries(storyModels).filter(([m])=>!storyVideo(m)).map(([m,n])=>`<option value="${m}">${esc(n)}</option>`).join('')}</select></label><label>Prompt<textarea id="clipImagePrompt" rows="7" maxlength="2500" placeholder="Describe the replacement image">${esc(lyric)}</textarea></label><label>Quality<select id="clipImageQuality"><option value="preview">Preview / low</option><option value="hd" selected>HD / medium</option></select></label><div id="clipImageRefs"><label>Visual references</label><label><input type="checkbox" id="clipSelfRef" checked> Selected image</label><div id="clipOtherRefs">${Object.entries(A).filter(([i,a])=>a.kind==='image'&&i!==clip.id).map(([i,a])=>`<label style="display:flex;align-items:center;gap:8px"><input type="checkbox" data-image-ref="${esc(i)}" ${S.refs.includes(i)?'checked':''}><img src="${file(i,true)}" style="width:48px;height:36px;object-fit:cover">${esc(a.name)}</label>`).join('')}</div></div><small id="clipImageCost"></small><button class="primary" id="clipImageGenerate">Generate replacement</button><small>Review result before replacing this clip. Original stays in Media.</small><button class="outline" id="clipImageJobs">Results / jobs</button></div>`;
   const model=$('#clipImageModel'), quality=$('#clipImageQuality'), button=$('#clipImageGenerate');
   const preferred=S.storyboard?.model||'meta';if([...model.options].some(o=>o.value===preferred))model.value=preferred;
-  const update=()=>{$('#clipImageRefs').hidden=model.value!=='meta';const price=storyPrice({model:model.value,quality:quality.value},[{}]);$('#clipImageCost').textContent=price===null?'Variable OpenAI charges':money(price)+' per image';};model.onchange=quality.onchange=update;update();
+  const update=()=>{$('#clipImageRefs').hidden=!['meta','grok-imagine-image-2.0'].includes(model.value);const price=storyPrice({model:model.value,quality:quality.value},[{}]);$('#clipImageCost').textContent=price===null?'Variable OpenAI charges':money(price)+' per image';};model.onchange=quality.onchange=update;update();
   $('#clipImageJobs').onclick=()=>jobPanel();
-  button.onclick=()=>{if(activeJob())return tell('Wait for the current job.');const prompt=$('#clipImagePrompt').value.trim();if(!prompt)return tell('Enter a prompt.');const refs=model.value==='meta'?[...new Set([...($('#clipSelfRef').checked?[clip.id]:[]),...($('#clipOtherRefs').checked?S.refs.filter(i=>A[i]?.kind==='image'):[])])]:[];if(refs.length>10)return tell('Use up to ten image references.');const cents=storyPrice({model:model.value,quality:quality.value},[{}]);if(cents!==null&&!confirm('Generate one replacement image for '+money(cents)+'?'))return;delete button.dataset.requestId;storyboardQueue('storyboard',button,{clipImage:{index:selected,id:clip.id},project:project.id,imagePrompt:prompt,imageRefs:refs,model:model.value,quality:quality.value,cents});};
+  button.onclick=()=>{if(activeJob())return tell('Wait for the current job.');const prompt=$('#clipImagePrompt').value.trim();if(!prompt)return tell('Enter a prompt.');const refs=['meta','grok-imagine-image-2.0'].includes(model.value)?[...new Set([...($('#clipSelfRef').checked?[clip.id]:[]),...Array.from(document.querySelectorAll('#clipOtherRefs input:checked'),e=>e.dataset.imageRef)])]:[];if(refs.length>(model.value==='grok-imagine-image-2.0'?5:10))return tell('Too many image references for this model.');const cents=storyPrice({model:model.value,quality:quality.value},[{}]);if(cents!==null&&!confirm('Generate one replacement image for '+money(cents)+'?'))return;delete button.dataset.requestId;storyboardQueue('storyboard',button,{clipImage:{index:selected,id:clip.id},project:project.id,imagePrompt:prompt,imageRefs:refs,model:model.value,quality:quality.value,cents});};
 }

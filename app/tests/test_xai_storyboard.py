@@ -22,12 +22,12 @@ class XaiStoryboardTests(unittest.TestCase):
         self.deny.start()
         self.addCleanup(self.deny.stop)
 
-    def draft(self,name,quality="preview"):
+    def draft(self,name,quality="preview",continuity=False,refs=False):
         p=self.c.get(self.url).json
         state=p["state"]
         state["storyboard"]=dict(source=storyboard.music(state,{a["id"]:a for a in p["assets"]}),captions=[
             dict(start=0,end=3,text="Golden skies"),dict(start=18,end=20,text="Blue skies")],
-            group=1,quality=quality,style="Cinematic",model=name,refs=True,continuity=True)
+            group=1,quality=quality,style="Cinematic",model=name,refs=refs,continuity=continuity)
         r=self.c.put(self.url,json=dict(state=state,revision=p["revision"]))
         self.assertEqual(r.status_code,200,r.json)
         return self.c.get(self.url).json["state"]["storyboard"]
@@ -42,11 +42,12 @@ class XaiStoryboardTests(unittest.TestCase):
         return worker.Worker(self.store).step()
 
     def test_model_prices_and_encrypted_key(self):
-        d=self.draft(xai.VIDEO)
+        d=self.draft(xai.VIDEO,refs=True,continuity=True)
         plan=storyboard.plan(d)
         self.assertEqual([p["seconds"] for p in plan],[15,3,14])
         self.assertEqual(storyboard.batch_price(d,plan),32*8)
         self.assertFalse(d["refs"])
+        self.assertFalse(d["continuity"])
         self.assertEqual(self.queue(256).status_code,400)
         key="mock-xai-private-key"
         self.assertEqual(self.c.put("/api/xai-key",json={"token":key}).status_code,200)
@@ -99,14 +100,38 @@ class XaiStoryboardTests(unittest.TestCase):
         self.assertTrue(all(assets[i]["kind"]=="video" for i in result["result"]["images"]))
 
     def test_xai_image_results(self):
-        self.draft(xai.IMAGE,"hd")
+        self._image_results(False)
+
+    def test_xai_image_continuity_results(self):
+        self._image_results(True)
+
+    def test_xai_image_reference_results(self):
+        self._image_results(False, refs=True)
+
+    def test_xai_image_reference_and_continuity_results(self):
+        self._image_results(True, refs=True)
+
+    def _image_results(self, continuity, refs=False):
+        draft = self.draft(xai.IMAGE,"hd",continuity=continuity,refs=refs)
+        self.assertEqual(draft["refs"], refs)
+        self.assertEqual(draft["continuity"], continuity)
+        project = self.c.get(self.url).json
+        assets = {a["id"]:a for a in project["assets"]}
+        # Demo project intentionally contains two references even for text-only jobs.
+        self.assertEqual(len(project["state"]["refs"]), 2)
+        with self.store.db() as db:
+            private_assets = model.mapping(db,self.pid)
+        expected = tuple((self.store.files / private_assets[i]["file"]).read_bytes()
+                         for i in project["state"]["refs"] if assets[i]["kind"] == "image") if refs else ()
+        submissions = []
         self.c.put("/api/xai-key",json={"token":"mock-xai-private-key"})
         jid=self.queue(16).json["id"]
         class Fake:
             def __init__(self,token): pass
             def prepare(self,m,prefer=None): return xai.API
-            def submit(self,m,q,r,p,d,standard=False):
+            def submit(self,m,q,r,p,d,standard=False,references=()):
                 assert m==xai.IMAGE and q=="hd" and d is None and standard
+                submissions.append(tuple(path.read_bytes() for path in references))
                 return {"url":"https://imgen.x.ai/image.jpg"}
             def poll(self,m,remote):
                 return {"status":"done","data":[{"url":"https://imgen.x.ai/image.jpg"}]}
@@ -117,6 +142,26 @@ class XaiStoryboardTests(unittest.TestCase):
         data=self.c.get(self.url+"/jobs/"+jid+"/storyboard").json
         self.assertEqual(data["status"],"completed",data)
         self.assertEqual(len(data["result"]["images"]),2)
+        with self.store.db() as db:
+            generated = model.mapping(db,self.pid)[data["result"]["images"][0]]
+        previous = (self.store.files / generated["file"]).read_bytes()
+        self.assertEqual(submissions[0], expected)
+        self.assertEqual(submissions[1], expected + ((previous,) if continuity else ()))
+
+    def test_reference_edit_payload(self):
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "source.jpg"
+            path.write_bytes(b"reference")
+            client = xai.Client("test")
+            with patch.object(client, "request", return_value={"data":[{"url":"https://media.x.ai/result.jpg"}]}) as request:
+                for refs in ([path], [path, path]):
+                    client.submit(xai.IMAGE, "hd", "9:16", "edit", references=refs)
+                    self.assertEqual(request.call_args.args, ("POST", "/images/edits"))
+                    body = request.call_args.kwargs["json"]
+                    images = [body["image"]] if len(refs)==1 else body["images"]
+                    self.assertEqual(len(images), len(refs))
+                    self.assertEqual(images[0]["url"], "data:image/jpeg;base64,cmVmZXJlbmNl")
 
     def test_image_api_and_video_payload(self):
         self.deny.stop()
