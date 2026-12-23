@@ -1,5 +1,12 @@
 # Release history
 
+## v0.2.69
+- Expand Caption appearance into a compact animated typography editor with an automatically looping sample, draggable video position and four display modes: full caption, one word at a time, karaoke current-word highlighting and progressive word reveal. Word timings are estimated within saved caption intervals.
+- Add separate active-word colour, six entrance choices (none, fade, pop, rise, slide, spin), entrance duration, adjustable text size and position, as well as existing typography, outlines and background.
+- Add volume-based text pulse, smoothly seeded random position, rotation and scale, plus Still, Pulse, Kinetic and Wild motion shortcuts. Preview and export use the same smoothed per-source normalized waveform envelope through timeline trims and speed changes; no extra audio decode, API or dependencies.
+- Burn animated captions locally with FFmpeg/libass at absolute 24fps timeline positions, including across cuts, selected-range exports and continuous composition. Datamosh now composites captions after predictive-frame effects. Preserve existing caption defaults, editable events and plain SRT export.
+- Add browser-math parity, validation, range continuity and actual video pixel regressions for karaoke colour changes, placement and louder-audio scaling.
+
 ## v0.2.68
 - Add three whole-range continuous audiovisual compositions: Liquid Continuum (smooth evolving fluid transport and feedback), Time Loom (interpolated temporal folds) and Contour Imprint (source-coloured luminous contours and residual image trails). The native renderer maintains temporal state through cuts, uses spatially evolving reveals to introduce new imagery seamlessly and animates even a single still, without full-frame pulsation or camera shake.
 - Expose independent memory, speed, source fidelity, audio response, intensity and seed controls; defaults to Full HD class, with 720p for test renders. Audio energy is measured from the actual mixed soundtrack; there are no API calls or new runtime dependencies.

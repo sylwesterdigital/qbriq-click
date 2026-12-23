@@ -471,7 +471,7 @@ class Store:
         estimate = math.ceil(seconds * per_second) + 16 * 1024**2
         # Whole-cut compositing keeps normalized source parts plus a separate video-only output.
         from creative import continuous
-        scratch = (3 if continuous(style) else 2) * estimate + math.ceil(seconds * 4 * 192000) + 64 * 1024**2
+        scratch = (3 if continuous(style) or (style.get("preset") == "datamosh" and state.get("captionStyle", {}).get("burnIn")) else 2) * estimate + math.ceil(seconds * 4 * 192000) + 64 * 1024**2
         try:
             self.require_space(db, owner, estimate)
             self.require_disk(scratch)

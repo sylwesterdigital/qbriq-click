@@ -432,10 +432,11 @@ def reverse_video(path, start, duration, sound, dest):
 
 def render(state, assets, folder, dest, progress, window=None, burn_captions=False, creative_style=None, phase=None):
     """Render a full cut or a frame-aligned timeline range, with its matching soundtrack."""
-    from caption_overlay import current_rows, normalize_style, write_ass
+    from caption_overlay import current_rows, normalize_style, write_ass, volume_sampler
     import creative
     finish_style = creative.normalize(creative_style) if creative_style else None
     continuous = creative.continuous(finish_style)
+    mosh = bool(finish_style and finish_style["preset"] == "datamosh")
     visual = creative.visual(finish_style) and not continuous
     audio_fx = creative.audio_filters(finish_style)
     native = creative.native_scan(finish_style)
@@ -451,6 +452,9 @@ def render(state, assets, folder, dest, progress, window=None, burn_captions=Fal
     if rows and b" ass " not in run(["ffmpeg", "-hide_banner", "-filters"], 20):
         raise MediaError("Caption export requires FFmpeg with libass subtitle support. Clean MP4 export is still available.")
     score = soundtrack(state, assets)
+    caption_volume = volume_sampler(score, assets) if rows else None
+    if rows and phase:
+        phase("Preparing caption timing and typography")
     elapsed = cursor = frames = 0
     start = window["start"] if window else 0
     end = start + window["frames"] if window else round(sum(c["duration"] for c in state["shots"]) * 24)
@@ -502,7 +506,7 @@ def render(state, assets, folder, dest, progress, window=None, burn_captions=Fal
             # A separate trusted file per shot keeps captions synchronized through
             # picture cuts. Use a fixed relative path with subprocess cwd, never
             # interpolate a user path or text into the FFmpeg filter graph.
-            ass = bool(not continuous and rows and write_ass(tmp / "captions.ass", rows, style, *dimensions, left, right))
+            ass = bool(not continuous and not mosh and rows and write_ass(tmp / "captions.ass", rows, style, *dimensions, left, right, caption_volume))
             if visual:
                 if phase:
                     phase(f"Creative render · shot {i+1}/{len(state['shots'])} · {count/24:.1f} s")
@@ -568,16 +572,22 @@ def render(state, assets, folder, dest, progress, window=None, burn_captions=Fal
                 break
         index = tmp / "parts.txt"
         index.write_text("".join(f"file '{name}'\nduration {count / 24:.9f}\n" for name, count in parts))
-        mosh = bool(finish_style and finish_style["preset"] == "datamosh")
         if mosh:
             import datamosh
             if phase: phase("DATAMOSH · transferring predictive motion across cuts")
             mosh_video = datamosh.render(index, tmp, [count for _, count in parts], finish_style)
+            if rows and write_ass(tmp / "mosh-captions.ass", rows, style, *dimensions, start, end, caption_volume):
+                if phase: phase("Compositing captions over DATAMOSH")
+                caption_video = tmp / "mosh-captioned.mp4"
+                ff("-i",mosh_video,"-map","0:v:0","-an","-vf","ass=filename=mosh-captions.ass",
+                   *CODEC,"-crf","16","-frames:v",frames,caption_video,cwd=tmp,
+                   timeout=max(240,min(3600,frames/24*12)))
+                mosh_video = caption_video
         if not music.exists():
             write_audio(score or state["shots"], assets, folder, music, start / 24, frames / 24)
         if continuous:
             import continuum
-            final_ass = bool(rows and write_ass(tmp / "continuum.ass", rows, style, *dimensions, start, end))
+            final_ass = bool(rows and write_ass(tmp / "continuum.ass", rows, style, *dimensions, start, end, caption_volume))
             continuous_video = continuum.render(index, music, tmp, dimensions, frames, finish_style, phase, final_ass, [count for _, count in parts])
         if phase:
             phase("Muxing video and soundtrack")

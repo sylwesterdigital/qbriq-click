@@ -56,9 +56,16 @@ REDLINE and actual temporal slit-scans require a local C++17 compiler (macOS: Co
 
 ### Caption overlay
 
-Saved timed captions appear at the bottom of the video, following playback and scrubbing. Use **CC** in the preview toolbar to show or hide the overlay. The adjacent gear opens **Caption appearance**. Choose the font family (sans, serif or monospace), bold, italic, text size and colour, outline width and colour, and background colour and opacity. Apply to save the appearance with the project; Undo, History and project duplication preserve these settings. The size scales with the frame, including portrait and fullscreen preview.
+Saved timed captions follow playback and scrubbing. Use **CC** in the preview toolbar to show or hide the overlay. The adjacent gear opens **Caption appearance**, with a looping sample and draggable caption anchor.
 
-For an MP4, use **Burn in timed captions** in the Export dialog. This is independent of the preview toggle; the style dialog can set the default. FFmpeg uses its existing libass filter to burn subtitles into the picture. Clean exports and Muse timeline video references remain subtitle-free unless the captions were already part of a source clip. A build of FFmpeg without libass can still create clean exports. Actual fonts and wrapping may vary slightly between the browser and FFmpeg on the rendering host. If the soundtrack is edited, review the caption timing in Storyboard before displaying or exporting the captions.
+- **Display:** Full caption, One word at a time, Highlight current word (karaoke), or Reveal word by word. Set text and current-word colours independently.
+- **Entrance:** None, Fade in, Pop/overshoot, Rise, Slide in or Spin in, with adjustable duration. Single-word and progressive display animate on word changes; full-caption and karaoke entrance effects start at the caption boundary.
+- **Position and sound motion:** horizontal/vertical position or drag on the sample; volume pulse, random position, rotation and scale; Still, Pulse, Kinetic and Wild shortcuts or individual controls. A deterministic seed changes the trajectory. The actual stored, per-source normalized peak waveform is interpolated through the edited audio track including slips and speed changes at 24 fps. It is relative peak volume (not beat detection or a new transcript). Preview and export share the calculation.
+- **Typography:** font family, bold, italic, text size, colour, outline and background settings. Word timings are distributed evenly across each saved caption (not forced alignment); precise karaoke can be authored by splitting caption events manually.
+
+Apply to save the appearance with the project; Undo, History and project duplication preserve these settings. The size scales with the frame, including portrait and fullscreen preview. Standard SRT export remains plain timed text; animation is burned into video only when selected.
+
+For an MP4, use **Burn in timed captions** in the Export dialog. This is independent of the preview toggle; the style dialog can set the default. FFmpeg uses its existing libass filter to burn subtitles into the picture after creative effects, even in continuous composition and Datamosh. Motion and word selection use absolute timeline frames so a cut or IN marker does not restart an existing caption. Clean exports and Muse timeline video references remain subtitle-free unless the captions were already part of a source clip. A build of FFmpeg without libass can still create clean exports. Actual fonts and wrapping may vary slightly between the browser and FFmpeg on the rendering host. If the soundtrack is edited, review the caption timing in Storyboard before displaying or exporting the captions.
 
 ### Lyrics storyboard from a soundtrack
 

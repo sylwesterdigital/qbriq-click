@@ -6,7 +6,6 @@ from pathlib import Path
 import caption_overlay as cc
 import media
 import model
-import studio
 import worker
 
 
@@ -28,6 +27,7 @@ class CaptionOverlayTests(unittest.TestCase):
             self.assertFalse(cc.write_ass(p, rows, cc.DEFAULTS, 1280, 720, 72, 96))
 
     def test_export_snapshot_and_stale_caption_guard(self):
+        import studio
         with tempfile.TemporaryDirectory() as tmp:
             app = studio.create_app(tmp, False)
             c = app.test_client()

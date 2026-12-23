@@ -491,6 +491,10 @@ function layout() {
   // Keep captions in the visible portion of the image in Fill mode.
   $('#frame').style.setProperty('--cc-visible-bottom', ((w / r - visibleHeight) / 2 + visibleHeight * .06) + 'px');
   $('#frame').style.setProperty('--cc-visible-width', Math.min(w, box.clientWidth) * .89 + 'px');
+  $('#frame').style.setProperty('--cc-view-left', (w-Math.min(w,box.clientWidth))/2+'px');
+  $('#frame').style.setProperty('--cc-view-top', (w/r-visibleHeight)/2+'px');
+  $('#frame').style.setProperty('--cc-view-width', Math.min(w,box.clientWidth)+'px');
+  $('#frame').style.setProperty('--cc-view-height', visibleHeight+'px');
 }
 new ResizeObserver(() => {
   if (S) {
