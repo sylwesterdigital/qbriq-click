@@ -4,7 +4,7 @@
   "sha256": {
     "app/.gitignore": "fe90ee7a70efaea24acfe5d9ff1bf32d0176a1dce9ae4fe8249443e45b3e2f55",
     "app/ABOUT.md": "47fc1bcb42fe60fb6199aa75069a90cb362e632e796655bf60cf42b4ef4b2532",
-    "app/CHANGELOG.md": "07a64532dfb3ec55d371888f7dfdfb43546d122f80c6809d841bbe066e6b239d",
+    "app/CHANGELOG.md": "b3ec7c582c4547a03ccb6388ba6a7be377f3126231d176dc6cf047802576eeb0",
     "app/README.md": "026699398f308160f036b00e2de34958f2a30e7404349ce1e7e8fd1c813b94d3",
     "app/artwork.py": "e3abea836b8736a8cd3e737f1884030034ec765564b73cb3a05544cfa8e31eb5",
     "app/caption_overlay.py": "2a5898d7fbb64839612c323b18f384310cefb502b062d737cd3eddd2ae20f492",
@@ -87,8 +87,8 @@
     "app/static/index.html": "8810d99efef99a2b999f6ef0a6201c5e78aa64e69981f3e7c712a6b7f7022433",
     "app/static/mark.svg": "da49551824ccc6ed02baeab040d4f89a91a950b18a4b2756966ef8e47fd5dec7",
     "app/static/storyboard.js": "ba5909b46637bc4f6653968251f911876e98518ecd715b00e666b0430df3deaf",
-    "app/static/studio.js": "1217e55eb4c6e03525030f68c7453f05daad2d8d4ce37c205d7b9b4e11058c18",
-    "app/static/style.css": "effa5669d407773df62c4bcc865d186d20ae208b02db6726ce495892a24a4470",
+    "app/static/studio.js": "c75fcfba6c66e7c0cc040f1dd1528b3704e0e860a90c676c3a29c88ab59e7756",
+    "app/static/style.css": "2087de0df6407c5421051b5ba3613d598377b8157d9fe98d4f1dbdadce469b06",
     "app/static/three.core.js": "613e370f76638fdef83926642bf256dc9615684922de1ce1f63a8583e5d78578",
     "app/static/three.module.js": "104f56145899722094556490d787aae0617cc2fc3382f31df02d724ea1aee341",
     "app/static/timeline.js": "6a059bc413fc043efbf187efe0d2b0228a18176bf2c7da79274fd3193f7afcfb",
@@ -101,7 +101,7 @@
     "app/tests/browser_clone.py": "386dacd27907d6ff8b88dcc90c79282fecd84c68c846e719a8434baa20f920c0",
     "app/tests/browser_creative.py": "81f27935ba747610ce355909e57da6bc32d2fccc7b2ae8ddba5bdcf431caab74",
     "app/tests/browser_media_grid.py": "60bb3287750d187ceaa8668d4277723d31865e8802fb429a08eef7dffa631299",
-    "app/tests/browser_provider_checks.py": "7ea2b9ec25a9d3604e2e5a0f047faf8d074ffa12fa0c372022b2c414443fff40",
+    "app/tests/browser_provider_checks.py": "a0ca31acb438d233b6a698f83eb07ace38bdda154c34c783ed665bad5e6cc6fb",
     "app/tests/browser_slip.py": "30390168c205e376844732e152dcc40944350fd587c2f3f744a80fd8167ff2d8",
     "app/tests/browser_storyboard.py": "d9dd8077f9ce970564f5b3a15967494ab701427545f19a3e2a9e23e50c886bbc",
     "app/tests/browser_timeline_reference.py": "848f2c3c697251190a5c0febf022cc2570c02efa425d2265d73c469defdd1891",
@@ -121,11 +121,11 @@
     "app/tests/test_timeline_reference.py": "f76d263fd32bdb97c33a6c09b16eaa43c09ae7b11793c825af3e760079d8bcf0",
     "app/tests/test_xai_storyboard.py": "fc8451c77671b551ede869aa0c4bd24fecc56c196bc09b4b53223885c5152fda",
     "app/tools/build_release.py": "432f850967bded2d4c78b904003926908c5b2294c720793789981956b46c16d4",
-    "app/version.json": "6f72f5d1f0074d6459e3bf7b3150b158b68a3ec5898437e19b7f5246228893d4",
+    "app/version.json": "64c5eb09fa954b5befb22b1e4f8804be3ad32dfd31f0e48556d15209cb8d1a79",
     "app/worker.py": "c494dde72bc3004a786d6d689872813c2bb525bcec7d43cc314170b5b966ee19",
     "app/xai.py": "889ee370d0bba72898bdc8905acfbff88a90a0cdebce2c2571c774644d96ae3d",
     "watch-updates.sh": "3083c4e3b5899e51ae281c8b1327d957eaae5df11dd20c7d8008fcb91b6cb205"
   },
-  "version": "0.2.54",
+  "version": "0.2.55",
   "watcher": "0.1.9"
 }

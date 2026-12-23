@@ -2387,3 +2387,13 @@ kbd {
 .aboutText p { margin: .6em 0; }
 .aboutBullet { position: relative; padding-left: 1.2em; margin: .45em 0; }
 .aboutBullet::before { content: "•"; position: absolute; left: 0; }
+
+.providerCard { border: var(--border); border-radius: 8px; min-width: 0; padding: 12px; }
+.providerCard > summary { cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.providerCard > summary::before { content: '▸'; }
+.providerCard[open] > summary::before { content: '▾'; }
+.providerCard > summary strong { flex: 1; }
+.providerCard > form { margin-top: 14px; }
+.providerToolbar { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.providerLinks { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.providerLinks button { margin-left: auto; }

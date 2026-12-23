@@ -1,5 +1,10 @@
 # Release history
 
+## v0.2.55
+- Consolidate provider settings into consistent collapsible cards with aligned test/save controls and advanced billing details.
+- Prioritize creative models in diagnostics and update browser regression selectors.
+- No new dependencies.
+
 ## v0.2.54
 - Add OpenAI read-only connection and key validation with model catalog and rate-limit diagnostics.
 - Add optional organization Admin key usage and cost reporting; retain provider billing links and xAI prepaid checks.
