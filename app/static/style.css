@@ -2378,7 +2378,7 @@ kbd {
 
 #storyModelCheckRow[hidden] { display: none; }
 
-#exportRangeControls label{display:block;margin:10px 0} #exportRangeControls input[type=range]{display:block;width:100%} .exportRangeTrack{position:relative;height:12px;background:#555;border-radius:3px;margin:12px 5px} #exportRangeFill{position:absolute;height:100%;background:#999} .exportRangeTrack i{position:absolute;top:-5px;height:22px;width:3px;background:#fff;transform:translateX(-50%)}
+
 
 .aboutText { overflow-wrap: anywhere; font: inherit; line-height: 1.65; }
 .aboutText h2, .aboutText h3, .aboutText h4 { margin: 1.5em 0 .6em; }
@@ -2466,3 +2466,38 @@ kbd {
 .headImageTiming input {width:100%;min-width:0;}
 #headImageRange {margin-top:-4px;font-variant-numeric:tabular-nums;}
 @media(max-width:650px) {.imageAtHeadLink span {display:none;} .imageAtHeadLink {padding:5px;}}
+
+/* Test export markers share the picture, music and caption timeline coordinates.
+   Gold is reserved for the range; the existing green playhead remains independent. */
+#studio { --export-row:0px; }
+#studio.hasExportRange { --export-row:40px; }
+#studio.hasExportRange .trackNames,
+#studio.hasExportRange #sequence {grid-template-rows:33px var(--ruler) var(--shot) var(--sound);}
+#studio.hasExportRange.hasCaptionTrack .trackNames,
+#studio.hasExportRange.hasCaptionTrack #sequence {grid-template-rows:33px var(--ruler) var(--shot) var(--sound) 29px;}
+@media (min-width:801px) {
+  #studio.hasExportRange {grid-template-rows:63px minmax(0,1fr) calc(var(--shot) + var(--sound) + var(--ruler) + var(--bar) + 34px + var(--caption-row) + var(--export-row));}
+}
+@media (min-width:801px) and (max-height:850px) {
+  #studio.hasExportRange {grid-template-rows:55px minmax(0,1fr) calc(198px + var(--caption-row) + var(--export-row));}
+}
+.exportRangeLink {flex-shrink:0; font-size:11px; gap:4px; padding-inline:7px;}
+.exportRangeLink[aria-pressed=true] {color:#f4c77d;border-color:#dca751;background:#dca75118;}
+.exportRangeLink svg {width:14px;}
+#exportRangeLabel {display:grid;align-content:space-around;color:#f4c77d;font:10px ui-monospace,Menlo,monospace;white-space:nowrap;}
+#exportRangeLane {position:relative;z-index:3;min-width:0;background:#292722;border-radius:4px;touch-action:none;}
+#exportRangeOverlay {position:absolute;z-index:2;top:0;bottom:0;pointer-events:none;border-inline:1.5px solid #e5b96b;background:#e6b96b12;}
+.exportMarker {position:absolute;z-index:4;left:clamp(0px,calc(var(--marker) - 18px),calc(100% - 36px));width:36px;height:16px;min-height:0;padding:0;border-radius:3px;background:#e5b96b;color:#211a0e;font:700 10px/16px ui-monospace,Menlo,monospace;touch-action:none;cursor:ew-resize;user-select:none;}
+#exportInNeedle {top:0;}
+#exportOutNeedle {bottom:0;}
+.exportMarker:focus-visible {outline:2px solid white;outline-offset:-2px;}
+#needle {z-index:4;}
+#studio.hasExportRange #needle {top:41px;}
+.exportRangeSummary {display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 0;border-block:var(--border);}
+.exportRangeSummary>div {flex:1;min-width:160px;display:grid;gap:4px;}
+.exportRangeSummary strong {font-size:13px;font-variant-numeric:tabular-nums;}
+.exportRangeSummary button {font-size:11px;}
+@media(max-width:800px) {
+  .exportRangeLink {padding-inline:5px;}
+  .exportRangeLink span {display:none;}
+}

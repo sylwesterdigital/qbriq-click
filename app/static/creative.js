@@ -31,8 +31,8 @@ for(const [key,name] of Object.entries(artNames)){
   finishDescriptions[key]=name+' · native FFmpeg treatment. Intensity adjusts the effect; no added camera movement. Temporal effects reset at shot boundaries.';
 }
 let finishDraft=null;
-function creativeExportUI() {
-  const saved=S.exportStyle||{...finishPresets.clean,preset:'clean',seed:42};
+function creativeExportUI(draft=null) {
+  const saved=draft||S.exportStyle||{...finishPresets.clean,preset:'clean',seed:42};
   // Named presets use their current defaults, even when an older project
   // saved a preset that used to include shake. Preserve explicit custom choices.
   const defaults=finishPresets[saved.preset]||finishPresets.pulse;
@@ -92,6 +92,7 @@ function initCreativeExport() {
     for(const f of finishFlags)$('#fin_'+f).checked=s[f];
     for(const f of ['drift','shake'])$('#fin_'+f).disabled=!!s.pulse;
     for(const f of ['grade','scan','transition','engine'])$('#fin_'+f).value=s[f];
+    refreshExportDialog();
   }
   function read() {
     const s=finishDraft;
@@ -109,6 +110,7 @@ function initCreativeExport() {
       s.scanRate=$('#fin_scanRate').valueAsNumber;
     }
     $('#finishStrengthValue').textContent=s.strength+'%';
+    refreshExportDialog();
   }
   preset.onchange=()=>{
     const next=preset.value,seed=Number.isInteger(finishDraft.seed)?finishDraft.seed:42;
@@ -131,39 +133,132 @@ function readCreativeExport() {
   return structuredClone(style);
 }
 
-// Independent frame-aligned export range; never changes the project timeline.
-function exportRangeUI(){
-  const frames=Math.max(1,Math.round(total()*24));
-  return `<section class="creativeExport"><h3>Export range</h3>
-    <label class="captionCheck"><input type="checkbox" id="testExport">Test export · selected range only</label>
-    <div id="exportRangeControls" hidden>
-      <label>IN <output id="exportInLabel"></output><input aria-label="Export start" id="exportIn" type="range" min="0" max="${frames-1}" value="0" step="1"></label>
-      <label>OUT <output id="exportOutLabel"></output><input aria-label="Export end" id="exportOut" type="range" min="1" max="${frames}" value="${frames}" step="1"></label>
-      <div class="exportRangeTrack"><div id="exportRangeFill"></div><i id="exportInNeedle"></i><i id="exportOutNeedle"></i></div>
-      <p class="small" id="exportRangeLength"></p><p class="small">Effects begin at IN; temporal effects do not include earlier frames.</p>
-    </div></section>`;
+// Export range is editor state, not a clip edit. All positions are integer 24fps frames.
+let exportRangeState={project:null,enabled:false,start:0,end:null,touched:false};
+let exportReviewDraft=null;
+function exportRangeLimit(){return Math.max(0,Math.round(total()*24));}
+function normaliseExportRange(){
+  const id=project?.id,max=exportRangeLimit();
+  if(exportRangeState.project!==id)exportRangeState={project:id,enabled:false,start:0,end:null,touched:false};
+  const r=exportRangeState;
+  if(!max){r.enabled=false;r.start=0;r.end=null;r.touched=false;return r;}
+  if(!r.touched||r.end===null)r.end=max;
+  if(r.start>=max){const length=Math.max(1,r.end-r.start);r.start=Math.max(0,max-length);}
+  r.start=clamp(r.start,0,max-1);
+  r.end=clamp(r.end,r.start+1,max);
+  return r;
 }
-function initExportRange(){
-  const toggle=$('#testExport'), a=$('#exportIn'), b=$('#exportOut');
-  const max=Number(b.max);
-  function update(changed){
-    if(+a.value>=+b.value){if(changed===a)a.value=+b.value-1;else b.value=+a.value+1;}
-    const start=+a.value,end=+b.value;
-    $('#exportInLabel').textContent=(start/24).toFixed(2)+' s';
-    $('#exportOutLabel').textContent=(end/24).toFixed(2)+' s';
-    $('#exportRangeLength').textContent=((end-start)/24).toFixed(2)+' s · '+(end-start)+' frames';
-    $('#exportRangeFill').style.left=(100*start/max)+'%';
-    $('#exportRangeFill').style.width=(100*(end-start)/max)+'%';
-    $('#exportInNeedle').style.left=(100*start/max)+'%';
-    $('#exportOutNeedle').style.left=(100*end/max)+'%';
-    $('#exportRangeControls').hidden=!toggle.checked;
-    $('#submitJob').textContent=toggle.checked?'Test Export MP4':'Export MP4';
-  }
-  a.oninput=()=>update(a);b.oninput=()=>update(b);toggle.onchange=()=>update();update();
+function exportTime(frame){
+  const t=frame/24,minutes=Math.floor(t/60),seconds=t-minutes*60;
+  return String(minutes).padStart(2,'0')+':'+seconds.toFixed(2).padStart(5,'0');
 }
 function readExportRange(){
-  if(!$('#testExport')?.checked)return null;
-  const start=+$('#exportIn').value,end=+$('#exportOut').value;
-  if(!Number.isInteger(start)||!Number.isInteger(end)||start<0||end<=start||end>Math.round(total()*24))throw Error('Choose a valid export range.');
-  return {start,frames:end-start};
+  const r=normaliseExportRange();
+  return r.enabled?{start:r.start,frames:r.end-r.start}:null;
 }
+function syncExportRangeTimeline(){
+  if(!project||!S)return;
+  const r=normaliseExportRange(),max=exportRangeLimit(),on=r.enabled&&max>0;
+  $('#studio').classList.toggle('hasExportRange',on);
+  const toggle=$('#exportRangeToggle');
+  toggle.disabled=!max;toggle.setAttribute('aria-pressed',String(on));
+  $('#exportRangeLane').hidden=$('#exportRangeOverlay').hidden=$('#exportRangeLabel').hidden=!on;
+  if(!on)return;
+  // span includes soundtrack beyond the final picture; markers are bounded by picture length.
+  const scale=100/(span()*24),overlay=$('#exportRangeOverlay');
+  overlay.style.left=(r.start*scale)+'%';
+  overlay.style.width=((r.end-r.start)*scale)+'%';
+  for(const [which,id,min,maxValue] of [['start','#exportInNeedle',0,r.end-1],['end','#exportOutNeedle',r.start+1,max]]){
+    const h=$(id),frame=r[which],label=which==='start'?'IN':'OUT';
+    h.style.setProperty('--marker',(frame*scale)+'%');
+    h.setAttribute('aria-valuemin',String(min));h.setAttribute('aria-valuemax',String(maxValue));
+    h.setAttribute('aria-valuenow',String(frame));h.setAttribute('aria-valuetext',exportTime(frame));
+    h.title=label+' '+exportTime(frame)+' · drag or use arrow keys';
+  }
+  $('#exportTimelineIn').textContent='IN  '+exportTime(r.start);
+  $('#exportTimelineOut').textContent='OUT '+exportTime(r.end);
+  $('#exportRangeLabel').title=((r.end-r.start)/24).toFixed(2)+' s · '+(r.end-r.start)+' frames';
+}
+function setExportRangeEnabled(enabled){
+  const r=normaliseExportRange();
+  if(!exportRangeLimit())return false;
+  r.enabled=enabled;
+  if(enabled)r.touched=true;
+  syncExportRangeTimeline();
+  refreshExportDialog();
+  return true;
+}
+function setExportMarker(which,frame){
+  const r=normaliseExportRange(),max=exportRangeLimit();
+  if(!max||!Number.isFinite(frame))return;
+  r.enabled=true;r.touched=true;frame=Math.round(frame);
+  if(which==='start')r.start=clamp(frame,0,r.end-1);
+  else r.end=clamp(frame,r.start+1,max);
+  syncExportRangeTimeline();
+  refreshExportDialog();
+}
+function setExportMarkerAtPlayhead(which){setExportMarker(which,pos*24);}
+function installExportMarkers(){
+  // Capture pointer on each handle, with the grip offset so it never jumps when grabbed.
+  for(const [which,id] of [['start','#exportInNeedle'],['end','#exportOutNeedle']]){
+    const h=$(id);let drag=null;
+    h.addEventListener('pointerdown',e=>{
+      if(e.button!==0||e.isPrimary===false||!normaliseExportRange().enabled)return;
+      e.preventDefault();e.stopPropagation();
+      stop();
+      const rect=$('#sequence').getBoundingClientRect();
+      if(rect.width<=0)return;
+      const r=normaliseExportRange(),x=rect.left+r[which]/(span()*24)*rect.width;
+      drag={id:e.pointerId,offset:e.clientX-x,project:project.id};
+      h.setPointerCapture(e.pointerId);
+      h.focus({preventScroll:true});
+    });
+    h.addEventListener('pointermove',e=>{
+      if(!drag||e.pointerId!==drag.id||project?.id!==drag.project)return;
+      const rect=$('#sequence').getBoundingClientRect();
+      if(rect.width>0)setExportMarker(which,(e.clientX-drag.offset-rect.left)/rect.width*span()*24);
+    });
+    for(const event of ['pointerup','pointercancel','lostpointercapture'])h.addEventListener(event,e=>{
+      if(drag&&e.pointerId===drag.id){drag=null;if(h.hasPointerCapture(e.pointerId))h.releasePointerCapture(e.pointerId);}
+    });
+    h.addEventListener('keydown',e=>{
+      const r=normaliseExportRange(),step=e.shiftKey?24:1;
+      if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;
+      e.preventDefault();e.stopPropagation();
+      if(e.key==='Home')setExportMarker(which,which==='start'?0:r.start+1);
+      else if(e.key==='End')setExportMarker(which,which==='start'?r.end-1:exportRangeLimit());
+      else setExportMarker(which,r[which]+(e.key==='ArrowRight'?step:-step));
+    });
+  }
+}
+function exportRangeUI(){
+  return `<div class="exportRangeSummary"><div><strong id="exportRangeSummary"></strong><small id="exportRangeLength"></small></div>
+    <button class="outline compact" id="editExportRange" data-act="adjustExportRange">Set IN / OUT on timeline</button>
+    <button class="subtle compact" id="fullExportRange" data-act="fullExportRange" hidden>Use full timeline</button></div>`;
+}
+function refreshExportDialog(){
+  const summary=$('#exportRangeSummary');
+  if(!summary||!project||!S)return;
+  const r=readExportRange(),frames=r?.frames??exportRangeLimit();
+  summary.textContent=r?'IN '+exportTime(r.start)+' · OUT '+exportTime(r.start+r.frames):'Full picture timeline';
+  $('#exportRangeLength').textContent=(frames/24).toFixed(2)+' s · '+frames+' frames'+(r?' · Effects start at IN':'');
+  $('#editExportRange').textContent=r?'Adjust on timeline':'Set IN / OUT on timeline';
+  $('#fullExportRange').hidden=!r;
+  $('#submitJob').textContent=r?'Test Export MP4':'Export MP4';
+  if($('#exportSummaryFormat'))$('#exportSummaryFormat').textContent=(frames/24).toFixed(2)+' s · '+S.ratio+' · '+(finishDraft?.resolution||'720p')+' · 24 fps';
+}
+function adjustExportRange(){
+  // Preserve unsent rendering controls while the modal is closed for timeline editing.
+  exportReviewDraft={project:project.id,style:structuredClone(finishDraft),burn:!!$('#exportCaptions')?.checked};
+  hide();
+  setExportRangeEnabled(true);
+  if(window.innerWidth<=800)$('#timeline').scrollIntoView({block:'nearest'});
+}
+Object.assign(handlers,{
+  toggleExportRange:()=>{const on=normaliseExportRange().enabled;setExportRangeEnabled(!on);},
+  exportIn:()=>setExportMarkerAtPlayhead('start'),
+  exportOut:()=>setExportMarkerAtPlayhead('end'),
+  adjustExportRange,
+  fullExportRange:()=>setExportRangeEnabled(false),
+});
+installExportMarkers();

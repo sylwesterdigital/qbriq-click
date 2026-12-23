@@ -28,6 +28,8 @@ The thumbnail grid keeps its aspect ratio and column sizing even with large stor
 
 ### Creative MP4 exports
 
+For a short test export, enable **IN / OUT** in the timeline toolbar. Drag the two gold needles against the picture, waveform and captions, or position the green playhead and press **I** or **O**. Focus either marker and use arrow keys for one frame (Shift for one second). The marks follow timeline zoom and scrolling and cannot extend beyond the last picture. Choose **Export** to render the selected interval; **Adjust on timeline** returns to the editor without discarding unsent treatment and caption settings. Disable IN / OUT or choose **Use full timeline** for a full export. The range is an editor-only selection; it does not trim clips or change the saved project. Temporal effects start at IN.
+
 Choose **Export** and an **Export treatment**. Clean is the original exporter. Five creative presets add progressively stronger motion and finishing:
 
 - **Cinematic Drift** – slow centred zoom and soft crossfades.

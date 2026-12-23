@@ -466,6 +466,7 @@ function timeline() {
     $('#wave').append(range);
   }
   captionTrack(len);
+  syncExportRangeTimeline();
   $('#runtime').textContent = timecode(playingLength());
   moveNeedle();
 }
@@ -1367,20 +1368,22 @@ function review(kind) {
     ({ tag, a, guide }) => esc(tag + ' · ' + a.name) + (guide ? ' from ' + timecode(S.cue) : ''),
   );
   if (S.mode === 'continue' && S.previous) names.unshift('Previous video · ' + esc(A[S.previous].name));
+  const draft=!gen&&exportReviewDraft?.project===project.id?exportReviewDraft:null;
+  if(!gen)exportReviewDraft=null;
   show(
     gen ? 'Send to Muse Video 2' : 'Export music video',
-    `<h3>${gen ? S.duration + ' seconds' : timecode(total())} · ${S.ratio} · 720p · 24 fps</h3>
+    `<h3 ${gen?'':'id="exportSummaryFormat"'}>${gen ? S.duration + ' seconds' : timecode(total())} · ${S.ratio} · 720p · 24 fps</h3>
  ${
    gen
      ? `<div class="note">${esc(S.prompt)}</div>${names.length ? `<p>${names.join('<br>')}</p>` : ''}
  ${S.timelineRef ? '<p>Studio will render the selected timeline range with audio automatically, using the saved edit at submission. No separate export is needed.</p>' : ''}
  <p>Meta receives the prompt and selected references. Estimated cost is ${money(cents())} at $0.08 per second of input and output video. Credit coverage depends on your Meta account.</p>`
      : `<p>${S.shots.length} shots · ${S.song ? S.music.length + ' music clip' + (S.music.length === 1 ? '' : 's') + ' · ' + timecode(track()) + '. This replaces clip audio.' : 'Original clip audio.'} The export ends with the final shot. ${S.song && track() < total() ? 'Silence fills the remaining time.' : ''}</p>
- <p>FFmpeg will create a local H.264 MP4 with AAC audio. No Meta charges.</p>${exportRangeUI()}${creativeExportUI()}${captionExportOption()}`
+ <p>FFmpeg will create a local H.264 MP4 with AAC audio. No Meta charges.</p>${exportRangeUI()}${creativeExportUI(draft?.style)}${captionExportOption()}`
  }
  <div class="actions">${action('close', 'Cancel', '', 'subtle')}<button id="submitJob" class="primary" data-id="${uid()}" data-act="${gen ? 'send' : 'render'}">${gen ? 'Generate · ' + money(cents()) : 'Export MP4'}</button></div>`,
   );
-  if (!gen) { initCreativeExport(); initExportRange(); }
+  if (!gen) { initCreativeExport(); if(draft&&$('#exportCaptions'))$('#exportCaptions').checked=draft.burn; refreshExportDialog(); }
 }
 
 function applyZoom(n) {

@@ -249,6 +249,7 @@
           >
             <i data-i="CircleHelp"></i><span>Shortcuts</span>
           </button>
+          <button class="outline compact exportRangeLink" data-act="toggleExportRange" id="exportRangeToggle" aria-pressed="false" title="Test export range · I sets IN, O sets OUT"><i data-i="Crop"></i><span>IN / OUT</span></button>
           <div class="spacer"></div>
           <span id="localEdit" role="status" hidden></span
           ><button id="jobLink" hidden data-act="jobs"></button
@@ -265,6 +266,7 @@
         </div>
         <div id="tracks">
           <div class="trackNames">
+            <div id="exportRangeLabel" hidden><span id="exportTimelineIn"></span><span id="exportTimelineOut"></span></div>
             <div></div>
             <button data-act="addShot" title="Add a shot">
               <i data-i="Film"></i>Video<i data-i="Plus"></i></button
@@ -277,6 +279,11 @@
           </div>
           <div id="scroll">
             <div id="sequence">
+              <div id="exportRangeLane" hidden aria-label="Test export range">
+                <button type="button" class="exportMarker" id="exportInNeedle" role="slider" aria-label="Export IN" aria-orientation="horizontal" title="Drag export IN">IN</button>
+                <button type="button" class="exportMarker" id="exportOutNeedle" role="slider" aria-label="Export OUT" aria-orientation="horizontal" title="Drag export OUT">OUT</button>
+              </div>
+              <div id="exportRangeOverlay" aria-hidden="true" hidden></div>
               <div id="ruler"></div>
               <div id="clips"></div>
               <div id="wave"></div>

@@ -1,5 +1,11 @@
 # Release history
 
+## v0.2.66
+- Move test export IN/OUT from the export modal onto the main timeline. Gold draggable needles and a shaded range span the picture, music and caption tracks, follow zoom and scroll, and stay independent of the green playhead.
+- Toggle IN / OUT in the timeline toolbar; I and O mark the current playhead, and focused markers support frame-accurate arrow keys (Shift for one second). Ranges cannot cross or extend beyond the last picture.
+- The export dialog displays a read-only range summary and an Adjust on timeline action; unsent creative treatment and caption choices survive range adjustment. Full timeline export remains available, and the summary reports the selected resolution and duration.
+- Add an offline UI and job-payload regression covering drag, zoom and scroll coordinates, frame precision, switching projects and trimming the cut. No new runtime dependencies.
+
 ## v0.2.65
 - Empty picture intervals, including black timeline spacers, automatically open new-image generation at the playhead instead of the last-selected clip. The empty preview has explicit Generate image here and Add existing shot actions.
 - Single-image generation and variations automatically apply to the saved timeline interval and display the new image in the main preview. Undo restores the previous cut; if the picture track changed or the editor is busy, the result remains in Media and Results. No storyboard results popup for successful direct-image jobs.

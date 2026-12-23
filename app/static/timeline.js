@@ -751,6 +751,7 @@ function shortcuts() {
     ['Freeze video at playhead', 'F'],
     ['Play / pause', 'Space'],
     ['Step one frame', '← / →'],
+    ['Set export IN / OUT at playhead', 'I / O'],
     ['Step one second', 'Shift ← / →'],
     ['Undo / redo', modLabel + ' Z / ' + modLabel + ' Shift Z'],
     ['Save now', modLabel + ' S'],
@@ -851,6 +852,8 @@ document.addEventListener('keydown', (e) => {
   else if (!e.shiftKey && key === 's') act = 'split';
   else if (key === 'f') act = e.shiftKey ? 'frameRef' : 'freeze';
   else if (!e.shiftKey && key === 'r') act = 'reverse';
+  else if (!e.shiftKey && key === 'i') act = 'exportIn';
+  else if (!e.shiftKey && key === 'o') act = 'exportOut';
   else if (key === 'arrowright' || key === 'arrowleft') {
     e.preventDefault();
     stop();
