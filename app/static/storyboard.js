@@ -126,7 +126,8 @@ async function storyboardQueue(kind, button, extra={}) {
   if (button.disabled || activeJob()) return tell('Wait for the current job to finish.');
   const useOpenai=kind==='storyboard'&&storyOpenai(extra.model||S.storyboard?.model);
   const useXai=kind==='storyboard'&&!useOpenai&&(extra.model||S.storyboard?.model||'meta')!=='meta';
-  if(useOpenai){if(!me.hasOpenaiKey)return tell('Add your OpenAI API key in Workspace settings first.');if(!confirm('OpenAI charges variable image and prompt tokens. Check your API credits before continuing. Generate the selected scenes?'))return;extra.confirmOpenai=true;}
+  // Generation and resume buttons display the price or variable API billing before the user clicks.
+  if(useOpenai){if(!me.hasOpenaiKey)return tell('Add your OpenAI API key in Workspace settings first.');extra.confirmOpenai=true;}
   if (!useOpenai && (useXai ? !me.hasXaiKey : !me.hasKey)) return tell('Add your '+(useXai?'xAI':'Meta')+' API key in Workspace settings first.');
   const pid = project.id;
   button.disabled = true;
@@ -141,13 +142,14 @@ async function storyboardQueue(kind, button, extra={}) {
     });
     if (project.id !== pid) return;
     pending.add(r.id); hide(); await poll();
-    tell(kind === 'storyboard' ? 'Storyboard queued. Results are saved individually.' :
+    tell(kind === 'storyboard' ? (extra.clipImage||extra.playheadImage?'Image queued. It will appear in the timeline when ready.':'Storyboard queued. Results are saved individually.') :
       kind === 'caption' ? 'Transcribing the edited soundtrack…' : 'Correcting the captions…');
   } catch(e) {
     report(e);
   } finally {
     button.innerHTML=old;
     button.disabled=false;
+    if(extra.clipImage||extra.playheadImage)updateImageDirectorJob();
   }
 }
 async function storyboardPanel(jobId=null, captionsOnly=false) {
@@ -368,6 +370,30 @@ async function getTimelineGap(pid) {
   mediaBin();refreshStorage();
   return item.id;
 }
+// Apply one image atomically as an undoable timeline edit, without touching the soundtrack.
+// A changed picture track is never overwritten by a late provider result.
+async function placeDirectImage(job){
+  const scene=job.plan?.[0], images=job.result?.images||[];
+  const target=scene?.clipImage, head=scene?.playheadImage;
+  if(!target&&!head)return false;
+  if(job.status!=='completed'||images.length!==1||A[images[0]]?.kind!=='image')return false;
+  const matches=()=>head?playheadTargetMatches(head):imageTargetMatches(target);
+  if(!matches())return false;
+  const pid=project.id;
+  const gap=head&&head.placement.some(c=>c.slot==='gap')?await getTimelineGap(pid):null;
+  if(project.id!==pid||!matches())return false;
+  const next=head?head.placement.map(({slot,...clip})=>slot?{...clip,id:slot==='gap'?gap:images[0]}:clip):
+    S.shots.map((clip,i)=>i===target.index?{...clip,id:images[0],start:0}:clip);
+  if(!next.every(c=>A[c.id]))return false;
+  if(modal.open&&body.dataset.jobs)hide();
+  stop();imageDirectorMode='selection';imageDirectorKey='';
+  edit(head?'Placed image at playhead':'Replaced timeline image',()=>{
+    S.shots=next;lane='video';selected=(head||target).index;
+    pos=scene.start;multiClips.clear();selectionAnchor=-1;
+  });
+  tell('Image placed at '+timecode(pos)+' · Undo to restore.');
+  return true;
+}
 function storyboardResults(job) {
   const images=job.result.images||[], plan=job.plan||[], complete=images.length===plan.length && plan.length>0;
   const running=activeJob();
@@ -393,32 +419,14 @@ function storyboardResults(job) {
   if (apply) apply.onclick=async()=>{
     if(!direct&&!storyboardSourceMatches(job.source))return tell('The soundtrack changed.');
     if(!images.every(id=>A[id]?.kind===kind))return tell('Reload this project to see the generated media.');
-    if(playheadTarget){
-      if(!playheadTargetMatches(playheadTarget))return tell('Picture track changed. Generated image remains in Media.');
-      const pid=project.id;
+    if(direct){
       apply.disabled=true;
       try{
-        const gap=playheadTarget.placement.some(c=>c.slot==='gap')?await getTimelineGap(pid):null;
-        if(project.id!==pid||!playheadTargetMatches(playheadTarget))throw Error('Picture track changed; generated image remains in Media.');
-        const next=playheadTarget.placement.map(c=>{
-          const {slot,...clip}=c;
-          return slot?{...clip,id:slot==='gap'?gap:images[0]}:clip;
-        });
-        if(!next.every(c=>A[c.id]))throw Error('Reload this project to see all media.');
-        hide();stop();imageDirectorMode='selection';imageDirectorKey='';
-        edit('Placed image at playhead',()=>{
-          S.shots=next;lane='video';selected=playheadTarget.index;pos=plan[0].start;
-          multiClips.clear();selectionAnchor=-1;
-        });
+        // The manually opened results dialog may be dismissed before applying.
+        hide();
+        if(!await placeDirectImage(job))tell('Picture track changed. Generated image remains in Media.');
       }catch(e){report(e);}finally{apply.disabled=false;}
       return;
-    }
-    if(target){
-      if(!imageTargetMatches(target))return tell('Timeline changed. Generated image remains in Media.');
-      hide();stop();edit('Replaced timeline image',()=>{
-        S.shots[target.index]={...S.shots[target.index],id:images[0],start:0};
-        lane='video';selected=target.index;pos=clipStart();multiClips.clear();selectionAnchor=-1;
-      });return;
     }
     if(single){
       const pid=project.id,snapshot=JSON.stringify(S.shots), ranges=[{start:plan[0].start,end:plan[0].start+plan[0].duration}], chosen=new Map([[0,images[0]]]);
@@ -559,6 +567,27 @@ function artworkPanel(d) {
 
 // Context-sensitive image director. The original generation recipe lives on the immutable media asset.
 let imageDirectorKey='', imageDirectorMode='selection';
+let headSuggestion='', headDefaultDuration=0, headLastStart=-1;
+// Picture intervals are half-open; the soundtrack may extend past the last shot.
+function pictureIndexAtHead(){
+  const ms=Math.round(pos*1000);
+  let end=0;
+  for(let i=0;i<S.shots.length;i++){
+    const clip=S.shots[i];
+    end+=Math.round(clip.duration*1000);
+    if(ms<end)return A[clip.id]&&A[clip.id].origin!=='timeline-gap'?i:-1;
+  }
+  return -1;
+}
+function updateImageDirectorJob(){
+  if(!project||$('#imageDirector')?.hidden)return;
+  const button=$('#clipImageGenerate'), note=$('#imageJobStatus');
+  if(!button||!note)return;
+  const job=activeJob();
+  button.disabled=!!job;
+  note.hidden=!job;
+  note.textContent=job?[jobModelLabel(job),job.message||'Waiting for worker'].filter(Boolean).join(' · '):'';
+}
 function openImageAtPlayhead(){
   stop();
   imageDirectorMode='playhead';
@@ -567,39 +596,46 @@ function openImageAtPlayhead(){
 }
 Object.assign(handlers,{imageAtPlayhead:openImageAtPlayhead});
 function imageDirector(){
-  const panel=$('#imageDirector'), clip=lane==='video'&&currentClip(), asset=clip&&A[clip.id];
+  const panel=$('#imageDirector'), index=pictureIndexAtHead(), clip=S.shots[index], asset=clip&&A[clip.id];
   if(!panel)return;
-  const atHead=imageDirectorMode==='playhead';
-  const on=atHead||asset?.kind==='image';
+  const atHead=imageDirectorMode==='playhead'||(imageDirectorMode==='selection'&&index<0);
+  const on=atHead||(imageDirectorMode!=='video'&&asset?.kind==='image');
   $('#params').hidden=!!on;panel.hidden=!on;
   $('#director').classList.toggle('imageMode',!!on);
   $('#director .bar h2').textContent=atHead?'Image at playhead':on?'Image director':'Muse Video 2';
   if(!on){imageDirectorKey='';return;}
   const generation=atHead?null:asset.imageGeneration;
-  const key=project.id+':'+(atHead?'playhead':selected+':'+clip.id);
-  const start=atHead?roundTime(pos):clipStart();
-  const durationForHead=()=>{
-    const caption=S.storyboard?.captions?.find(c=>c.start<=start&&start<c.end);
-    return roundTime(Math.max(.1,Math.min(1200-start,caption?caption.end-start:S.duration||8)));
-  };
-  const length=atHead?durationForHead():clip.duration;
+  const key=project.id+':'+(atHead?'playhead':index+':'+clip.id);
+  const start=atHead?roundTime(pos):clipStart(index,'video');
+  // Do not default to a fraction of a second when the cursor is near a caption's end.
+  const length=atHead?roundTime(Math.max(.1,Math.min(1200-start,S.duration||8))):clip.duration;
   const clipLabel=timecode(start)+' – '+timecode(start+length);
+  const captions=S.storyboard?.captions||[];
+  const lyric=atHead?(captions.find(c=>c.start<=start&&start<c.end)?.text||
+    captions.find(c=>c.start>=start&&c.start<start+length)?.text||''):
+    captions.filter(c=>c.start<start+length&&c.end>start).map(c=>c.text).join(' ');
   if(key===imageDirectorKey){
     if(atHead) {
+      const input=$('#headImageDuration'), prompt=$('#clipImagePrompt');
+      if(start!==headLastStart){
+        if(prompt.value===headSuggestion)prompt.value=lyric;
+        if(input.valueAsNumber===headDefaultDuration)input.valueAsNumber=length;
+        headSuggestion=lyric;headDefaultDuration=length;headLastStart=start;
+      }
       $('#headImageStart').textContent=timecode(start);
-      $('#headImageDuration').max=String(Math.max(0,roundTime(1200-start)));
-      $('#headImageRange').textContent=timecode(start)+' – '+timecode(start+($('#headImageDuration').valueAsNumber||0));
+      input.max=String(Math.max(0,roundTime(1200-start)));
+      $('#headImageRange').textContent=timecode(start)+' – '+timecode(start+(input.valueAsNumber||0));
     }else $('#clipImageTime').textContent=clipLabel;
     return;
   }
   imageDirectorKey=key;
-  const lyric=S.storyboard?.captions?.filter(c=>c.start<start+length&&c.end>start).map(c=>c.text).join(' ')||'';
+  if(atHead){headSuggestion=lyric;headDefaultDuration=length;headLastStart=start;}
   const prompt=generation?.prompt??lyric;
-  const initialModel=generation?.model||asset?.model||S.storyboard?.model||'meta';
+  const initialModel=atHead?(S.storyboard?.model||asset?.imageGeneration?.model||asset?.model||'meta'):(generation?.model||asset?.model||S.storyboard?.model||'meta');
   const choices=[['meta','Meta Muse Image 2'],['grok-imagine-image-2.0','Grok Imagine 2.0'],['grok-imagine-image','Grok Imagine'],['gpt-image-2.5-flare','OpenAI Flare'],['gpt-image-2.5-sunburst','OpenAI Sunburst']];
   const preferred=choices.some(([m])=>m===initialModel)?initialModel:'meta';
   panel.innerHTML=`<div class="imageDirectorForm">
-    ${atHead?`<div class="headImageTiming"><div><small>Playhead</small><strong id="headImageStart">${timecode(start)}</strong></div><label>Duration (s)<input id="headImageDuration" type="number" min=".1" max="${Math.max(0,1200-start)}" step=".001" value="${length}"></label><button class="icon outline" id="closeHeadImage" title="Back to selection" aria-label="Back to selection">${icon('X')}</button></div><small id="headImageRange">${esc(clipLabel)}</small>`:`<div class="imageDirectorSelection"><img src="${file(clip.id,true)}" alt=""><div><strong title="${esc(asset.name)}">${esc(asset.name)}</strong><small id="clipImageTime">${esc(clipLabel)}</small></div><button class="icon outline" id="newHeadImage" title="New image at playhead" aria-label="New image at playhead">${icon('ImagePlus')}</button></div>`}
+    ${atHead?`<div class="headImageTiming"><div><small>Playhead</small><strong id="headImageStart">${timecode(start)}</strong></div><label>Duration (s)<input id="headImageDuration" type="number" min=".1" max="${Math.max(0,1200-start)}" step=".001" value="${length}"></label><button class="icon outline" id="closeHeadImage" title="Switch to video director" aria-label="Switch to video director">${icon('Film')}</button></div><small id="headImageRange">${esc(clipLabel)}</small>`:`<div class="imageDirectorSelection"><img src="${file(clip.id,true)}" alt=""><div><strong title="${esc(asset.name)}">${esc(asset.name)}</strong><small id="clipImageTime">${esc(clipLabel)}</small></div><button class="icon outline" id="newHeadImage" title="New image at playhead" aria-label="New image at playhead">${icon('ImagePlus')}</button></div>`}
     <label>Prompt<textarea id="clipImagePrompt" rows="5" maxlength="10000" placeholder="${atHead?'Describe a new image':'Describe the replacement image'}">${esc(prompt)}</textarea></label>
     ${generation?'<small class="imagePromptHint">Original generation prompt · edit to create a variation.</small>':lyric?'<small class="imagePromptHint">Prompt suggested from the timed captions.</small>':''}
     <div class="imageDirectorSettings"><label>Model<select id="clipImageModel">${choices.map(([m,n])=>`<option value="${m}" ${m===preferred?'selected':''}>${esc(n)}</option>`).join('')}</select></label>
@@ -611,8 +647,10 @@ function imageDirector(){
       <details id="clipRefPicker" class="imageRefPicker"><summary>${atHead?'Choose reference images':'Add other images'}</summary><input id="clipRefSearch" type="search" placeholder="Search project images" aria-label="Search reference images"><div id="clipOtherRefs" class="imageRefGrid"></div></details>
     </div>
     <small id="clipTextOnly" hidden>This model generates from text only. Select Grok Imagine 2.0 or Meta to use image references.</small>
-    <div class="imageDirectorActions"><button class="primary" id="clipImageGenerate">${atHead?'Generate image':'Generate variation'}</button><small id="clipImageCost"></small><button class="icon outline" id="clipImageJobs" title="Results and jobs" aria-label="Results and jobs">${icon('Clock')}</button></div>
-    <small>${atHead?'Review and place at the saved playhead range. Other footage stays in place.':'Review and replace just this section. Original stays in Media.'}</small>
+    <small id="clipImageCost" role="status"></small>
+    <div class="imageDirectorActions"><button class="primary" id="clipImageGenerate">${atHead?'Generate image':'Generate variation'}</button><button class="icon outline" id="clipImageJobs" title="Results and jobs" aria-label="Results and jobs">${icon('Clock')}</button></div>
+    <small id="imageJobStatus" role="status" aria-live="polite" hidden></small>
+    <small>${atHead?'Places automatically at this range. Undo restores the previous cut.':'Replaces only this section. Undo restores the original.'}</small>
     </div>`;
   panel.scrollTop=0;
   const model=$('#clipImageModel'), quality=$('#clipImageQuality'), button=$('#clipImageGenerate'), picker=$('#clipRefPicker');
@@ -620,7 +658,7 @@ function imageDirector(){
   const maxRefs=()=>model.value==='grok-imagine-image-2.0'?5:10;
   let selfRef=!atHead;
   if(atHead){
-    $('#closeHeadImage').onclick=()=>{imageDirectorMode='selection';imageDirectorKey='';imageDirector();};
+    $('#closeHeadImage').onclick=()=>{imageDirectorMode='video';imageDirectorKey='';imageDirector();};
     $('#headImageDuration').oninput=()=>imageDirector();
   }else $('#newHeadImage').onclick=openImageAtPlayhead;
   const chosen=new Set();
@@ -635,7 +673,7 @@ function imageDirector(){
   function renderPicker(){
     if(!picker.open)return;
     const query=$('#clipRefSearch').value.trim().toLowerCase();
-    const candidates=Object.values(A).filter(a=>a.kind==='image'&&(atHead||a.id!==clip.id)&&(!query||a.name.toLowerCase().includes(query)));
+    const candidates=Object.values(A).filter(a=>a.kind==='image'&&a.origin!=='timeline-gap'&&(atHead||a.id!==clip.id)&&(!query||a.name.toLowerCase().includes(query)));
     const grid=$('#clipOtherRefs');
     grid.innerHTML=candidates.map(a=>`<button type="button" data-image-ref="${esc(a.id)}" aria-pressed="${chosen.has(a.id)}" title="${esc(a.name)}"><img loading="lazy" src="${file(a.id,true)}" alt=""><span>${esc(a.name)}</span></button>`).join('')||'<small>No matching images.</small>';
     grid.querySelectorAll('[data-image-ref]').forEach(b=>b.onclick=()=>{
@@ -658,7 +696,7 @@ function imageDirector(){
     $('#clipImageRefs').hidden=!supportsRefs();
     $('#clipTextOnly').hidden=supportsRefs();
     const price=storyPrice({model:model.value,quality:quality.value},[{}]);
-    $('#clipImageCost').textContent=price===null?'Variable':money(price);
+    $('#clipImageCost').textContent=price===null?'OpenAI · variable API cost (image and prompt tokens)':money(price)+' estimated per generation';
     refreshRefs();
   }
   model.onchange=quality.onchange=update;
@@ -669,15 +707,17 @@ function imageDirector(){
     selfRef=!selfRef;refreshRefs();
   };
   update();
+  updateImageDirectorJob();
   $('#clipImageJobs').onclick=()=>jobPanel();
   button.onclick=()=>{
     if(activeJob())return tell('Wait for the current job.');
+    stop();
+    if(button!==$('#clipImageGenerate'))return;
     const prompt=$('#clipImagePrompt').value.trim();
     if(!prompt)return tell('Enter a prompt.');
     const refs=selection();
     if(refs.length>maxRefs())return tell('Too many image references for this model.');
     const cents=storyPrice({model:model.value,quality:quality.value},[{}]);
-    stop();
     let placement;
     if(atHead){
       const start=roundTime(pos), duration=roundTime($('#headImageDuration').valueAsNumber);
@@ -685,8 +725,7 @@ function imageDirector(){
       // Validate fragment lengths before the paid job; the backend checks the same snapshot.
       try{artworkSequence(S.shots,[{start,end:start+duration}],new Map([[0,'generated']]),null);}catch(e){return tell(e.message);}
       placement={playheadImage:{start,duration,timeline:structuredClone(S.shots)}};
-    }else placement={clipImage:{index:selected,id:clip.id,timeline:structuredClone(S.shots)}};
-    if(cents!==null&&!confirm('Generate one '+(atHead?'image':'variation')+' for '+money(cents)+'?'))return;
+    }else placement={clipImage:{index,id:clip.id,timeline:structuredClone(S.shots)}};
     delete button.dataset.requestId;
     storyboardQueue('storyboard',button,{...placement,project:project.id,imagePrompt:prompt,imageRefs:refs,model:model.value,quality:quality.value,cents});
   };

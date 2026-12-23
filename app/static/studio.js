@@ -501,7 +501,7 @@ function indexAt(t) {
   return findAt(t, S.shots);
 }
 function sync(force = false) {
-  const i = indexAt(pos),
+  const i = pos >= total()-0.000001 ? -1 : indexAt(pos),
     s = S.shots[i],
     a = s && A[s.id],
     changed = showId !== i + '-' + a?.id;
@@ -509,8 +509,7 @@ function sync(force = false) {
     showId = i + '-' + a?.id;
     still.hidden = a?.kind !== 'image';
     movie.hidden = a?.kind !== 'video';
-    $('#blank').hidden = !!a;
-    $('#frameReference').hidden = !a;
+    $('#frameReference').hidden = !a || a.origin==='timeline-gap';
     if (!a || movie.hidden) {
       movie.pause();
       if (movie.getAttribute('src')) {
@@ -531,10 +530,11 @@ function sync(force = false) {
       movie.currentTime = Math.min(a.duration - 0.025, v);
     if (playing && movie.paused && !movie.ended) movie.play().catch(() => {});
   }
+  $('#blank').hidden = playing || (!!a && a.origin!=='timeline-gap');
   syncMusic(force);
   syncCaptions(force || changed);
   moveNeedle();
-  if(imageDirectorMode==='playhead'&&!playing)imageDirector();
+  if(!playing)imageDirector();
 }
 function stop() {
   playing = false;
@@ -542,10 +542,10 @@ function stop() {
   movie.pause();
   audio.pause();
   $('.play').innerHTML = icon('Play');
-  if(project&&imageDirectorMode==='playhead')imageDirector();
+  if(project&&S)imageDirector();
 }
 function play() {
-  if (playing) return stop();
+  if (playing) { stop(); seek(pos); return; }
   if (!playingLength()) return handlers.addShot();
   if (pos >= playingLength() - 0.02) pos = 0;
   base = pos;
@@ -564,7 +564,7 @@ function play() {
       } else {
         pos = playingLength();
         stop();
-        sync(true);
+        seek(pos);
         return;
       }
     }
@@ -578,11 +578,11 @@ function seek(value, select = true) {
   base = pos;
   origin = performance.now();
   if (select) {
-    selected = findAt(pos, clipsFor(lane));
-    if (selected < 0 && indexAt(pos) >= 0) {
-      lane = 'video';
-      selected = indexAt(pos);
-    }
+    if(imageDirectorMode==='video')imageDirectorMode='selection';
+    // A ruler click is a new temporal selection, not an extension of old clip selection.
+    multiClips.clear();selectionAnchor=-1;
+    selected=lane==='video'?pictureIndexAtHead():findAt(pos,clipsFor(lane));
+    if(selected<0&&pictureIndexAtHead()>=0){lane='video';selected=pictureIndexAtHead();}
     highlightClips();
   }
   sync(true);
@@ -1214,6 +1214,7 @@ function jobsUI() {
         running ? 'spin' : '',
       ) + esc([jobModelLabel(latest), running ? 'Processing' : latest.status === 'completed' ? 'Results' : 'Job failed'].filter(Boolean).join(' · '));
   $('#make').disabled = !!running;
+  updateImageDirectorJob();
 }
 function exportRecoveryActions(j) {
   if(j.kind!=='export'||j.status!=='failed')return '';
@@ -1272,6 +1273,22 @@ async function poll() {
       pending.delete(finished.id);
       refreshStorage();
       if (storyboardKinds.includes(finished.kind)) {
+        if(finished.kind==='storyboard'&&finished.status==='completed'){
+          let result;
+          try{result=await api(endpoint('/jobs/'+finished.id+'/storyboard'));}
+          catch(e){if(current===project)tell('Image saved in Media. Open Results to recover placement.');planPoll();return;}
+          if(current!==project)return;
+          if(result.plan?.[0]?.clipImage||result.plan?.[0]?.playheadImage){
+            // Single-image work belongs in the editor, not a storyboard results popup.
+            if((!modal.open||body.dataset.jobs)&&!deriving&&!trimDrag){
+              try{
+                if(await placeDirectImage(result)){planPoll();return;}
+              }catch(e){report(e);}
+            }
+            tell('Generated image saved in Media. Open Results if the timeline changed or was busy.');
+            planPoll();return;
+          }
+        }
         if ((!modal.open || body.dataset.jobs) && !playing && !deriving && !trimDrag &&
             document.activeElement !== $('#prompt')) {
           await storyboardPanel(finished.id);

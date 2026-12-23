@@ -151,6 +151,7 @@ function selectElement(el, e, preserve = false) {
   }
   lane = nextLane;
   selected = nextIndex;
+  if(nextLane==='video')imageDirectorMode='selection';
   highlightClips();
   if (preserve && pos >= clipStart() && pos < clipEnd()) return;
   const target = !e || (!e.detail && !e.clientX) ? clipStart() : cursorTime(e);

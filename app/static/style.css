@@ -563,16 +563,14 @@ header .avatar,
   position: absolute;
 }
 #frame #blank {
+  position:relative; z-index:2; display:flex; align-items:center;
   color: var(--muted);
   gap: 12px;
   flex-direction: column;
   padding: 15px;
 }
-#blank svg {
-  width: 34px;
-  height: 34px;
-  color: #686a75;
-}
+#frame #blank[hidden] {display:none;}
+#blank svg {width:18px;height:18px;}
 #transport {
   display: grid;
   align-items: center;
@@ -2453,7 +2451,8 @@ kbd {
 .imageDirectorActions {display:flex;align-items:center;gap:6px;}
 .imageDirectorActions .primary {flex:1;min-width:0;padding-inline:7px;white-space:nowrap;font-size:12px;}
 .imageDirectorActions .icon {flex:none;}
-#clipImageCost {white-space:nowrap;font-variant-numeric:tabular-nums;}
+#clipImageCost {line-height:1.35;font-variant-numeric:tabular-nums;}
+#imageJobStatus {color:var(--lime);line-height:1.35;overflow-wrap:anywhere;}
 @media(max-width:650px) {.imageDirectorSettings {grid-template-columns:minmax(0,1fr) minmax(100px,.6fr);}}
 
 /* Explicit still generation at the playhead; keep existing clip variation separate. */

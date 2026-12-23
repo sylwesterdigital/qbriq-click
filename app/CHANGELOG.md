@@ -1,5 +1,12 @@
 # Release history
 
+## v0.2.65
+- Empty picture intervals, including black timeline spacers, automatically open new-image generation at the playhead instead of the last-selected clip. The empty preview has explicit Generate image here and Add existing shot actions.
+- Single-image generation and variations automatically apply to the saved timeline interval and display the new image in the main preview. Undo restores the previous cut; if the picture track changed or the editor is busy, the result remains in Media and Results. No storyboard results popup for successful direct-image jobs.
+- Use a sensible editable default duration rather than a fraction of a second at a caption boundary. Refresh suggested lyrics while moving the playhead without overwriting edited prompts. Keep original footage and audio intact outside the generated interval.
+- Remove native generation confirmation alerts. Show estimated or variable token billing next to Generate, and report model and progress inline. Explicit Generate/Resume clicks authorize charges.
+- Add offline regression coverage for automatic blank-head selection, preview placement, stale targets and split variations. No new runtime dependencies.
+
 ## v0.2.64
 - Add Image at playhead in the timeline toolbar and image director. Generate one still with an editable duration and any supported image model, even without a soundtrack.
 - Review and place at the snapshotted playhead interval. Preserve surrounding footage, still-image source offsets and the soundtrack; prevent stale or invalid placements before paid generation.
