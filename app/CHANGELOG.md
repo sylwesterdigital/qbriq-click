@@ -1,5 +1,10 @@
 # Release history
 
+## v0.2.53
+- Add OpenAI GPT Image 2.5 Flare and Sunburst storyboard generation with encrypted per-account credentials.
+- Add low and medium quality, project aspect ratios, explicit variable-cost confirmation and per-scene worker persistence.
+- Add mocked API regression coverage; no new runtime dependencies.
+
 ## v0.2.52
 - Reuse existing artwork media by repository record or image URL, including a transactional duplicate check.
 - Avoid duplicate automatic scene selections and duplicate media cards; preserve existing records.

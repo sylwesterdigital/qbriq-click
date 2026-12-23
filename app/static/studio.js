@@ -10,7 +10,7 @@ const esc = (s) =>
 const fmt = (s) =>
   String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(Math.floor(s % 60)).padStart(2, '0');
 const timecode = (s) => fmt(s) + '.' + (Math.floor((s + 0.00001) * 10) % 10);
-const money = (c) => '$' + (c / 100).toFixed(2);
+const money = (c) => c == null ? 'variable cost' : '$' + (c / 100).toFixed(2);
 const when = (t) =>
   new Date(1000 * t).toLocaleString(undefined, {
     month: 'short',
@@ -874,8 +874,12 @@ async function settings() {
  <div id="xaiBalanceResult" class="providerResult" hidden role="status" aria-live="polite"></div>
  </details>
  <div class="row"><a class="subtle" href="https://console.x.ai/" target="_blank" rel="noopener noreferrer">xAI Console ${icon('ArrowUpRight')}</a><div class="spacer"></div>
- ${me.hasXaiKey?'<button type="button" class="subtle danger" id="forgetXaiKey">Remove</button>':''}<button class="primary">Save xAI key</button></div></form>`,
+ ${me.hasXaiKey?'<button type="button" class="subtle danger" id="forgetXaiKey">Remove</button>':''}<button class="primary">Save xAI key</button></div></form>
+ <hr class="providerDivider"><form id="openaiKeyForm" class="stack"><label>OpenAI API key · ${me.hasOpenaiKey?'Saved':'Not connected'}<input type="password" id="openaiKey" required autocomplete="off"></label><p>Encrypted per account. Image generation uses your OpenAI API credits.</p><div class="row"><a href="https://platform.openai.com/settings/organization/billing/overview" target="_blank" rel="noopener noreferrer">Billing</a><div class="spacer"></div>${me.hasOpenaiKey?'<button type="button" id="forgetOpenaiKey">Remove</button>':''}<button class="primary">Save OpenAI key</button></div></form>`,
   );
+  const saveOpenai=async token=>{me.hasOpenaiKey=(await api('/api/openai-key','PUT',{token})).hasOpenaiKey;hide();tell(token?'OpenAI key saved.':'OpenAI key removed.');};
+  $('#openaiKeyForm').onsubmit=e=>{e.preventDefault();saveOpenai($('#openaiKey').value.trim()).catch(report);};
+  if($('#forgetOpenaiKey'))$('#forgetOpenaiKey').onclick=()=>saveOpenai('').catch(report);
   wireProviderTest('meta', '#key', me.hasKey);
   wireProviderTest('xai', '#xaiKey', me.hasXaiKey);
   const saveXai=async token=>{

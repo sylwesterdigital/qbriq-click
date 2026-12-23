@@ -1,14 +1,18 @@
 'use strict';
 // Lyrics storyboard. Drafts use the same saved edit/undo mechanism as the timeline.
 const storyModels = {
+  'gpt-image-2.5-flare':'GPT Image 2.5 Flare · OpenAI',
+  'gpt-image-2.5-sunburst':'GPT Image 2.5 Sunburst · OpenAI',
   meta:'Muse Image 2 · Meta',
   'grok-imagine-image-2.0':'Grok Imagine Image 2.0 · xAI',
   'grok-imagine-image':'Grok Imagine Image · xAI',
   'grok-imagine-video-1.5-lite':'Grok Imagine Video 1.5 Lite · xAI',
   'grok-imagine-video-1.5':'Grok Imagine Video 1.5 · xAI',
 };
+const storyOpenai=model=>model?.startsWith('gpt-image-');
 const storyVideo=model=>model?.startsWith('grok-imagine-video-');
 function storyPrice(d,plan) {
+  if(storyOpenai(d.model))return null;
   if(d.model==='grok-imagine-image')return plan.length*2;
   if(d.model==='grok-imagine-image-2.0')return plan.length*(d.quality==='preview'?4:8);
   if(storyVideo(d.model)) {
@@ -120,8 +124,10 @@ function storyboardDraft() {
 }
 async function storyboardQueue(kind, button, extra={}) {
   if (button.disabled || activeJob()) return tell('Wait for the current job to finish.');
-  const useXai=kind==='storyboard'&&(extra.model||S.storyboard?.model||'meta')!=='meta';
-  if (useXai ? !me.hasXaiKey : !me.hasKey) return tell('Add your '+(useXai?'xAI':'Meta')+' API key in Workspace settings first.');
+  const useOpenai=kind==='storyboard'&&storyOpenai(extra.model||S.storyboard?.model);
+  const useXai=kind==='storyboard'&&!useOpenai&&(extra.model||S.storyboard?.model||'meta')!=='meta';
+  if(useOpenai){if(!me.hasOpenaiKey)return tell('Add your OpenAI API key in Workspace settings first.');if(!confirm('OpenAI charges variable image and prompt tokens. Check your API credits before continuing. Generate the selected scenes?'))return;extra.confirmOpenai=true;}
+  if (!useOpenai && (useXai ? !me.hasXaiKey : !me.hasKey)) return tell('Add your '+(useXai?'xAI':'Meta')+' API key in Workspace settings first.');
   const pid = project.id;
   button.disabled = true;
   const old = button.innerHTML;
@@ -238,11 +244,11 @@ async function storyboardPanel(jobId=null, captionsOnly=false) {
     $('#storyGroupLabel').textContent=video?'Captions per scene':'Captions per image';
     $('#storyQualityLabel').textContent=video?'Video resolution':'Image resolution';
     const options=$('#storyQuality').options;
-    $('#storyModelCheckRow').hidden=!x;
-    options[0].textContent=video?'480p · preview':d.model==='grok-imagine-image'?'1K':x?'1K · low':('Preview · '+storyboardSizes[S.ratio][0]);
-    options[1].textContent=video?'720p · HD':d.model==='grok-imagine-image'?'2K':x?'2K · medium':('HD · '+storyboardSizes[S.ratio][1]);
+    $('#storyModelCheckRow').hidden=!x||storyOpenai(d.model);
+    options[0].textContent=storyOpenai(d.model)?'Low quality · draft':video?'480p · preview':d.model==='grok-imagine-image'?'1K':x?'1K · low':('Preview · '+storyboardSizes[S.ratio][0]);
+    options[1].textContent=storyOpenai(d.model)?'Medium quality':video?'720p · HD':d.model==='grok-imagine-image'?'2K':x?'2K · medium':('HD · '+storyboardSizes[S.ratio][1]);
     $('#storyRefs').disabled=$('#storyContinuity').disabled=x;
-    $('#storyProviderNote').textContent=x
+    $('#storyProviderNote').textContent=storyOpenai(d.model)?'OpenAI · variable token billing; check API credits. Text-only generation at project aspect ratio. No fixed price estimate available.':x
       ? 'xAI · model access is checked before generation. Text-driven generation from caption groups. Visual references and previous-image continuity are currently Meta-only. Video scenes over 15 seconds are split into shorter clips. Costs are estimates; check your xAI credits before generating.'
       : 'Muse Image 2 · $0.01 per image. Review the results and replace the picture track in one undoable edit. The soundtrack stays unchanged.';
     $('#storySourceWarning').hidden=storyboardSourceMatches(d.source);
@@ -344,14 +350,14 @@ function storyboardResults(job) {
   const remaining=storyPrice(job.draft||{model:'meta',quality:'hd'},plan.slice(images.length));
   show('Storyboard results',`<div class="stack">
     <div class="row"><h3>${images.length} of ${plan.length} ${noun}</h3><div class="spacer"></div><span class="${job.status==='failed'?'danger':'small'}">${esc(job.message||job.status)}</span></div>
-    ${job.status==='failed'&&model!=='meta'?`<div class="row"><button id="resultModelCheck" class="outline">Check model access</button><span class="small">No generation submitted</span></div><div id="resultModelCheckResult" class="providerResult" hidden role="status" aria-live="polite"></div>`:''}
+    ${job.status==='failed'&&model!=='meta'&&!storyOpenai(model)?`<div class="row"><button id="resultModelCheck" class="outline">Check model access</button><span class="small">No generation submitted</span></div><div id="resultModelCheckResult" class="providerResult" hidden role="status" aria-live="polite"></div>`:''}
     ${!valid?'<div class="note">The soundtrack changed. These results remain in Media, but their original timing must match the soundtrack before applying.</div>':''}
     <div class="storyResultGrid">${plan.map((p,i)=>`<article>${images[i]? `<button data-item="${images[i]}" title="Preview scene ${i+1}"><img loading="lazy" src="${file(images[i],true)}" alt=""></button>`:'<div class="storyPlaceholder">'+icon('Image')+'</div>'}
       <div class="small">${timecode(p.start)} – ${timecode(p.start+p.duration)}</div><p>${esc(p.text)}</p></article>`).join('')}</div>
     <p>${complete ? 'Replace the '+S.shots.length+' current picture clips with this timed sequence. Your soundtrack and media stay unchanged. Undo restores the previous cut.' : 'Completed results are saved in Media. Check the provider for interrupted requests before resuming. A known xAI request ID will be reused without resubmitting that scene.'}</p>
     <div class="actions"><button class="outline" data-act="storyboard">${job.status==='failed'&&model!=='meta'?'Change model / storyboard':'Back to captions'}</button><div class="spacer"></div>
     ${complete?`<button id="applyStoryboard" class="primary" ${valid?'':'disabled'}>${icon('Film')}Place ${images.length} ${noun} on timeline</button>`:
-      job.status==='failed'&&valid?`<button id="resumeStoryboard" class="primary" ${running?'disabled':''}>Resume ${plan.length-images.length} ${noun} · up to ${money(remaining)}</button>`:''}</div>
+      job.status==='failed'&&valid?`<button id="resumeStoryboard" class="primary" ${running?'disabled':''}>Resume ${plan.length-images.length} ${noun} · ${money(remaining)}</button>`:''}</div>
     </div>`,true);
   body.dataset.storyboard='results';cleanup=()=>delete body.dataset.storyboard;
   const apply=$('#applyStoryboard');

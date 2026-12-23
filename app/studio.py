@@ -196,12 +196,14 @@ def create_app(root=None, public=None):
             return {"user": None, "local": not public, "version": VERSION}
         with store.db() as db:
             storage = store.storage(db, g.user["id"])
+            openai_key = bool(store.provider_key(db, g.user["id"], "openai"))
             xai_key = bool(store.provider_key(db, g.user["id"], "xai"))
         return {
             "user": g.user["login"],
             "local": not public,
             "hasKey": bool(g.user["token"]),
             "hasXaiKey": xai_key,
+            "hasOpenaiKey": openai_key,
             **storage,
             "version": VERSION,
         }
@@ -295,6 +297,23 @@ def create_app(root=None, public=None):
             else:
                 db.execute("DELETE FROM provider_keys WHERE owner=? AND provider=?", (g.user["id"],"xai"))
         return {"hasXaiKey":bool(token)}
+
+    @app.put("/api/openai-key")
+    def openai_key():
+        token=data().get("token")
+        check(isinstance(token,str) and (not token or re.fullmatch(r"[!-~]{8,4096}",token)),
+              "Enter your OpenAI API key without spaces.")
+        with store.db(True) as db:
+            check(not db.execute(f"""SELECT 1 FROM jobs j JOIN projects p ON j.project=p.id
+                   WHERE p.owner=? AND j.kind='storyboard' AND j.status IN {ACTIVE}
+                   AND json_extract(j.state,'$.storyboard.model') LIKE 'gpt-image-%'""",(g.user["id"],)).fetchone(),
+                  "Wait for the active OpenAI storyboard to finish.",409)
+            if token:
+                db.execute("INSERT OR REPLACE INTO provider_keys(owner,provider,token) VALUES(?,?,?)",
+                           (g.user["id"],"openai",store.vault.encrypt(token.encode())))
+            else:
+                db.execute("DELETE FROM provider_keys WHERE owner=? AND provider=?", (g.user["id"],"openai"))
+        return {"hasOpenaiKey":bool(token)}
 
     def diagnostic_key(provider, obj):
         supplied = obj.get("token", "")
@@ -928,7 +947,7 @@ def create_app(root=None, public=None):
                     # interrupted provider call, and never charge again for already saved images.
                     state = old
                     price = storyboard.batch_price(state["storyboard"],plan[len(results):])
-                    if state["storyboard"].get("model","meta") != "meta":
+                    if state["storyboard"].get("model","meta") in storyboard.xai.MODELS:
                         resume_remote = prior["remote"]
                         task = state["storyboardTask"]
                         # A 404 from polling a saved image ID means the result cannot
@@ -948,8 +967,12 @@ def create_app(root=None, public=None):
                             task["xaiStandard"] = not storyboard.xai.video(state["storyboard"]["model"])
                 else:
                     price = storyboard.enqueue_task(kind, state, assets, obj)
-                uses_xai = kind == "storyboard" and state.get("storyboard",{}).get("model","meta") != "meta"
-                if uses_xai:
+                uses_openai = kind == "storyboard" and state.get("storyboard",{}).get("model") in storyboard.openai_images.MODELS
+                uses_xai = kind == "storyboard" and state.get("storyboard",{}).get("model") in storyboard.xai.MODELS
+                if uses_openai:
+                    check(store.provider_key(db,g.user["id"],"openai"),"Add your OpenAI API key in Settings.")
+                    check(obj.get("confirmOpenai") is True,"Confirm variable OpenAI image charges before sending.")
+                elif uses_xai:
                     check(store.provider_key(db,g.user["id"],"xai"),"Add your own xAI API key in Settings.")
                 else:
                     check(db.execute("SELECT token FROM users WHERE id=?", (g.user["id"],)).fetchone()[0],

@@ -6,6 +6,7 @@ import time
 
 import media
 import xai
+import openai_images
 from model import Problem, check, dumps, media_add, normalize, number, record, uid
 
 KINDS = ("caption", "align", "storyboard")
@@ -58,7 +59,7 @@ def normalize_draft(raw, assets):
     check(isinstance(style, str) and len(style.strip()) <= 2500, "Visual direction is limited to 2,500 characters.")
     check(isinstance(lyrics, str) and len(lyrics) <= 24000, "Lyrics are limited to 24,000 characters.")
     model = raw.get("model", "meta")
-    check(model in ("meta",) + xai.MODELS, "Unsupported storyboard model.")
+    check(model in ("meta",) + xai.MODELS + openai_images.MODELS, "Unsupported storyboard model.")
     return dict(**({"model": model} if model != "meta" else {}), source=source, captions=captions(raw.get("captions", []), duration), group=group,
                 quality=quality, style=style.strip(), lyrics=lyrics, refs=model=="meta" and raw.get("refs") is True,
                 continuity=model=="meta" and raw.get("continuity") is True)
@@ -96,6 +97,8 @@ def plan(draft):
 
 
 def batch_price(draft, shots):
+    if draft.get("model") in openai_images.MODELS:
+        return None  # variable token billing, never represent as free
     return xai.price(draft.get("model","meta"), draft["quality"], shots)
 
 
@@ -244,12 +247,12 @@ def image_step(client, worker, job, state, assets, tmp):
     if use_previous:
         inputs.append(client.upload(worker.store.files / assets[ids[-1]]["file"]))
     prompt = image_prompt(draft, shots, index, len(handles), use_previous)
-    worker.event(job["id"], "Muse Image 2", f"image {index+1}/{len(shots)} · {size_for(draft, state['ratio'])}")
+    worker.event(job["id"], draft.get("model", "Muse Image 2"), f"image {index+1}/{len(shots)} · {size_for(draft, state['ratio'])}")
     worker.change(job["id"], status="submitting", message=f"Generating image {index+1}/{len(shots)}")
     output = tmp / "storyboard.webp"
     client.generate_image(prompt, size_for(draft, state["ratio"]), job["owner"], inputs, output)
     info = media.ingest(output, "image", worker.store.files, uid(), state["ratio"])
-    info.update(origin="storyboard", name=f"Storyboard {index+1:03d} · " + shots[index]["text"].replace("\n", " ")[:56])
+    info.update(origin="storyboard", provider="openai" if draft.get("model") in openai_images.MODELS else "meta", name=f"Storyboard {index+1:03d} · " + shots[index]["text"].replace("\n", " ")[:56])
     try:
         with worker.store.db(True) as db:
             worker.store.require_space(db, job["owner"], info["size"])

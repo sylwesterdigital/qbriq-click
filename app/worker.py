@@ -19,6 +19,7 @@ from cryptography.fernet import InvalidToken
 import media
 import storyboard
 import xai
+import openai_images
 from model import BASE, Store, ACTIVE, Problem, check, uid, dumps, record, mapping, media_add
 
 API = "https://api.meta.ai/v1"
@@ -193,7 +194,7 @@ class Worker:
         self._last_progress[key] = now
         stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S%z")
         suffix = " · " + detail if detail else ""
-        tag = "EXPORT" if self._job_kind == "export" else "XAI" if self._job_kind == "xai" else "META"
+        tag = "EXPORT" if self._job_kind == "export" else "XAI" if self._job_kind == "xai" else "OPENAI" if self._job_kind == "openai" else "META"
         print(f"{stamp}  [{tag:<6}] job {ident[:8]} · {stage}{suffix}", flush=True)
 
     def change(self, ident, **values):
@@ -235,6 +236,16 @@ class Worker:
             with tempfile.TemporaryDirectory(dir=self.store.root) as folder:
                 tmp = Path(folder)
                 dest = tmp / "result.mp4"
+                if job["kind"] == "storyboard" and state["storyboard"].get("model") in openai_images.MODELS:
+                    check(job["status"] != "submitting", "OpenAI request interrupted. Check provider activity before retrying.")
+                    with self.store.db() as db:
+                        credential = self.store.provider_key(db,job["owner"],"openai")
+                    check(credential, "Add your OpenAI API key in Settings.")
+                    secret = self.store.vault.decrypt(credential).decode()
+                    self._job_kind = "openai"
+                    draft = state["storyboard"]
+                    storyboard.image_step(openai_images.Client(secret,draft["model"],draft["quality"],state["ratio"]), self, job, state, assets, tmp)
+                    return True
                 if job["kind"] == "storyboard" and state["storyboard"].get("model","meta") != "meta":
                     with self.store.db() as db:
                         credential = self.store.provider_key(db,job["owner"],"xai")

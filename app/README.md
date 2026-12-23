@@ -256,3 +256,7 @@ Artwork automation rejects zero-relevance matches, shows the active scene, retai
 Partial artwork sequences can be applied without filling every scene. Existing unmatched picture footage is preserved; uncovered gaps before selected scenes use an imported black placeholder. Retry missing scenes in the same dialog.
 
 Artwork imports reuse existing project assets by repository record or image URL. Automatic selection avoids already selected assets; existing duplicate records are not deleted automatically.
+
+
+## OpenAI storyboard images
+Save a personal OpenAI API key in Workspace settings, then select GPT Image 2.5 Flare or Sunburst in Storyboard. Low and medium quality use variable API billing; confirm charges before queueing. Images are saved individually and use the project aspect ratio. Text-only generation; reference images and live credit lookup are not supported. Free artwork discovery remains separate.
