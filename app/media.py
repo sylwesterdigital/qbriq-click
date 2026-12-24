@@ -96,6 +96,46 @@ def probe(path):
     return v, a, d
 
 
+def last_visible_frame(src, end, dest):
+    """Extract the decoded frame immediately BEFORE the exclusive source out point.
+    Use real presentation timestamps, not the project/export's 24 fps cadence.
+    """
+    meta = json.loads(run(["ffprobe","-v","error","-show_entries","format=start_time",
+                           "-of","json",*source(src)],20))
+    try:
+        origin=float(meta.get("format",{}).get("start_time",0))
+    except (ValueError,TypeError):
+        origin=0.0
+    if not math.isfinite(origin):
+        origin=0.0
+    target=origin+end
+    # Start near the out point and permit decoder look-ahead for reordered frames.
+    # Seeking lands at an earlier keyframe; compare actual PTS after decoding.
+    for seconds in (1,5,30):
+        first=max(origin,target-seconds)
+        data=json.loads(run(["ffprobe","-v","error","-select_streams","v:0",
+            "-read_intervals",f"{first:.6f}%{target+2:.6f}","-show_frames",
+            "-show_entries","frame=best_effort_timestamp_time","-of","json",*source(src)],60))
+        times=[]
+        for frame in data.get("frames",[]):
+            try:
+                pts=float(frame["best_effort_timestamp_time"])
+                if math.isfinite(pts) and pts < target-0.0000001:
+                    times.append(pts)
+            except (KeyError,ValueError,TypeError):
+                continue
+        if times:
+            actual=max(times)
+            # Keep source timestamps for the selection; don't round to 24 fps.
+            ff("-ss",f"{max(0,actual-origin-.25):.6f}","-copyts",*source(src),
+               "-map","0:v:0","-vf",f"select=gte(t\\,{actual-.000001:.6f})",
+               "-frames:v","1","-fps_mode","vfr",dest,timeout=90)
+            if not dest.is_file() or dest.stat().st_size==0:
+                raise MediaError("Could not decode the final visible frame.")
+            return round(max(0,actual-origin),6)
+    raise MediaError("No decoded video frame exists before the clip's out point.")
+
+
 def ff(*args, timeout=240, cwd=None):
     return run(
         [

@@ -1,5 +1,10 @@
 # Release history
 
+## v0.2.83
+- Add Continue from last frame to the video director and video clip context menu when local DreamShaper is ready. Extract the actual final displayed source frame before the clip's out point, respecting trims, playback speed and native video timestamps up to 240 fps, without assuming 24 fps.
+- Open the existing compact Burst director with the extracted reference already selected. Recover saved prompt, quality, influence, guidance, cadence, reference mode and next seed from current or older burst jobs. Default to the source clip's duration, bounded by the timeline and burst image limit; display an explicit warning if the chosen duration replaces following footage. Place from the original clip end without altering that clip or shifting the soundtrack; reject changed source timelines before submission.
+- Persist editable burst recipes on newly generated videos and cache project-owned last-frame assets. Add offline regressions checking decoded frame pixels at 240 and 24 fps, old/new burst settings and the continuation UI submission path. No cloud charges, dependency or weight changes.
+
 ## v0.2.82
 - Integrate DreamShaper Burst directly into the Image Director and Image at playhead. Switch Still/Burst in the existing generation stack; reuse the selected reference, edited prompt, quality, image influence and guidance without duplicating controls or opening a modal.
 - Show compact cadence and reference-mode controls, with range, seed and live-follow options collapsed by default. The single generation action changes to Generate burst, shows an inline image-count estimate and validates the current selection. Remove the separate toolbar Burst button. Keep the existing worker, checkpoint video placement and Stop & keep frames functionality.

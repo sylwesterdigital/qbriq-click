@@ -909,17 +909,19 @@ Object.assign(handlers,{imageAtPlayhead:openImageAtPlayhead});
 function imageDirector(){
   const panel=$('#imageDirector'), index=pictureIndexAtHead(), clip=S.shots[index], asset=clip&&A[clip.id];
   if(!panel)return;
-  const atHead=imageDirectorMode==='playhead'||(imageDirectorMode==='selection'&&index<0);
+  const continuation=typeof currentBurstContinuation==='function'?currentBurstContinuation():null;
+  const atHead=!!continuation||imageDirectorMode==='playhead'||(imageDirectorMode==='selection'&&index<0);
   const on=atHead||(imageDirectorMode!=='video'&&asset?.kind==='image');
   $('#params').hidden=!!on;panel.hidden=!on;
   $('#director').classList.toggle('imageMode',!!on);
-  $('#director .bar h2').textContent=atHead?'Image at playhead':on?'Image director':'Muse Video 2';
+  $('#director .bar h2').textContent=continuation?'Continue from last frame':atHead?'Image at playhead':on?'Image director':'Muse Video 2';
+  if(typeof refreshContinuationAction==='function')refreshContinuationAction(asset);
   if(!on){imageDirectorKey='';return;}
-  const generation=atHead?null:asset.imageGeneration;
-  const key=project.id+':'+(atHead?'playhead':index+':'+clip.id);
-  const start=atHead?roundTime(pos):clipStart(index,'video');
+  const generation=continuation?continuation.recipe:atHead?null:asset.imageGeneration;
+  const key=project.id+':'+(continuation?'continue:'+continuation.frame.id:atHead?'playhead':index+':'+clip.id);
+  const start=continuation?continuation.end:atHead?roundTime(pos):clipStart(index,'video');
   // Do not default to a fraction of a second when the cursor is near a caption's end.
-  const length=atHead?roundTime(Math.max(.1,Math.min(1200-start,S.duration||8))):clip.duration;
+  const length=continuation?continuation.duration:atHead?roundTime(Math.max(.1,Math.min(1200-start,S.duration||8))):clip.duration;
   const clipLabel=timecode(start)+' – '+timecode(start+length);
   const captions=S.storyboard?.captions||[];
   const lyric=atHead?(captions.find(c=>c.start<=start&&start<c.end)?.text||
@@ -943,12 +945,13 @@ function imageDirector(){
   imageDirectorKey=key;
   if(atHead){headSuggestion=lyric;headDefaultDuration=length;headLastStart=start;}
   const prompt=generation?.prompt??lyric;
-  const initialModel=atHead?(S.storyboard?.model||asset?.imageGeneration?.model||asset?.model||'meta'):(generation?.model||asset?.model||S.storyboard?.model||'meta');
+  const initialModel=continuation?'local-dreamshaper-7-lcm':atHead?(S.storyboard?.model||asset?.imageGeneration?.model||asset?.model||'meta'):(generation?.model||asset?.model||S.storyboard?.model||'meta');
   const choices=[['meta','Meta Muse Image 2'],['grok-imagine-image-2.0','Grok Imagine 2.0'],['grok-imagine-image','Grok Imagine'],['gpt-image-2.5-flare','OpenAI Flare'],['gpt-image-2.5-sunburst','OpenAI Sunburst']];
   if(storyLocalAvailable())choices.push(['local-dreamshaper-7-lcm','DreamShaper 7 LCM · Local']);
   const preferred=storyLocal(initialModel)||choices.some(([m])=>m===initialModel)?initialModel:'meta';
   panel.innerHTML=`<div class="imageDirectorForm">
-    ${atHead?`<div class="headImageTiming"><div><small>Playhead</small><strong id="headImageStart">${timecode(start)}</strong></div><label>Duration (s)<input id="headImageDuration" type="number" min=".1" max="${Math.max(0,1200-start)}" step=".001" value="${length}"></label><button class="icon outline" id="closeHeadImage" title="Switch to video director" aria-label="Switch to video director">${icon('Film')}</button></div><small id="headImageRange">${esc(clipLabel)}</small>`:`<div class="imageDirectorSelection"><img src="${file(clip.id,true)}" alt=""><div><strong title="${esc(asset.name)}">${esc(asset.name)}</strong><small id="clipImageTime">${esc(clipLabel)}</small></div><button class="icon outline" id="newHeadImage" title="New image at playhead" aria-label="New image at playhead">${icon('ImagePlus')}</button></div>`}
+    ${continuation?`<div class="imageDirectorSelection"><img src="${file(continuation.frame.id,true)}" alt=""><div><strong title="${esc(continuation.name)}">Last frame</strong><small title="${esc(continuation.name)}">${esc(continuation.name)}</small></div></div>`:''}
+    ${atHead?`<div class="headImageTiming"><div><small>${continuation?'After clip':'Playhead'}</small><strong id="headImageStart">${timecode(start)}</strong></div><label>Duration (s)<input id="headImageDuration" type="number" min=".1" max="${Math.max(0,1200-start)}" step=".001" value="${length}"></label><button class="icon outline" id="closeHeadImage" title="Switch to video director" aria-label="Switch to video director">${icon('Film')}</button></div><small id="headImageRange">${esc(clipLabel)}</small>`:`<div class="imageDirectorSelection"><img src="${file(clip.id,true)}" alt=""><div><strong title="${esc(asset.name)}">${esc(asset.name)}</strong><small id="clipImageTime">${esc(clipLabel)}</small></div><button class="icon outline" id="newHeadImage" title="New image at playhead" aria-label="New image at playhead">${icon('ImagePlus')}</button></div>`}
     <label>Prompt<textarea id="clipImagePrompt" rows="5" maxlength="10000" placeholder="${atHead?'Describe a new image':'Describe the replacement image'}">${esc(prompt)}</textarea></label>
     ${generation?'<small class="imagePromptHint">Original generation prompt · edit to create a variation.</small>':lyric?'<small class="imagePromptHint">Prompt suggested from the timed captions.</small>':''}
     <div class="imageDirectorSettings"><label>Model<select id="clipImageModel">${storyOptions(preferred,choices)}</select></label>
@@ -965,7 +968,7 @@ function imageDirector(){
     <small id="clipImageCost" role="status"></small>
     <div id="clipModelCheckRow" class="row" hidden><button id="clipModelCheck" class="subtle compact" type="button">Check model access</button></div>
     <div id="clipModelCheckResult" class="providerResult" hidden role="status" aria-live="polite"></div>
-    ${typeof burstDirectorMarkup==='function'&&storyLocalAvailable()?burstDirectorMarkup(atHead):''}
+    ${typeof burstDirectorMarkup==='function'&&storyLocalAvailable()?burstDirectorMarkup(atHead,continuation):''}
     <div class="imageDirectorActions"><button class="primary" id="clipImageGenerate">${atHead?'Generate image':'Generate variation'}</button><button class="icon outline" id="clipImageJobs" title="Results and jobs" aria-label="Results and jobs">${icon('Clock')}</button></div>
     <small id="imageJobStatus" role="status" aria-live="polite" hidden></small>
     <small id="clipPlacementHint">${atHead?'Places automatically at this range. Undo restores the previous cut.':'Replaces only this section. Undo restores the original.'}</small>
@@ -979,7 +982,7 @@ function imageDirector(){
     $('#closeHeadImage').onclick=()=>{imageDirectorMode='video';imageDirectorKey='';imageDirector();};
     $('#headImageDuration').oninput=()=>imageDirector();
   }else $('#newHeadImage').onclick=openImageAtPlayhead;
-  const chosen=new Set();
+  const chosen=new Set(continuation?[continuation.frame.id]:[]);
   const selection=()=>supportsRefs()?[...(selfRef?[clip.id]:[]),...chosen]:[];
   function renderChosen(){
     const ids=[...chosen];
@@ -1039,7 +1042,7 @@ function imageDirector(){
     selfRef=!selfRef;refreshRefs();
   };
   update();
-  if(typeof bindBurstDirector==='function'&&storyLocalAvailable())bindBurstDirector({atHead,model,quality,selection,button});
+  if(typeof bindBurstDirector==='function'&&storyLocalAvailable())bindBurstDirector({atHead,model,quality,selection,button,continuation});
   updateImageDirectorJob();
   $('#clipImageJobs').onclick=()=>jobPanel();
   button.onclick=()=>{
@@ -1055,7 +1058,8 @@ function imageDirector(){
     const cents=storyPrice({model:model.value,quality:quality.value},[{}]);
     let placement;
     if(atHead){
-      const start=roundTime(pos), duration=roundTime($('#headImageDuration').valueAsNumber);
+      if(continuation&&continuation.signature!==pictureSignature(S.shots))return tell('Source clip changed. Reopen continuation.');
+      const start=continuation?continuation.end:roundTime(pos), duration=roundTime($('#headImageDuration').valueAsNumber);
       if(!Number.isFinite(duration)||duration<.1||start+duration>1200.00001)return tell('Choose a valid image duration (at least 0.1 s within 20 minutes).');
       // Validate fragment lengths before the paid job; the backend checks the same snapshot.
       try{artworkSequence(S.shots,[{start,end:start+duration}],new Map([[0,'generated']]),null);}catch(e){return tell(e.message);}

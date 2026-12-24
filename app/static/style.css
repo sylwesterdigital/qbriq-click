@@ -2610,3 +2610,6 @@ kbd {
 }
 
 .imageDirectorForm:has(#clipBurstSettings:not([hidden])) .imageDirectorActions{position:sticky;bottom:0;background:var(--panel);padding:5px 0 3px;z-index:2}
+
+#continueBurst{width:100%;color:var(--lime);font-size:12px;padding:8px 10px}
+.imageDirectorSelection small{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

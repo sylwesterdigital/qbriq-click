@@ -161,6 +161,35 @@ class BurstTests(unittest.TestCase):
         result=subprocess.run(["node",str(Path(__file__).with_name("test_burst_ui.js"))],capture_output=True,text=True,timeout=20)
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
 
+    def test_exact_last_visible_frame_native_240fps_and_trim(self):
+        src=self.root/"sequence.mp4"
+        media.ff("-f","lavfi","-i","nullsrc=s=64x64:r=240:d=0.2,geq=lum='16+N*4':cb=128:cr=128",
+                 "-c:v","libx264","-crf","0","-bf","0","-pix_fmt","yuv420p",src)
+        for cut,index in ((.1,23),(.103,24),(.2,47)):
+            dest=self.root/f"tail-{index}.png"
+            pts=media.last_visible_frame(src,cut,dest)
+            self.assertAlmostEqual(pts,index/240,places=5)
+            actual=media.ff("-i",dest,"-frames:v","1","-pix_fmt","rgb24","-f","rawvideo","pipe:1")
+            expected=media.ff("-i",src,"-vf",f"select=eq(n\\,{index})","-frames:v","1","-pix_fmt","rgb24","-f","rawvideo","pipe:1")
+            self.assertEqual(actual,expected)
+        # Reordered ordinary 24 fps video also uses its actual presentation timestamps.
+        src24=self.root/"ordinary.mp4"
+        media.ff("-f","lavfi","-i","nullsrc=s=64x64:r=24:d=0.5,geq=lum='16+N*12':cb=128:cr=128",
+                 "-c:v","libx264","-bf","2","-pix_fmt","yuv420p",src24)
+        dest=self.root/"tail24.png"
+        self.assertAlmostEqual(media.last_visible_frame(src24,.125,dest),2/24,places=5)
+        actual=media.ff("-i",dest,"-frames:v","1","-pix_fmt","rgb24","-f","rawvideo","pipe:1")
+        expected=media.ff("-i",src24,"-vf","select=eq(n\\,2)","-frames:v","1","-pix_fmt","rgb24","-f","rawvideo","pipe:1")
+        self.assertEqual(actual,expected)
+
+    def test_burst_recipe_is_carried_into_next_clip(self):
+        task=self.queue(continuity="previous",frequency=2,duration=.5,localStrength=.12,localGuidance=3.8)
+        row,res=self.tick()
+        self.assertEqual(row["status"],"completed")
+        recipe=self.verify(row["output"],24,12)["burstRecipe"]
+        self.assertEqual(recipe,burst.recipe(task,1))
+        self.assertEqual((recipe["frequency"],recipe["localStrength"],recipe["seed"]),(2,.12,43))
+
     def test_bounded_inference_interrupt(self):
         client=dreamshaper.Client()
         client.responses=Mock()

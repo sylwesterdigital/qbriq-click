@@ -523,9 +523,9 @@ function stepAsset(delta) {
 async function derivedMedia(p, spec) {
   const { id, operation, start, duration } = spec,
     a = A[id],
-    frame = operation === 'freeze';
+    frame = operation === 'freeze'||operation === 'last-frame';
   const cached = frame
-    ? p.assets.find((x) => x.frameOf === id && x.frameAt === start)
+    ? p.assets.find((x) => x.frameOf === id && (operation==='last-frame'?x.frameEnd===start:x.frameAt===start))
     : a.reverseOf
       ? A[a.reverseOf]
       : p.assets.find(
@@ -703,6 +703,7 @@ function openClipMenu(x, y, focus = false) {
     ${
       isMovie
         ? menuButton('frameRef', 'Use frame as reference', 'ImagePlus', 'Shift F') +
+          (typeof storyLocalAvailable==='function'&&storyLocalAvailable()?menuButton('continueBurst','Continue from last frame','Film','',!!activeJob()):'') +
           menuButton('reverse', a.reverseOf ? 'Play forward' : 'Play backwards', 'RotateCcw', 'R') +
           menuButton('freeze', 'Freeze at playhead', 'Camera', 'F')
         : ''

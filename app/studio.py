@@ -4,6 +4,7 @@ from collections import defaultdict, deque
 import errno
 import hmac
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -924,9 +925,34 @@ def create_app(root=None, public=None):
             item = mapping(db, pid).get(str(obj.get("id")))
             check(item and item["kind"] == "video", "Select a video from the current project.")
             store.require_space(db, g.user["id"])
-        op = obj.get("operation", "extract")
-        check(op in ("extract", "freeze", "reverse"), "Unknown clip operation.")
-        start = number(obj.get("start"), 0, item["duration"])
+            op = obj.get("operation", "extract")
+            check(op in ("extract", "freeze", "reverse", "last-frame"), "Unknown clip operation.")
+            if op == "last-frame":
+                check(dreamshaper.status(public)["available"],"Local DreamShaper is unavailable.",503)
+                raw=obj.get("start")
+                check(type(raw) in (int,float) and math.isfinite(raw) and 0<raw<=item["duration"]+.003,
+                      "Choose a valid clip out point.")
+                start=round(min(raw,item["duration"]),6)
+                # Do not extract from a growing checkpoint. Completed prefix and
+                # actual decoded frame are immutable once the job is terminal.
+                check(not db.execute(f"SELECT 1 FROM jobs WHERE project=? AND output=? AND status IN {ACTIVE}",(pid,item["id"])).fetchone(),
+                      "Wait for this video to finish.",409)
+                cached=next((a for a in mapping(db,pid).values() if a.get("frameOf")==item["id"] and a.get("frameEnd")==start),None)
+                if cached:
+                    return cached,200
+                recipe=item.get("burstRecipe")
+                if not recipe:
+                    row=db.execute("SELECT state FROM jobs WHERE project=? AND output=? AND kind='burst' ORDER BY created DESC LIMIT 1",(pid,item["id"])).fetchone()
+                    if row:
+                        import burst
+                        saved=json.loads(row["state"])
+                        recipe=burst.recipe(saved["burstTask"],saved["burstResult"].get("published",0))
+                if not recipe:
+                    gen=item.get("imageGeneration") or {}
+                    recipe=dict(prompt=gen.get("prompt") or "",model=dreamshaper.MODEL,quality="preview",
+                                frequency=2,unit="fps",continuity="previous",localStrength=.15,localGuidance=4)
+            else:
+                start = number(obj.get("start"), 0, item["duration"])
         length = obj.get("duration")
         if op == "extract":
             check(
@@ -938,7 +964,7 @@ def create_app(root=None, public=None):
         elif op == "reverse":
             length = number(length, 0.024, 1200)
             check(start + length <= item["duration"] + 0.003, "Choose a range within the video.")
-        else:
+        elif op == "freeze":
             check(start < item["duration"], "Place the playhead inside the video.")
         check(busy.acquire(blocking=False), "Media processing is busy.", 429)
         try:
@@ -953,6 +979,11 @@ def create_app(root=None, public=None):
                     media.ff("-ss", f"{frame:.6f}", "-i", src, "-map", "0:v:0", "-frames:v", 1, path)
                     label = f"Still · {start:g}s"
                     detail = dict(frameOf=item["id"], frameAt=start)
+                elif op == "last-frame":
+                    path=path.with_suffix(".png")
+                    actual=media.last_visible_frame(src,start,path)
+                    label="Last frame"
+                    detail=dict(frameOf=item["id"],frameAt=actual,frameEnd=start,burstRecipe=recipe)
                 elif op == "reverse":
                     media.reverse_video(src, start, length, item["sound"], path)
                     label = "Reverse"
@@ -978,7 +1009,7 @@ def create_app(root=None, public=None):
                         path,
                     )
                     label = f"{start:g}s–{start+length:g}s"
-                kind = "image" if op == "freeze" else "video"
+                kind = "image" if op in ("freeze","last-frame") else "video"
                 info = media.ingest(path, kind, store.files, uid(), "16:9", native=True)
             info.update(
                 name=item["name"][:55] + " · " + label,

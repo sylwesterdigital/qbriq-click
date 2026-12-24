@@ -5,8 +5,46 @@ const burstLimit=2400;
 const burstFps=rate=>[24,30,48,60,120,240].find(n=>n>=rate);
 // The Image Director owns the source, prompt, quality and influence. Burst only
 // adds sequence-specific controls; switching modes never rebuilds that form.
-let burstDirector=null, burstSubmitting=null;
-function burstDirectorMarkup(atHead){
+let burstDirector=null, burstSubmitting=null, burstContinuation=null, continuationBusy=null;
+function currentBurstContinuation(){
+  return imageDirectorMode==='continuation'&&burstContinuation?.project===project?burstContinuation:null;
+}
+function refreshContinuationAction(asset){
+  const button=$('#continueBurst');
+  if(!button)return;
+  button.hidden=!(storyLocalAvailable()&&asset?.kind==='video');
+  button.disabled=!!activeJob()||continuationBusy===project;
+  button.textContent=continuationBusy===project?'Extracting last frame…':'Continue from last frame';
+}
+async function openBurstContinuation(){
+  if(!storyLocalAvailable())return tell('DreamShaper must be ready on this Mac.');
+  if(activeJob()||continuationBusy===project||deriving)return tell('Wait for the current job to finish.');
+  stop();
+  const index=pictureIndexAtHead(),clip=S.shots[index],asset=clip&&A[clip.id];
+  if(asset?.kind!=='video')return tell('Select a video clip first.');
+  const current=project,signature=pictureSignature(S.shots),
+    end=roundTime(clipStart(index,'video')+clip.duration),
+    sourceEnd=Math.round(Math.min(asset.duration,clip.start+clip.duration*(clip.speed||1))*1e6)/1e6;
+  if(end>1199.9)return tell('The timeline has no room for a continuation.');
+  continuationBusy=current;refreshContinuationAction(asset);
+  try{
+    const frame=await derivedMedia(current,{id:clip.id,operation:'last-frame',start:sourceEnd});
+    if(!frame||project!==current)return;
+    if(pictureSignature(S.shots)!==signature||pictureIndexAtHead()!==index)
+      return tell('Clip changed. Last frame saved in Media; select the source clip again.');
+    const recipe={model:'local-dreamshaper-7-lcm',quality:'preview',frequency:2,unit:'fps',
+      continuity:'previous',localStrength:.15,localGuidance:4,...frame.burstRecipe};
+    if(!recipe.prompt)recipe.prompt=asset.imageGeneration?.prompt||S.prompt||'Continue the same subject and scene with subtle motion.';
+    const rate=recipe.unit==='interval'?1/recipe.frequency:recipe.frequency;
+    const duration=Math.max(.1,Math.floor(Math.min(clip.duration,1200-end,burstLimit/Math.max(.02,rate))*1000)/1000);
+    burstContinuation={project:current,signature,end,duration,frame,recipe,name:asset.name};
+    imageDirectorMode='continuation';imageDirectorKey='';stop();
+    seek(end,false);
+    if(window.innerWidth<=800)$('#director').scrollIntoView({block:'nearest',behavior:'smooth'});
+  }catch(e){report(e);}
+  finally{if(continuationBusy===current)continuationBusy=null;if(project===current)refreshContinuationAction(A[S.shots[pictureIndexAtHead()]?.id]);}
+}
+function burstDirectorMarkup(atHead,continuation=null){
   return `<div id="clipBurstMode" class="burstMode" role="group" aria-label="Generate still or burst" hidden>
     <button type="button" id="burstStillMode" aria-pressed="true">Still</button>
     <button type="button" id="burstSequenceMode" aria-pressed="false">${icon('Film')} Burst</button>
@@ -16,7 +54,7 @@ function burstDirectorMarkup(atHead){
     <label class="burstRefMode">Reference<select id="burstContinuity"><option value="anchor">Fixed source</option><option value="previous">Previous frame</option></select></label>
     <details id="burstAdvanced" class="imageRefPicker"><summary>Range &amp; options</summary>
       <div class="burstAdvancedGrid">
-        <label>Timeline range<select id="burstScope">${atHead?'':'<option value="clip">Selected clip</option>'}<option value="head">From playhead</option><option value="test">IN / OUT range</option><option value="custom">Custom</option></select></label>
+        <label ${continuation?'hidden':''}>Timeline range<select id="burstScope">${atHead?'':'<option value="clip">Selected clip</option>'}<option value="head">From playhead</option><option value="test">IN / OUT range</option><option value="custom">Custom</option></select></label>
         <div id="burstCustomRange" class="burstGrid" hidden><label>Start (s)<input id="burstStart" type="number" min="0" max="1199.9" step=".001"></label><label>Duration (s)<input id="burstDuration" type="number" min=".1" max="1200" step=".001"></label></div>
         <label>Seed<input id="burstSeed" type="number" min="0" max="4294967295" step="1" placeholder="Random"></label>
         <label class="burstFollow"><input id="burstLive" type="checkbox" checked> Place &amp; follow timeline</label>
@@ -32,13 +70,21 @@ function burstDirectorCurrent(){
   return d&&d.project===project&&d.button===$('#clipImageGenerate')&&$('#clipBurstMode')?d:null;
 }
 function burstDirectorActive(){const d=burstDirectorCurrent();return !!(d?.enabled&&storyLocal(d.model.value)&&storyLocalAvailable());}
-function bindBurstDirector({atHead,model,quality,selection,button}){
-  const d={project,atHead,model,quality,selection,button,enabled:false,range:null};
+function bindBurstDirector({atHead,model,quality,selection,button,continuation=null}){
+  const d={project,atHead,model,quality,selection,button,enabled:!!continuation,continuation,range:null};
   burstDirector=d;
   const change=mode=>{d.enabled=mode;refreshBurstDirector();};
   $('#burstStillMode').onclick=()=>change(false);
   $('#burstSequenceMode').onclick=()=>change(true);
   $('#burstScope').value=atHead?'head':'clip';
+  if(continuation){
+    const r=continuation.recipe;
+    $('#burstUnit').value=r.unit||'fps';$('#burstFrequency').value=String(r.frequency||2);
+    $('#burstContinuity').value=r.continuity||'previous';
+    $('#burstSeed').value=Number.isInteger(r.seed)?String(r.seed):'';
+    $('#burstFrequency').min=$('#burstUnit').value==='fps'?.02:1/240;
+    $('#burstFrequency').max=$('#burstUnit').value==='fps'?240:50;
+  }
   $('#burstUnit').onchange=()=>{
     const unit=$('#burstUnit').value, f=$('#burstFrequency');
     f.min=unit==='fps'?.02:1/240; f.max=unit==='fps'?240:50;
@@ -63,7 +109,7 @@ function burstScopeRange(d){
     const i=pictureIndexAtHead(),clip=S.shots[i];
     return clip?{start:roundTime(clipStart(i,'video')),duration:clip.duration}:null;
   }
-  const start=roundTime(pos), duration=d.atHead?roundTime($('#headImageDuration').valueAsNumber):roundTime(Math.max(.1,Math.min(S.duration||8,1200-start)));
+  const start=d.continuation?d.continuation.end:roundTime(pos), duration=d.atHead?roundTime($('#headImageDuration').valueAsNumber):roundTime(Math.max(.1,Math.min(S.duration||8,1200-start)));
   return {start,duration};
 }
 function burstDirectorValues(d){
@@ -71,7 +117,8 @@ function burstDirectorValues(d){
     rate=unit==='fps'?f:1/f, count=range?Math.ceil(range.duration*rate-1e-9):0,
     seed=$('#burstSeed').value, refs=d.selection(),prompt=$('#clipImagePrompt').value.trim();
   let error='';
-  if(!range)error='Set IN / OUT markers or choose another range.';
+  if(d.continuation&&d.continuation.signature!==pictureSignature(S.shots))error='Source clip changed. Reopen continuation.';
+  else if(!range)error='Set IN / OUT markers or choose another range.';
   else if(!Number.isFinite(range.start)||!Number.isFinite(range.duration)||range.start<0||range.duration<.1||range.start+range.duration>1200.00001)error='Choose a valid range of at least 0.1 s.';
   else if(!Number.isFinite(rate)||rate<.02||rate>240)error='Use 0.02–240 images/sec or up to 50 sec/image.';
   else if(count>burstLimit)error=count.toLocaleString()+' images · maximum '+burstLimit.toLocaleString()+'.';
@@ -115,11 +162,13 @@ function refreshBurstDirector(){
   const estimate=$('#burstEstimate'); estimate.classList.toggle('err',!!v.error);
   estimate.textContent=v.error||v.count.toLocaleString()+' images · '+v.range.duration.toFixed(2)+'s · '+v.fps+' fps MP4';
   const rangeLabel=$('#burstRangeLabel'),defaultScope=d.atHead?'head':'clip';
-  rangeLabel.hidden=scope.value===defaultScope;
+  const overwrites=!!(d.continuation&&v.range&&S.shots.reduce((n,c)=>n+c.duration,0)>v.range.start+.001);
+  rangeLabel.hidden=scope.value===defaultScope&&!overwrites;
   rangeLabel.textContent=v.range&&Number.isFinite(v.range.start)&&Number.isFinite(v.range.duration)?timecode(v.range.start)+' – '+timecode(v.range.start+v.range.duration):'';
+  if(overwrites)rangeLabel.textContent+=' · replaces following footage';
   $('#burstRangeLabel').title='Native burst video up to 240 fps; project export is 24 fps. Stop keeps completed frames.';
   d.button.disabled=!!v.error||!!activeJob()||submitting;
-  d.button.textContent=submitting?'Queuing burst…':'Generate burst';
+  d.button.textContent=submitting?'Queuing burst…':d.continuation?'Generate continuation':'Generate burst';
 }
 async function queueDirectorBurst(){
   const d=burstDirectorCurrent();if(!d||!burstDirectorActive()||d.button.disabled||activeJob()||burstSubmitting===project)return;
@@ -238,4 +287,4 @@ async function burstJob(button){
   const run={project:current,original:task.timeline,expected:pictureSignature(S.shots),ratio:S.ratio,music:storyboardSourceKey(S.music),gap,last:0};
   hide();if(!await burstPlace(run,detail))tell('Cannot place this range. The video remains in Media.');
 }
-Object.assign(handlers,{burstStop,burstFinalize,burstJob});
+Object.assign(handlers,{continueBurst:openBurstContinuation,burstStop,burstFinalize,burstJob});

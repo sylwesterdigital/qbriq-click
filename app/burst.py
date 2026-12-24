@@ -36,6 +36,13 @@ def rate_for(task):
     return Fraction(task["rateNumerator"], task["rateDenominator"])
 
 
+def recipe(task, generated=0):
+    """Editable settings without media IDs; also works for older saved burst jobs."""
+    return dict(prompt=task["prompt"], model=dreamshaper.MODEL, quality=task["quality"],
+                frequency=float(rate_for(task)), unit="fps", continuity=task["continuity"],
+                seed=(task["seed"]+generated)%2**32, **storyboard.local_settings(task,legacy=True))
+
+
 def enqueue(state, assets, obj, pid):
     check(normalize({"shots": obj.get("timeline")}, assets)["shots"] == state["shots"],
           "Picture track changed. Reopen Burst.", 409)
@@ -165,7 +172,7 @@ def publish(worker, job, state, folder, final=False):
             store.require_space(db, job["owner"], max(0, info["size"] - (previous["size"] if previous else 0)))
             info.update(id=output, file=output+".mp4", name="DreamShaper burst · "+str(task["count"])+" images",
                         origin="burst", provider="local", model=dreamshaper.MODEL,
-                        burstFrames=n, burstFps=fps, burstRate=round(float(rate_for(task)),6))
+                        burstFrames=n, burstFps=fps, burstRate=round(float(rate_for(task)),6), burstRecipe=recipe(task,n))
             if previous:
                 # The old prefix is identical, so old timeline/undo snapshots remain valid.
                 (store.files / (candidate+".mp4")).replace(store.files / info["file"])
