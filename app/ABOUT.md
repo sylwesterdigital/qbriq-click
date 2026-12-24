@@ -23,6 +23,7 @@ The local Studio and hosted Studio share the application code but not automatica
 ## 03 — Non-destructive editing and reference authoring
 
 - Picture and music tracks have independent ordering and gap closure. Select, drag, trim, split, duplicate, copy/paste and remove clips. Exact source timing and duration are available through clip controls. Playback speed ranges from 0.25× to 4×.
+- Shift-click selects a range of picture or music clips. Copy retains all selected clips in timeline order; Paste: Append (default) appends to their track, while Paste: Insert places the range at the playhead and shifts only that track. Insert can split an existing clip or fill an empty picture region with a black gap. Source trims, speed and framing are retained; group pastes are one undoable edit. The clipboard is project-local.
 - Slip editing changes the source interval while retaining the timeline boundaries and speed. Freeze-frame insertion creates a resizable still; reverse playback renders a local derivative with source audio when available. Original assets are retained.
 - Playback supports scrubbing, frame and second stepping, zoom and keyboard shortcuts. Music can be appended, replaced or offset. With a score, the edited music drives the output; without it, clip audio is retained.
 - Capture the current timeline or media frame as an image reference. Numbered tags can be inserted into prompts, replaced or removed. A selected timeline range can be rendered as a video reference independently of the final export.

@@ -1,5 +1,10 @@
 # Release history
 
+## v0.2.84
+- Copy the full Shift-selected clip range in timeline order, using immutable clip snapshots that preserve source trims, speed and framing. Right-clicking a selected clip keeps the group selected; the menu displays the clip count. Clipboard is scoped to the open project.
+- Add a compact timeline Paste: Append / Insert toggle. Append defaults to the end of the copied track. Insert places at the exact playhead, splitting a clip if necessary and shifting later clips only on that track. On picture tracks, an empty region is represented by the existing black gap asset; music and captions are not shifted by picture insertion. Audio insertion beyond the music track is rejected.
+- Paste groups atomically, respect clip and duration limits, select the pasted range, and undo or redo the entire operation in one step. Fix stale multi-selection after structural edits. Add offline UI regression coverage for Shift-selection, context menu, keyboard, both modes, trim preservation, gap placement and limits. No new dependencies.
+
 ## v0.2.83
 - Add Continue from last frame to the video director and video clip context menu when local DreamShaper is ready. Extract the actual final displayed source frame before the clip's out point, respecting trims, playback speed and native video timestamps up to 240 fps, without assuming 24 fps.
 - Open the existing compact Burst director with the extracted reference already selected. Recover saved prompt, quality, influence, guidance, cadence, reference mode and next seed from current or older burst jobs. Default to the source clip's duration, bounded by the timeline and burst image limit; display an explicit warning if the chosen duration replaces following footage. Place from the original clip end without altering that clip or shifting the soundtrack; reject changed source timelines before submission.

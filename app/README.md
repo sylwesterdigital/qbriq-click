@@ -1,10 +1,10 @@
-# qbriq.click · v0.2.83
+# qbriq.click · v0.2.84
 
 A single-page music video studio for macOS and Ubuntu. Flask serves the editor and private media. SQLite keeps accounts, edits, prompts, references and render jobs. A separate worker talks to Meta and renders local MP4s with FFmpeg. Frontend libraries, fonts and the sample project ship with the release.
 
-## Updating to v0.2.83
+## Updating to v0.2.84
 
-When the project shows **Saved** and current renders have finished, put the intact `QBRIQ_CLICK_RELEASE_v0.2.83.zip` in `updates/`. The existing watcher picks it up. Refresh Studio after the local service restarts and check the version beside the logo. See ABOUT.md and CHANGELOG.md for the feature inventory and release history.
+When the project shows **Saved** and current renders have finished, put the intact `QBRIQ_CLICK_RELEASE_v0.2.84.zip` in `updates/`. The existing watcher picks it up. Refresh Studio after the local service restarts and check the version beside the logo. See ABOUT.md and CHANGELOG.md for the feature inventory and release history.
 
 ### DreamShaper burst (Apple Silicon Mac)
 With the local model ready, select an image or use Image at playhead, choose DreamShaper, then switch **Still → Burst** in the Image Director. The existing prompt, reference, quality, influence and guidance are shared between modes. Set cadence (images/second or seconds/image) and reference mode; expand **Range & options** for a custom or IN/OUT range, seed and live placement. Click **Generate burst**. Fixed source creates related independent variations; previous frame evolves the sequence. Up to 2,400 images per job. Live placement is on by default: a single MP4 grows at the chosen range and the playhead follows new checkpoints. The soundtrack and everything outside the generated range stay intact. While editing or playing, placement pauses; if the timeline changes, the burst continues in Media. Jobs can place the latest completed video if the saved range still matches.
@@ -120,6 +120,10 @@ Speed and length stay fixed. A video's own sound follows the picture. A separate
 - **Media** — Open a video, scrub to the moment and step with the arrows below it. The last two digits on this counter show the frame within a second, from 00 to 23. Click **Use frame as reference** or press **Shift+F**. This also works on short clips and new renders.
 - The studio saves the still in Media and attaches it as an `@Image` reference. The cut stays in place. The same source frame can be reused. Select **@** to insert its tag in a prompt. Only a confirmed generation sends your chosen references to Meta.
 - Click a reference thumbnail to replace it or its **×** to detach it. Use **Clear all** to empty the reference row. **+ → Import** accepts your own files. The previous video for Continue has a separate remove control.
+
+### Copy / paste multiple clips
+
+Click the first clip and Shift-click the last (in either direction) on the same track. Press **Cmd/Ctrl+C** or right-click the highlighted range and choose Copy. Use **Paste: Append** in the timeline toolbar to append to the end of that track, or click the toggle to switch to **Paste: Insert**. Move the playhead to the insertion point and press **Cmd/Ctrl+V** or choose Paste in the clip actions menu. Insert splits an existing clip at the playhead when needed, moves later clips on that same track, and does not shift other tracks or captions. If picture ends before the playhead, a black gap preserves that empty interval; audio cannot be inserted beyond its track end. Minimum clip lengths and the 180-clip / 20-minute limit still apply. The pasted group retains the original source trims, speed and framing. Undo restores the entire previous arrangement in one step; the clipboard remains available until switching projects.
 
 ### Timeline shortcuts
 

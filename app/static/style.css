@@ -2613,3 +2613,7 @@ kbd {
 
 #continueBurst{width:100%;color:var(--lime);font-size:12px;padding:8px 10px}
 .imageDirectorSelection small{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* Paste mode belongs to the timeline, not the generation director. */
+#timeline .pasteModeLink { flex:0 0 auto; white-space:nowrap; font-size:11px; }
+#timeline .pasteModeLink[aria-pressed="true"] { color:var(--lime); border-color:var(--lime); }

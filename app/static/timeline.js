@@ -18,8 +18,9 @@ function slipLimit(clip) {
 const slipPosition = (start, limit) => 100 * clamp(start / limit, 0, 1) + '%';
 const onMac = /Mac|iPhone|iPad/.test(navigator.platform);
 const slipKey = onMac ? 'Option' : 'Alt';
-const editSnapshot = () => ({ S: structuredClone(S), lane, selected, pos });
+const editSnapshot = () => ({ S: structuredClone(S), lane, selected, pos, multiClips: [...multiClips], selectionAnchor });
 let multiClips = new Set(), selectionAnchor = -1;
+let pasteMode = 'append';
 let clipCopy = null,
   trimDrag = null,
   deriving = false,
@@ -37,7 +38,7 @@ function resetTimeline(clearCopy = true) {
           },
         ]
       : [];
-  if (clearCopy) clipCopy = null;
+  if (clearCopy) { clipCopy = null; pasteMode = 'append'; }
   multiClips.clear(); selectionAnchor = -1;
   lane = S.shots.length || !S.music.length ? 'video' : 'audio';
   selected = clipsFor(lane).length ? 0 : -1;
@@ -139,13 +140,14 @@ function cursorTime(e) {
   const rect = sequence.getBoundingClientRect();
   return ((e.clientX - rect.left) / rect.width) * span();
 }
-function selectElement(el, e, preserve = false) {
+function selectElement(el, e, preserve = false, keepGroup = false) {
   const nextLane = el.dataset.music !== undefined ? 'audio' : 'video';
   const nextIndex = Number(el.dataset.music ?? el.dataset.shot);
-  if (e?.shiftKey && nextLane === lane && selectionAnchor >= 0) {
+  if (e?.shiftKey && nextLane === lane && (selectionAnchor >= 0 || currentClip())) {
+    if (selectionAnchor < 0) selectionAnchor = selected;
     const from = Math.min(selectionAnchor, nextIndex), to = Math.max(selectionAnchor, nextIndex);
     multiClips = new Set(Array.from({length: to - from + 1}, (_, i) => from + i));
-  } else {
+  } else if (!(keepGroup && nextLane === lane && multiClips.has(nextIndex))) {
     multiClips = new Set([nextIndex]);
     selectionAnchor = nextIndex;
   }
@@ -214,24 +216,97 @@ function splitClip() {
     selected = i + 1;
   });
 }
-function copyClip() {
-  if (!currentClip()) return;
-  clipCopy = { lane, clip: { ...currentClip() } };
-  buttons();
-  tell((lane === 'audio' ? 'Music clip' : 'Shot') + ' copied. Paste after a clip in this project.');
+// Copy independent clip values, not references to the original timeline entries.
+function selectedClipIndices() {
+  const list = clipsFor(lane);
+  if (!list[selected]) return [];
+  return multiClips.has(selected)
+    ? [...multiClips].filter(i => Number.isInteger(i) && list[i]).sort((a,b) => a-b)
+    : [selected];
 }
-function pasteClip() {
-  if (!clipCopy || !A[clipCopy.clip.id]) return;
-  const which = clipCopy.lane;
-  const anchor = lane === which ? selected : findAt(pos, clipsFor(which));
-  const at = anchor >= 0 ? anchor + 1 : clipsFor(which).length;
-  insertClip(which, clipCopy.clip, at, which === 'audio' ? 'Pasted music' : 'Pasted shot');
+function syncPasteMode() {
+  const button = $('#pasteModeToggle');
+  if (!button) return;
+  const insert = pasteMode === 'insert';
+  button.textContent = 'Paste: ' + (insert ? 'Insert' : 'Append');
+  button.setAttribute('aria-pressed', String(insert));
+  button.title = insert
+    ? 'Insert at playhead, shifting later clips on the copied track. Click for Append.'
+    : 'Append to the end of the copied track. Click for Insert at playhead.';
+}
+function togglePasteMode() {
+  pasteMode = pasteMode === 'append' ? 'insert' : 'append';
+  syncPasteMode();
+}
+function copyClip() {
+  const indices = selectedClipIndices();
+  if (!indices.length) return;
+  clipCopy = { lane, clips: indices.map(i => structuredClone(clipsFor(lane)[i])) };
+  buttons();
+  tell(indices.length + (indices.length === 1 ? ' clip copied' : ' clips copied') + ' · ' + modLabel + ' V to paste.');
+}
+async function pasteClip() {
+  if (!clipCopy?.clips.length) return;
+  const mode = pasteMode;
+  const which = clipCopy.lane, list = clipsFor(which);
+  const copies = structuredClone(clipCopy.clips);
+  if (!copies.every(c => A[c.id] && (which === 'audio' ? A[c.id].kind === 'audio' : ['image','video'].includes(A[c.id].kind))))
+    return tell('Copied media is no longer available in this project.');
+  // Work in integer milliseconds, the same precision as saved clip timing.
+  const length = list.reduce((sum,c) => sum + Math.round(c.duration * 1000), 0);
+  const time = mode === 'append' ? length : Math.round(pos * 1000);
+  if (!Number.isFinite(time) || time < 0) return tell('Choose a valid playhead position.');
+  const gapLength = Math.max(0, time - length);
+  if (gapLength && which === 'audio')
+    return tell('Playhead is beyond the music track. Move it onto that track or use Append.');
+  if (gapLength && gapLength < 100)
+    return tell('Move the playhead to the cut or at least 0.1 s past it.');
+  let cursor = 0, index = 0, split = null;
+  for (; index < list.length; index++) {
+    const clip = list[index], end = cursor + Math.round(clip.duration * 1000);
+    if (time === cursor) break;
+    if (time < end) {
+      const minimum = which === 'audio' ? 10 : 100;
+      if (time - cursor < minimum || end - time < minimum)
+        return tell('Move the playhead to the cut or at least ' + (minimum / 1000) + ' s inside the clip.');
+      const delta = (time - cursor) / 1000;
+      split = [part(clip, 0, delta), part(clip, delta, clip.duration)];
+      // A rounded source in point must still meet the media's saved bounds.
+      if (split.some(c => c.start > A[c.id].duration ||
+          (A[c.id].kind !== 'image' && c.start + c.duration * (c.speed || 1) > A[c.id].duration + .003)))
+        return tell('Cannot split at this source boundary. Move the playhead slightly.');
+      break;
+    }
+    cursor = end;
+  }
+  if (!fits(which, copies.length + (split ? 1 : 0) + (gapLength ? 1 : 0),
+      copies.reduce((sum,c) => sum + c.duration, 0) + gapLength / 1000)) return;
+  stop();
+  let gap = null;
+  if (gapLength) {
+    const pid = project.id, signature = JSON.stringify(list);
+    const id = await getTimelineGap(pid);
+    if (project.id !== pid || clipsFor(which) !== list || JSON.stringify(list) !== signature ||
+        Math.round(pos * 1000) !== time || pasteMode !== mode || !copies.every(c => A[c.id]))
+      return tell('Timeline changed while preparing the gap. Paste again at the new position.');
+    gap = {id, start: 0, duration: gapLength / 1000};
+  }
+  edit((mode === 'append' ? 'Appended ' : 'Inserted ') + copies.length + (copies.length === 1 ? ' clip' : ' clips'), () => {
+    if (split) list.splice(index, 1, split[0], ...copies, split[1]);
+    else list.splice(index, 0, ...(gap ? [gap, ...copies] : copies));
+    lane = which;
+    selected = index + (split || gap ? 1 : 0);
+    selectionAnchor = selected;
+    multiClips = new Set(copies.map((_,i) => selected + i));
+    pos = time / 1000;
+    if (which === 'video') { imageDirectorMode = 'selection'; imageDirectorKey = ''; }
+  });
+  tell(copies.length + (copies.length === 1 ? ' clip pasted' : ' clips pasted') + ' · ' + (mode === 'append' ? 'Append' : 'Insert'));
 }
 function removeClip() {
   if (!currentClip()) return;
   stop();
-  const indices = [...multiClips].filter(i => i >= 0 && i < clipsFor(lane).length);
-  if (!indices.length) indices.push(selected);
+  const indices = selectedClipIndices();
   const first = Math.min(...indices), at = clipStart(first);
   edit(indices.length > 1 ? `Removed ${indices.length} clips` : (lane === 'audio' ? 'Removed music clip' : 'Removed shot'), () => {
     for (const i of indices.sort((a,b) => b-a)) clipsFor(lane).splice(i, 1);
@@ -698,7 +773,9 @@ function openClipMenu(x, y, focus = false) {
     a = s ? A[s.id] : null;
   if (!a && !clipCopy) return;
   const isMovie = a?.kind === 'video';
-  clipMenu.innerHTML = `<div class="menuLabel">${s ? esc(a.name) + ' · ' + s.duration + ' s' : 'Timeline'}</div>
+  const count = selectedClipIndices().length;
+  const copied = clipCopy?.clips.length || 0;
+  clipMenu.innerHTML = `<div class="menuLabel">${count > 1 ? count + ' clips selected' : s ? esc(a.name) + ' · ' + s.duration + ' s' : 'Timeline'}</div>
     ${s && a.kind !== 'image' ? `<label>${icon('Timer')}Speed<select id="speed" aria-label="Playback speed">${rates.map((r) => `<option value="${r}" ${r === (s.speed || 1) ? 'selected' : ''}>${r}×</option>`).join('')}</select></label>` : ''}
     ${
       isMovie
@@ -711,9 +788,9 @@ function openClipMenu(x, y, focus = false) {
     ${s ? menuButton('trim', slipLimit(s) ? 'Trim or slip…' : 'Trim clip…', 'SlidersHorizontal') + menuButton('split', 'Split at playhead', 'Scissors', 'S') + '<hr>' : ''}
     ${s && lane==='video' && a.origin!=='timeline-gap' ? `<label>Framing<select id="menuFraming" aria-label="Selected clip framing"><option value="cover" ${s.fit==='cover'?'selected':''}>Fill frame</option><option value="contain" ${s.fit!=='cover'?'selected':''}>Entire image</option></select></label>` : ''}
     ${s && lane==='video' ? menuButton('procedural','Procedural FX…','Grid2x2') : ''}
-    ${s ? menuButton('duplicate', 'Duplicate', 'Copy', 'Shift D') + menuButton('copy', 'Copy', 'Copy', modLabel + ' C') : ''}
-    ${menuButton('paste', 'Paste', 'FolderPlus', modLabel + ' V', !clipCopy)}
-    ${s ? `<div class="moveRow">${menuButton('moveLeft', 'Left', 'MoveLeft', '', selected === 0)}${menuButton('moveRight', 'Right', 'MoveRight', '', selected === clipsFor(lane).length - 1)}</div><hr>` + menuButton('remove', 'Remove clip', 'Trash2', 'X') : ''}`;
+    ${s ? menuButton('duplicate', 'Duplicate', 'Copy', 'Shift D') + menuButton('copy', count > 1 ? 'Copy ' + count + ' clips' : 'Copy clip', 'Copy', modLabel + ' C') : ''}
+    ${menuButton('paste', 'Paste' + (copied > 1 ? ' ' + copied + ' clips' : '') + ' · ' + (pasteMode === 'append' ? 'Append' : 'Insert'), 'FolderPlus', modLabel + ' V', !copied)}
+    ${s ? `<div class="moveRow">${menuButton('moveLeft', 'Left', 'MoveLeft', '', selected === 0)}${menuButton('moveRight', 'Right', 'MoveRight', '', selected === clipsFor(lane).length - 1)}</div><hr>` + menuButton('remove', count > 1 ? 'Remove ' + count + ' clips' : 'Remove clip', 'Trash2', 'X') : ''}`;
   if ($('#speed')) $('#speed').onchange = (e) => changeSpeed(+e.target.value);
   if ($('#menuFraming')) $('#menuFraming').onchange = e => setClipFraming(
     multiClips.has(selected) ? [...multiClips] : [selected], e.target.value);
@@ -731,7 +808,7 @@ sequence.oncontextmenu = (e) => {
   if (trimDrag) return;
   document.activeElement?.blur();
   stop();
-  selectElement(el, e, true);
+  selectElement(el, e, true, true);
   openClipMenu(e.clientX, e.clientY + 10);
 };
 document.addEventListener('pointerdown', (e) => {
@@ -749,7 +826,8 @@ function shortcuts() {
     ['Cancel a trim or slip', 'Esc'],
     ['Remove selected clip', 'X / Delete / Backspace'],
     ['Duplicate', 'Shift D'],
-    ['Copy / paste', modLabel + ' C / ' + modLabel + ' V'],
+    ['Select a range of clips', 'Shift + click'],
+    ['Copy selection / paste', modLabel + ' C / ' + modLabel + ' V'],
     ['Split at playhead', 'S'],
     ['Play backwards / forward', 'R'],
     ['Use frame as reference', 'Shift F'],
@@ -764,7 +842,7 @@ function shortcuts() {
   ];
   show(
     'Keyboard shortcuts',
-    `<p>Drag an edge to trim. Hover over a trimmed video or music clip and drag ↔ Slip left for earlier material or right for later. Both cuts stay fixed. Drag the clip body to reorder.</p>
+    `<p>Drag an edge to trim. Hover over a trimmed video or music clip and drag ↔ Slip left for earlier material or right for later. Both cuts stay fixed. Drag the clip body to reorder. Shift-click to select a range, then copy it. Use Paste: Append or Paste: Insert in the timeline toolbar before pasting. Insert splits the clip at the playhead and shifts only the copied track.</p>
     <div class="keyRows">${rows.map(([label, key]) => `<div>${label}<kbd>${key}</kbd></div>`).join('')}</div>
     <p>Shift F also works in a Media video. It attaches a still without changing the cut. F inserts a 2 s hold. Removing a clip leaves its file in Media. Text fields keep their usual shortcuts.</p>`,
   );
@@ -779,6 +857,7 @@ Object.assign(handlers, {
   split: splitClip,
   copy: copyClip,
   paste: pasteClip,
+  pasteMode: togglePasteMode,
   duplicate: () =>
     insertClip(
       lane,

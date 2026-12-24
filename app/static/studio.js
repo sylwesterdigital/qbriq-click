@@ -288,7 +288,18 @@ function edit(label, mutate, repaint = true) {
   redo = [];
   const oldGuide = repaint && S.guide && S.prompt.includes('@Audio') ? tags() : null;
   const oldPrompt = S.prompt;
+  const beforeLane = lane, beforeSelected = selected, beforeSelection = multiClips;
+  const beforeClips = clipsFor(lane).slice();
   mutate();
+  // A structural edit must not leave old index-based selections on other clips.
+  // Batch operations that explicitly set a new selection keep it.
+  if (beforeSelection === multiClips &&
+      (beforeLane !== lane || beforeSelected !== selected ||
+       beforeClips.length !== clipsFor(lane).length ||
+       beforeClips.some((c,i) => c !== clipsFor(lane)[i]))) {
+    multiClips = new Set(currentClip() ? [selected] : []);
+    selectionAnchor = currentClip() ? selected : -1;
+  }
   if (repaint) syncMusicFields();
   if (oldGuide && !S.guide && S.prompt === oldPrompt && label !== 'Restored edit') updateTags(oldGuide);
   schedule(label);
@@ -299,7 +310,11 @@ function travel(src, dst, label) {
   if (!src.length) return;
   stop();
   dst.push(editSnapshot());
-  ({ S, selected, lane, pos } = src.pop());
+  const snapshot = src.pop();
+  ({ S, selected, lane, pos } = snapshot);
+  multiClips = new Set(snapshot.multiClips || []);
+  selectionAnchor = snapshot.selectionAnchor ?? -1;
+  imageDirectorKey = '';
   lastEdit = '';
   schedule(label);
   paint();
@@ -310,6 +325,7 @@ function buttons() {
   for (let act of ['split', 'duplicate', 'remove', 'trim'])
     $('#timeline [data-act=' + act + ']').disabled = !currentClip();
   $('#timeline [data-act=clipMenu]').disabled = !currentClip() && !clipCopy;
+  syncPasteMode();
   imageDirector();
 }
 function paint() {
