@@ -1,5 +1,10 @@
 # Release history
 
+## v0.2.82
+- Integrate DreamShaper Burst directly into the Image Director and Image at playhead. Switch Still/Burst in the existing generation stack; reuse the selected reference, edited prompt, quality, image influence and guidance without duplicating controls or opening a modal.
+- Show compact cadence and reference-mode controls, with range, seed and live-follow options collapsed by default. The single generation action changes to Generate burst, shows an inline image-count estimate and validates the current selection. Remove the separate toolbar Burst button. Keep the existing worker, checkpoint video placement and Stop & keep frames functionality.
+- Add offline director regressions for mode switching, source and prompt reuse, frequency and range validation, shared inference settings, and submitting without a popup. No runtime dependency or model changes.
+
 ## v0.2.81
 - Add Mac-only DreamShaper Burst with fixed-source or evolving image-to-image reference, adjustable influence, prompt guidance, quality and seed. Choose selected clip, playhead, IN/OUT or a custom range; set cadence from one image per 50 seconds to 240 images per second (maximum 2,400 generated images per job).
 - Generate each still once, encode its held frames and progressively publish one growing silent H.264 MP4 at 24–240 fps. Live mode follows the most recent published frame, replaces only the requested range without moving other footage, and preserves the soundtrack. Dense bursts publish checkpoints rather than thousands of timeline clips. The existing project exporter remains 24 fps; cadence does not represent real-time model speed.

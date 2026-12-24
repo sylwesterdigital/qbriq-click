@@ -2,8 +2,9 @@
 const fs=require('fs'),vm=require('vm'),assert=require('assert/strict'),path=require('path');
 const js=fs.readFileSync(path.join(__dirname,'../static/storyboard.js'),'utf8');
 const studio=fs.readFileSync(path.join(__dirname,'../static/studio.js'),'utf8');
+const burst=fs.readFileSync(path.join(__dirname,'../static/burst.js'),'utf8');
 const nodes=new Map();
-function node(id){if(!nodes.has(id))nodes.set(id,{id,hidden:false,style:{},dataset:{},classList:{toggle(){}},querySelectorAll:()=>[],replaceChildren(){},setAttribute(k,v){this[k]=v},getAttribute(k){return this[k]},removeAttribute(k){delete this[k]},value:'',innerHTML:'',textContent:'',pause(){},load(){}});return nodes.get(id)}
+function node(id){if(!nodes.has(id))nodes.set(id,{id,hidden:false,style:{},dataset:{},classList:{toggle(){},remove(){}},querySelectorAll:()=>[],replaceChildren(){},addEventListener(k,fn){this['on'+k]=fn},setAttribute(k,v){this[k]=v},getAttribute(k){return this[k]},removeAttribute(k){delete this[k]},value:'',innerHTML:'',textContent:'',pause(){},load(){}});return nodes.get(id)}
 const panel=node('#imageDirector');
 Object.defineProperty(panel,'innerHTML',{set(v){this.markup=v;for(const id of ['#clipImagePrompt','#clipImageModel','#clipImageQuality','#headImageDuration','#clipImageGenerate','#clipInfluence','#clipGuidance'])nodes.delete(id);
 node('#clipImagePrompt').value=v.match(/id="clipImagePrompt"[^>]*>(.*?)<\/textarea>/s)[1];
@@ -15,12 +16,21 @@ for(const id of ['clipInfluence','clipGuidance']){
 }
 const dur=v.match(/id="headImageDuration"[^>]*value="([^"]+)"/);
 if(dur)node('#headImageDuration').valueAsNumber=Number(dur[1]);
+for(const id of ['burstMode','clipBurstMode','clipBurstSettings','burstStillMode','burstSequenceMode','burstFrequency','burstUnit','burstContinuity','burstScope','burstStart','burstDuration','burstSeed','burstLive','burstEstimate','burstRangeLabel','burstCustomRange','clipPlacementHint'])nodes.delete('#'+id);
+if(v.includes('id="clipBurstMode"')){
+ for(const [id,val] of Object.entries({burstFrequency:'2',burstUnit:'fps',burstContinuity:'anchor',burstSeed:'',burstStart:'',burstDuration:''})){
+  const n=node('#'+id);n.value=val;
+  if(['burstFrequency','burstSeed','burstStart','burstDuration'].includes(id))Object.defineProperty(n,'valueAsNumber',{get(){return this.value===''?NaN:Number(this.value)},set(x){this.value=String(x)}});
+ }
+ node('#burstLive').checked=true;
+}
 },get(){return this.markup}});
 const startState={ratio:'16:9',shots:[{id:'original',start:0,duration:8}],music:[{id:'song',start:0,duration:40}],refs:[],duration:8,storyboard:{model:'grok-imagine-image-2.0',quality:'preview',captions:[{start:20,end:23.4,text:'Behind the router'},{start:25,end:30,text:'Next line'}]}};
 const original={id:'original',kind:'image',name:'Original',imageGeneration:{prompt:'Old prompt',model:'grok-imagine-image-2.0',quality:'preview'}};
 const generated={id:'new',kind:'image',name:'New',imageGeneration:{prompt:'New prompt',model:'grok-imagine-image-2.0',quality:'preview'}};
-let submitted,gapCalls=0,modalCalls=0,result,jobList=[],toasts=[],undos=[];
-const c={structuredClone,console,window:{innerWidth:1400},document:{},$:(id)=>node(id),S:structuredClone(startState),A:{original},lane:'video',selected:0,project:{id:'project',jobs:[],assets:[original]},pos:2,handlers:{},body:{dataset:{}},modal:{open:false},cleanup:()=>{},file:id=>id,esc:s=>String(s??''),timecode:n=>String(n),money:c=>String(c),icon:()=>'',currentClip:()=>c.S.shots[c.selected],clipStart:(i=c.selected)=>c.S.shots.slice(0,i).reduce((n,s)=>n+s.duration,0),activeJob:()=>false,confirm:()=>true,tell:m=>toasts.push(m),report:e=>{throw e},hide:()=>{},edit:(label,mutate)=>{undos.push(structuredClone(c.S));mutate();c.sync(true)},multiClips:new Set([0]),selectionAnchor:0,show:(title,html)=>{modalCalls++;node('#applyStoryboard').disabled=false},clipsFor:()=>c.S.shots,findAt:(t,clips)=>{let end=0;return clips.findIndex(s=>(end+=s.duration)>t+0.000001)},roundTime:n=>Math.round(n*1000)/1000,sourceTime:()=>0,fits:()=>true,mediaBin:()=>{},refreshStorage:()=>{},total:()=>c.S.shots.reduce((n,s)=>n+s.duration,0),span:()=>40,track:()=>40,clamp:(x,l,h)=>Math.max(l,Math.min(h,x)),performance:{now:()=>0},playing:false,showId:null,still:node('#still'),movie:node('#movie'),audio:node('#audio'),syncMusic:()=>{},syncCaptions:()=>{},moveNeedle:()=>{},highlightClips:()=>c.imageDirector(),cancelAnimationFrame:()=>{},tick:0,origin:0,base:0,pollTimer:0,clearTimeout:()=>{},pending:new Set(),jobsUI:()=>{},planPoll:()=>{},deriving:false,trimDrag:null,endpoint:(x='')=>'/api/projects/project'+x,api:async(url,method)=>{
+let submitted,submittedBurst,gapCalls=0,modalCalls=0,result,jobList=[],toasts=[],undos=[],inOut=null;
+const c={structuredClone,console,uid:()=> 'burst-job',flush:async()=>{},readExportRange:()=>inOut,window:{innerWidth:1400},document:{},$:(id)=>node(id),S:structuredClone(startState),A:{original},lane:'video',selected:0,project:{id:'project',jobs:[],assets:[original]},pos:2,handlers:{},body:{dataset:{}},modal:{open:false},cleanup:()=>{},file:id=>id,esc:s=>String(s??''),timecode:n=>String(n),money:c=>String(c),icon:()=>'',currentClip:()=>c.S.shots[c.selected],clipStart:(i=c.selected)=>c.S.shots.slice(0,i).reduce((n,s)=>n+s.duration,0),activeJob:()=>false,confirm:()=>true,tell:m=>toasts.push(m),report:e=>{throw e},hide:()=>{},edit:(label,mutate)=>{undos.push(structuredClone(c.S));mutate();c.sync(true)},multiClips:new Set([0]),selectionAnchor:0,show:(title,html)=>{modalCalls++;node('#applyStoryboard').disabled=false},clipsFor:()=>c.S.shots,findAt:(t,clips)=>{let end=0;return clips.findIndex(s=>(end+=s.duration)>t+0.000001)},roundTime:n=>Math.round(n*1000)/1000,sourceTime:()=>0,fits:()=>true,mediaBin:()=>{},refreshStorage:()=>{},total:()=>c.S.shots.reduce((n,s)=>n+s.duration,0),span:()=>40,track:()=>40,clamp:(x,l,h)=>Math.max(l,Math.min(h,x)),performance:{now:()=>0},playing:false,showId:null,still:node('#still'),movie:node('#movie'),audio:node('#audio'),syncMusic:()=>{},syncCaptions:()=>{},moveNeedle:()=>{},highlightClips:()=>c.imageDirector(),cancelAnimationFrame:()=>{},tick:0,origin:0,base:0,pollTimer:0,clearTimeout:()=>{},pending:new Set(),jobsUI:()=>{},planPoll:()=>{},deriving:false,trimDrag:null,endpoint:(x='')=>'/api/projects/project'+x,api:async(url,method,payload)=>{
+ if(url==='/api/projects/project/jobs'&&method==='POST'){submittedBurst=structuredClone(payload);return {id:payload.id};}
  if(url==='/api/projects/project/jobs')return {items:jobList};
  if(url==='/api/projects/project/jobs/job/storyboard')return result;
  if(url==='/api/projects/project')return {assets:[original,generated]};
@@ -28,6 +38,7 @@ const c={structuredClone,console,window:{innerWidth:1400},document:{},$:(id)=>no
 }};
 vm.createContext(c);
 vm.runInContext(js,c);
+vm.runInContext(burst,c);
 vm.runInContext(studio.slice(studio.indexOf('function indexAt('),studio.indexOf('function jump(')),c);
 vm.runInContext(studio.slice(studio.indexOf('async function poll()'),studio.indexOf('async function queue(')),c);
 c.storyboardQueue=(_kind,_button,extra)=>{submitted=structuredClone(extra)};
@@ -51,10 +62,56 @@ c.storyboardQueue=(_kind,_button,extra)=>{submitted=structuredClone(extra)};
  node('#clipImageGenerate').onclick();
  assert.equal(submitted.model,'local-dreamshaper-7-lcm');assert.equal(submitted.cents,0);assert.deepEqual(submitted.imageRefs,['original']);
  assert.equal(submitted.localStrength,.15);assert.equal(submitted.localGuidance,4.2);
+ // Burst is a second mode of the same director, not a popup or duplicate form.
+ assert.equal(node('#clipBurstMode').hidden,false);
+ assert.equal(node('#clipBurstSettings').hidden,true);
+ const originalPrompt=node('#clipImagePrompt');
+ originalPrompt.value='Edited prompt retained';
+ node('#burstSequenceMode').onclick();
+ assert.equal(node('#clipBurstSettings').hidden,false);
+ assert.equal(node('#clipImageGenerate').textContent,'Generate burst');
+ assert.equal(node('#clipImagePrompt'),originalPrompt);
+ assert.equal(node('#clipInfluence').value,'85');
+ assert.match(node('#burstEstimate').textContent,/16 images/);
+ assert.doesNotMatch(panel.innerHTML,/id="burstPrompt"|id="burstQuality"|id="burstSource"/);
+ node('#clipSelfRef').onclick();assert.equal(node('#clipImageGenerate').disabled,true);
+ assert.match(node('#burstEstimate').textContent,/reference image/);
+ node('#clipSelfRef').onclick();assert.equal(node('#clipImageGenerate').disabled,false);
+ node('#burstFrequency').value='240';node('#burstFrequency').oninput();
+ assert.match(node('#burstEstimate').textContent,/1,920 images/);
+ node('#burstUnit').value='interval';node('#burstUnit').onchange();
+ assert.ok(Math.abs(node('#burstFrequency').valueAsNumber-1/240)<1e-10);
+ node('#burstUnit').value='fps';node('#burstUnit').onchange();
+ node('#burstFrequency').value='2';node('#burstFrequency').oninput();
+ node('#burstScope').value='test';node('#burstScope').onchange();
+ assert.match(node('#burstEstimate').textContent,/Set IN/);
+ inOut={start:24,frames:96};node('#burstScope').onchange();
+ assert.match(node('#burstEstimate').textContent,/8 images/);
+ node('#burstScope').value='custom';node('#burstScope').onchange();
+ assert.equal(node('#burstCustomRange').hidden,false);
+ node('#burstStart').value='1';node('#burstDuration').value='2';node('#burstDuration').oninput();
+ node('#burstContinuity').value='previous';node('#burstSeed').value='12';
+ node('#clipImageQuality').value='hd';node('#clipImageQuality').onchange();
+ const oldPoll=c.poll;c.poll=async()=>{};
+ await node('#clipImageGenerate').onclick();
+ assert.equal(submittedBurst.kind,'burst');
+ assert.equal(submittedBurst.start,1);assert.equal(submittedBurst.duration,2);
+ assert.equal(submittedBurst.prompt,'Edited prompt retained');
+ assert.equal(submittedBurst.reference,'original');
+ assert.equal(submittedBurst.quality,'hd');assert.equal(submittedBurst.localStrength,.15);assert.equal(submittedBurst.localGuidance,4.2);
+ assert.equal(submittedBurst.continuity,'previous');assert.equal(submittedBurst.seed,12);
+ assert.equal(modalCalls,0);
+ c.pending.clear();c.burstClear();c.poll=oldPoll;
+ node('#burstStillMode').onclick();
+ assert.equal(node('#clipBurstSettings').hidden,true);
+ assert.equal(node('#clipImageGenerate').textContent,'Generate variation');
+ assert.equal(node('#clipImagePrompt').value,'Edited prompt retained');
+
  node('#clipSelfRef').onclick();assert.equal(node('#clipInfluenceRow').hidden,true);
  node('#clipImageGenerate').onclick();assert.deepEqual(submitted.imageRefs,[]);
  node('#clipImageModel').value='meta';node('#clipImageModel').onchange();
  assert.equal(node('#clipLocalControls').hidden,true);
+ assert.equal(node('#clipBurstMode').hidden,true);
  node('#clipImageGenerate').onclick();assert.equal(submitted.localStrength,undefined);
  // Selecting a previously generated local asset restores its exact settings.
  original.imageGeneration={prompt:'Old prompt',model:'local-dreamshaper-7-lcm',quality:'preview',localStrength:.12,localGuidance:3.7};

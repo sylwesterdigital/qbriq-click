@@ -1,13 +1,13 @@
-# qbriq.click · v0.2.81
+# qbriq.click · v0.2.82
 
 A single-page music video studio for macOS and Ubuntu. Flask serves the editor and private media. SQLite keeps accounts, edits, prompts, references and render jobs. A separate worker talks to Meta and renders local MP4s with FFmpeg. Frontend libraries, fonts and the sample project ship with the release.
 
-## Updating to v0.2.81
+## Updating to v0.2.82
 
-When the project shows **Saved** and current renders have finished, put the intact `QBRIQ_CLICK_RELEASE_v0.2.81.zip` in `updates/`. The existing watcher picks it up. Refresh Studio after the local service restarts and check the version beside the logo. See ABOUT.md and CHANGELOG.md for the feature inventory and release history.
+When the project shows **Saved** and current renders have finished, put the intact `QBRIQ_CLICK_RELEASE_v0.2.82.zip` in `updates/`. The existing watcher picks it up. Refresh Studio after the local service restarts and check the version beside the logo. See ABOUT.md and CHANGELOG.md for the feature inventory and release history.
 
 ### DreamShaper burst (Apple Silicon Mac)
-With the local model ready, select an image and click **Burst** above the timeline. Choose the source, prompt, influence, guidance, quality, seed, range and cadence (images/second or seconds/image). Fixed source creates related independent variations; previous frame evolves the sequence. Up to 2,400 images per job. Live placement is on by default: a single MP4 grows at the chosen range and the playhead follows new checkpoints. The soundtrack and everything outside the generated range stay intact. While editing or playing, placement pauses; if the timeline changes, the burst continues in Media. Jobs can place the latest completed video if the saved range still matches.
+With the local model ready, select an image or use Image at playhead, choose DreamShaper, then switch **Still → Burst** in the Image Director. The existing prompt, reference, quality, influence and guidance are shared between modes. Set cadence (images/second or seconds/image) and reference mode; expand **Range & options** for a custom or IN/OUT range, seed and live placement. Click **Generate burst**. Fixed source creates related independent variations; previous frame evolves the sequence. Up to 2,400 images per job. Live placement is on by default: a single MP4 grows at the chosen range and the playhead follows new checkpoints. The soundtrack and everything outside the generated range stay intact. While editing or playing, placement pauses; if the timeline changes, the burst continues in Media. Jobs can place the latest completed video if the saved range still matches.
 
 The native silent source uses 24, 30, 48, 60, 120 or 240 fps according to cadence. Slower cadences hold images for the selected interval. Project exports still output 24 fps. Model generation speed is independent of output cadence; very dense bursts take substantial time. **Stop & keep frames** stops subsequent generations, allows the current inference a short grace period and then interrupts it if needed. All committed images are kept in one playable video; a partial prefix shorter than 0.1 seconds holds its last image to meet the editor minimum. If saving fails, **Finalize saved frames** in Jobs retries without generating additional images. Local inference incurs no API charges.
 

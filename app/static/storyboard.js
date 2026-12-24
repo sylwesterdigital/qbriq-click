@@ -897,6 +897,7 @@ function updateImageDirectorJob(){
   button.disabled=!!job||$('#clipImageModel')?.value==='';
   note.hidden=!job;
   note.textContent=job?[jobModelLabel(job),job.message||'Waiting for worker'].filter(Boolean).join(' · '):'';
+  if(typeof refreshBurstDirector==='function')refreshBurstDirector();
 }
 function openImageAtPlayhead(){
   stop();
@@ -936,6 +937,7 @@ function imageDirector(){
       input.max=String(Math.max(0,roundTime(1200-start)));
       $('#headImageRange').textContent=timecode(start)+' – '+timecode(start+(input.valueAsNumber||0));
     }else $('#clipImageTime').textContent=clipLabel;
+    if(typeof refreshBurstDirector==='function')refreshBurstDirector();
     return;
   }
   imageDirectorKey=key;
@@ -963,9 +965,10 @@ function imageDirector(){
     <small id="clipImageCost" role="status"></small>
     <div id="clipModelCheckRow" class="row" hidden><button id="clipModelCheck" class="subtle compact" type="button">Check model access</button></div>
     <div id="clipModelCheckResult" class="providerResult" hidden role="status" aria-live="polite"></div>
+    ${typeof burstDirectorMarkup==='function'&&storyLocalAvailable()?burstDirectorMarkup(atHead):''}
     <div class="imageDirectorActions"><button class="primary" id="clipImageGenerate">${atHead?'Generate image':'Generate variation'}</button><button class="icon outline" id="clipImageJobs" title="Results and jobs" aria-label="Results and jobs">${icon('Clock')}</button></div>
     <small id="imageJobStatus" role="status" aria-live="polite" hidden></small>
-    <small>${atHead?'Places automatically at this range. Undo restores the previous cut.':'Replaces only this section. Undo restores the original.'}</small>
+    <small id="clipPlacementHint">${atHead?'Places automatically at this range. Undo restores the previous cut.':'Replaces only this section. Undo restores the original.'}</small>
     </div>`;
   panel.scrollTop=0;
   const model=$('#clipImageModel'), quality=$('#clipImageQuality'), button=$('#clipImageGenerate'), picker=$('#clipRefPicker');
@@ -1009,6 +1012,7 @@ function imageDirector(){
     refreshLocalControls('clip',storyLocal(model.value),selection().length>0);
     if(storyLocal(model.value))$('#clipImageCost').textContent=selection().length?'Local · image-to-image · no API charges':'Local · text-to-image · no API charges';
     renderChosen();renderPicker();
+    if(typeof refreshBurstDirector==='function')refreshBurstDirector();
   }
   function update(){
     $('#clipModelCheckRow').hidden=!model.value||model.value==='meta'||storyLocal(model.value);
@@ -1035,9 +1039,11 @@ function imageDirector(){
     selfRef=!selfRef;refreshRefs();
   };
   update();
+  if(typeof bindBurstDirector==='function'&&storyLocalAvailable())bindBurstDirector({atHead,model,quality,selection,button});
   updateImageDirectorJob();
   $('#clipImageJobs').onclick=()=>jobPanel();
   button.onclick=()=>{
+    if(typeof burstDirectorActive==='function'&&burstDirectorActive())return queueDirectorBurst();
     if(activeJob())return tell('Wait for the current job.');
     if(!model.value||!storyModelAvailable(model.value))return tell('Choose an available model.');
     stop();

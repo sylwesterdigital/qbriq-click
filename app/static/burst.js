@@ -3,81 +3,147 @@
 let burstRun=null;
 const burstLimit=2400;
 const burstFps=rate=>[24,30,48,60,120,240].find(n=>n>=rate);
-function burstPanel(){
-  if(!storyLocalAvailable())return tell('DreamShaper must be ready on this Mac.');
-  if(activeJob())return jobPanel();
-  stop();
-  const current=project, snapshot=structuredClone(S.shots), index=pictureIndexAtHead(), selectedClip=S.shots[index], selectedAsset=A[selectedClip?.id];
-  const sources=Object.values(A).filter(a=>a.kind==='image'&&a.origin!=='timeline-gap');
-  if(!sources.length)return tell('Import or generate a source image first.');
-  const reference=selectedAsset?.kind==='image'?selectedAsset:sources[0];
-  const head=roundTime(pos), range=readExportRange();
-  const scopes={head:{start:head,duration:roundTime(Math.min(8,1200-head))}};
-  if(selectedClip)scopes.clip={start:roundTime(clipStart(index,'video')),duration:selectedClip.duration};
-  if(range)scopes.test={start:roundTime(range.start/24),duration:roundTime(range.frames/24)};
-  const chosen=selectedClip?'clip':range?'test':'head';
-  const prompt=reference.imageGeneration?.prompt||S.prompt||S.storyboard?.captions?.find(c=>c.start<=head&&c.end>head)?.text||'Preserve the source composition, subtle variation';
-  show('DreamShaper burst',`<form id="burstForm" class="stack">
-    <div class="burstSource"><img id="burstSourcePreview" src="${file(reference.id,true)}" alt=""><label>Source image<select id="burstSource">${sources.map(a=>`<option value="${a.id}" ${a.id===reference.id?'selected':''}>${esc(a.name)}</option>`).join('')}</select></label></div>
-    <label>Prompt<textarea id="burstPrompt" maxlength="10000" rows="4">${esc(prompt)}</textarea></label>
-    <label>Timeline range<select id="burstScope"><option value="head">From playhead</option>${scopes.clip?'<option value="clip">Selected clip</option>':''}${scopes.test?'<option value="test">IN / OUT range</option>':''}<option value="custom">Custom</option></select></label>
-    <div class="row"><label>Start (s)<input id="burstStart" type="number" min="0" max="1199.9" step=".001"></label><label>Duration (s)<input id="burstDuration" type="number" min=".1" max="1200" step=".001"></label></div>
-    <div class="row"><label>Frequency<input id="burstFrequency" type="number" min=".02" max="240" step="any" value="2"></label><label>Unit<select id="burstUnit"><option value="fps">Images / second</option><option value="interval">Seconds / image</option></select></label></div>
-    <div class="row"><label>Reference mode<select id="burstContinuity"><option value="anchor">Fixed source · stable</option><option value="previous">Previous frame · evolving</option></select></label><label>Quality<select id="burstQuality"><option value="preview">Preview · 4 steps</option><option value="hd">HD · up to 8 steps</option></select></label></div>
-    ${localControls('burst',{localStrength:Math.min(reference.imageGeneration?.localStrength??.15,.15),localGuidance:Math.min(reference.imageGeneration?.localGuidance??4,4)})}
-    <label>Seed <input id="burstSeed" type="number" min="0" max="4294967295" step="1" placeholder="Random"></label>
-    <label class="storyCheck"><input id="burstLive" type="checkbox" checked> Place growing video and follow the playhead</label>
-    <div id="burstEstimate" class="note" role="status"></div>
-    <p class="small">Frequency sets the video timing, not generation speed. Each still is generated locally; dense bursts may take a long time. Source MP4 retains up to 240 fps; standard project exports remain 24 fps. Stop keeps completed frames.</p>
-    <div class="actions"><button type="button" class="subtle" data-act="close">Cancel</button><button id="burstGenerate" type="submit" class="primary">Start burst</button></div>
-  </form>`,true);
-  const form=$('#burstForm'), scope=$('#burstScope'), start=$('#burstStart'), duration=$('#burstDuration'), frequency=$('#burstFrequency'), unit=$('#burstUnit'), button=$('#burstGenerate');
-  scope.value=chosen;
-  function setScope(){
-    const r=scopes[scope.value];if(r){start.value=r.start;duration.value=r.duration;}
-    start.disabled=duration.disabled=scope.value!=='custom';refresh();
-  }
-  function values(){
-    const f=frequency.valueAsNumber, rate=unit.value==='fps'?f:1/f, a=roundTime(start.valueAsNumber),d=roundTime(duration.valueAsNumber);
-    const count=Math.ceil(d*rate-1e-9);
-    return {f,rate,a,d,count,fps:burstFps(rate)};
-  }
-  function refresh(){
-    const v=values();let error='';
-    if(!Number.isFinite(v.a)||!Number.isFinite(v.d)||v.a<0||v.d<.1||v.a+v.d>1200.00001)error='Choose a range of at least 0.1 seconds inside the timeline.';
-    else if(!Number.isFinite(v.rate)||v.rate<.02||v.rate>240)error='Choose one image per 50 seconds up to 240 images per second.';
-    else if(v.count>burstLimit)error=v.count.toLocaleString()+' images exceed the '+burstLimit+' image limit. Reduce duration or frequency.';
-    else if(!$('#burstPrompt').value.trim())error='Enter a prompt.';
-    else try{artworkSequence(snapshot,[{start:v.a,end:v.a+v.d}],new Map([[0,'generated']]),null);}catch(e){error=e.message;}
-    const seed=$('#burstSeed');if(seed.value!==''&&(!Number.isInteger(seed.valueAsNumber)||seed.valueAsNumber<0||seed.valueAsNumber>4294967295))error='Choose a valid integer seed.';
-    button.disabled=!!error||!!activeJob();
-    $('#burstEstimate').textContent=error||v.count.toLocaleString()+' generated images · '+v.d.toFixed(3)+' s · '+v.fps+' fps MP4 · no API charges';
-    refreshLocalControls('burst',true,true);
-  }
-  scope.onchange=setScope;
-  unit.onchange=()=>{
-    frequency.min=unit.value==='fps'?.02:1/240;frequency.max=unit.value==='fps'?240:50;
-    frequency.value=unit.value==='fps'?2:1;refresh();
+// The Image Director owns the source, prompt, quality and influence. Burst only
+// adds sequence-specific controls; switching modes never rebuilds that form.
+let burstDirector=null, burstSubmitting=null;
+function burstDirectorMarkup(atHead){
+  return `<div id="clipBurstMode" class="burstMode" role="group" aria-label="Generate still or burst" hidden>
+    <button type="button" id="burstStillMode" aria-pressed="true">Still</button>
+    <button type="button" id="burstSequenceMode" aria-pressed="false">${icon('Film')} Burst</button>
+  </div>
+  <div id="clipBurstSettings" class="burstInline" hidden>
+    <div class="burstGrid"><label>Frequency<input id="burstFrequency" type="number" min=".02" max="240" step="any" value="2"></label><label>Unit<select id="burstUnit"><option value="fps">Images / sec</option><option value="interval">Sec / image</option></select></label></div>
+    <label class="burstRefMode">Reference<select id="burstContinuity"><option value="anchor">Fixed source</option><option value="previous">Previous frame</option></select></label>
+    <details id="burstAdvanced" class="imageRefPicker"><summary>Range &amp; options</summary>
+      <div class="burstAdvancedGrid">
+        <label>Timeline range<select id="burstScope">${atHead?'':'<option value="clip">Selected clip</option>'}<option value="head">From playhead</option><option value="test">IN / OUT range</option><option value="custom">Custom</option></select></label>
+        <div id="burstCustomRange" class="burstGrid" hidden><label>Start (s)<input id="burstStart" type="number" min="0" max="1199.9" step=".001"></label><label>Duration (s)<input id="burstDuration" type="number" min=".1" max="1200" step=".001"></label></div>
+        <label>Seed<input id="burstSeed" type="number" min="0" max="4294967295" step="1" placeholder="Random"></label>
+        <label class="burstFollow"><input id="burstLive" type="checkbox" checked> Place &amp; follow timeline</label>
+        <small>Native MP4 up to 240 fps; project exports 24 fps. Stop keeps completed frames.</small>
+      </div>
+    </details>
+    <small id="burstEstimate" role="status" aria-live="polite"></small>
+    <small id="burstRangeLabel" class="burstRangeLabel"></small>
+  </div>`;
+}
+function burstDirectorCurrent(){
+  const d=burstDirector;
+  return d&&d.project===project&&d.button===$('#clipImageGenerate')&&$('#clipBurstMode')?d:null;
+}
+function burstDirectorActive(){const d=burstDirectorCurrent();return !!(d?.enabled&&storyLocal(d.model.value)&&storyLocalAvailable());}
+function bindBurstDirector({atHead,model,quality,selection,button}){
+  const d={project,atHead,model,quality,selection,button,enabled:false,range:null};
+  burstDirector=d;
+  const change=mode=>{d.enabled=mode;refreshBurstDirector();};
+  $('#burstStillMode').onclick=()=>change(false);
+  $('#burstSequenceMode').onclick=()=>change(true);
+  $('#burstScope').value=atHead?'head':'clip';
+  $('#burstUnit').onchange=()=>{
+    const unit=$('#burstUnit').value, f=$('#burstFrequency');
+    f.min=unit==='fps'?.02:1/240; f.max=unit==='fps'?240:50;
+    // Preserve the actual cadence when switching units.
+    if(Number.isFinite(f.valueAsNumber)&&f.valueAsNumber>0)f.value=String(1/f.valueAsNumber);
+    refreshBurstDirector();
   };
-  $('#burstSource').onchange=()=>{$('#burstSourcePreview').src=file($('#burstSource').value,true);refresh();};
-  form.oninput=refresh;setScope();
-  form.onsubmit=async e=>{
-    e.preventDefault();if(button.disabled||activeJob())return;
-    if(project!==current||pictureSignature(S.shots)!==pictureSignature(snapshot))return tell('Picture track changed. Reopen Burst.');
-    const v=values(),follow=$('#burstLive').checked, seed=$('#burstSeed').value;
-    const payload={kind:'burst',id:uid(),timeline:snapshot,start:v.a,duration:v.d,frequency:v.f,unit:unit.value,
-      reference:$('#burstSource').value,prompt:$('#burstPrompt').value.trim(),quality:$('#burstQuality').value,
-      continuity:$('#burstContinuity').value,...readLocalControls('burst'),seed:seed===''?null:Number(seed)};
-    button.disabled=true;button.textContent='Queuing burst…';
-    try{
-      await flush();if(project!==current)return;
-      const run={project:current,original:snapshot,expected:pictureSignature(snapshot),music:storyboardSourceKey(S.music),
-        ratio:S.ratio,follow,last:0,gap:null};
-      const r=await api(endpoint('/jobs'),'POST',{...payload,revision:project.revision});
-      if(project!==current)return;
-      run.id=r.id;burstRun=run;pending.add(r.id);hide();tell('DreamShaper burst queued. Stop keeps completed frames.');await poll();
-    }catch(e){report(e);button.disabled=false;button.textContent='Start burst';}
-  };
+  for(const id of ['burstFrequency','burstContinuity','burstScope','burstStart','burstDuration','burstSeed','burstLive'])
+    $('#'+id).oninput=()=>refreshBurstDirector();
+  $('#burstScope').onchange=()=>refreshBurstDirector();
+  $('#clipImagePrompt').addEventListener('input',()=>refreshBurstDirector());
+  refreshBurstDirector();
+}
+function burstScopeRange(d){
+  const scope=$('#burstScope').value;
+  if(scope==='custom')return {start:roundTime($('#burstStart').valueAsNumber),duration:roundTime($('#burstDuration').valueAsNumber)};
+  if(scope==='test'){
+    const r=readExportRange();
+    return r?{start:roundTime(r.start/24),duration:roundTime(r.frames/24)}:null;
+  }
+  if(scope==='clip'){
+    const i=pictureIndexAtHead(),clip=S.shots[i];
+    return clip?{start:roundTime(clipStart(i,'video')),duration:clip.duration}:null;
+  }
+  const start=roundTime(pos), duration=d.atHead?roundTime($('#headImageDuration').valueAsNumber):roundTime(Math.max(.1,Math.min(S.duration||8,1200-start)));
+  return {start,duration};
+}
+function burstDirectorValues(d){
+  const range=burstScopeRange(d), f=$('#burstFrequency').valueAsNumber, unit=$('#burstUnit').value,
+    rate=unit==='fps'?f:1/f, count=range?Math.ceil(range.duration*rate-1e-9):0,
+    seed=$('#burstSeed').value, refs=d.selection(),prompt=$('#clipImagePrompt').value.trim();
+  let error='';
+  if(!range)error='Set IN / OUT markers or choose another range.';
+  else if(!Number.isFinite(range.start)||!Number.isFinite(range.duration)||range.start<0||range.duration<.1||range.start+range.duration>1200.00001)error='Choose a valid range of at least 0.1 s.';
+  else if(!Number.isFinite(rate)||rate<.02||rate>240)error='Use 0.02–240 images/sec or up to 50 sec/image.';
+  else if(count>burstLimit)error=count.toLocaleString()+' images · maximum '+burstLimit.toLocaleString()+'.';
+  else if(refs.length!==1||!A[refs[0]]||A[refs[0]].kind!=='image'||A[refs[0]].origin==='timeline-gap')error='Choose one reference image above.';
+  else if(!prompt)error='Enter a prompt above.';
+  else if(seed!==''&&(!Number.isInteger(Number(seed))||Number(seed)<0||Number(seed)>4294967295))error='Choose a valid integer seed.';
+  else try{artworkSequence(S.shots,[{start:range.start,end:range.start+range.duration}],new Map([[0,'generated']]),null);}catch(e){error=e.message;}
+  return {range,f,unit,rate,count,fps:burstFps(rate),seed:seed===''?null:Number(seed),reference:refs[0],prompt,error};
+}
+function refreshBurstDirector(){
+  const d=burstDirectorCurrent();if(!d)return;
+  const available=storyLocal(d.model.value)&&storyLocalAvailable();
+  $('#clipBurstMode').hidden=!available;
+  if(!available)d.enabled=false;
+  const on=available&&d.enabled;
+  $('#burstStillMode').setAttribute('aria-pressed',String(!on));
+  $('#burstSequenceMode').setAttribute('aria-pressed',String(on));
+  $('#clipBurstSettings').hidden=!on;
+  const submitting=burstSubmitting===project, switched=d.wasOn!==on, wasSubmitting=d.wasSubmitting;
+  d.wasOn=on;d.wasSubmitting=submitting;
+  $('#burstStillMode').disabled=$('#burstSequenceMode').disabled=submitting;
+  if(!on){
+    // Do not overwrite the normal still-generation button during its async queue.
+    if(switched||wasSubmitting||submitting){
+      d.button.textContent=submitting?'Queuing burst…':d.atHead?'Generate image':'Generate variation';
+      d.button.disabled=!!activeJob()||!d.model.value||submitting;
+    }
+    $('#clipPlacementHint').hidden=false;
+    return;
+  }
+  $('#clipPlacementHint').hidden=true;
+  const scope=$('#burstScope'),custom=scope.value==='custom';
+  // Keep the actual range visible in the estimate; only expose time inputs
+  // when custom is selected. Remember the previous range as the custom default.
+  $('#burstCustomRange').hidden=!custom;
+  if(!custom){
+    const r=burstScopeRange(d);
+    if(r){$('#burstStart').value=String(r.start);$('#burstDuration').value=String(r.duration);}
+  }
+  const v=burstDirectorValues(d);
+  const estimate=$('#burstEstimate'); estimate.classList.toggle('err',!!v.error);
+  estimate.textContent=v.error||v.count.toLocaleString()+' images · '+v.range.duration.toFixed(2)+'s · '+v.fps+' fps MP4';
+  const rangeLabel=$('#burstRangeLabel'),defaultScope=d.atHead?'head':'clip';
+  rangeLabel.hidden=scope.value===defaultScope;
+  rangeLabel.textContent=v.range&&Number.isFinite(v.range.start)&&Number.isFinite(v.range.duration)?timecode(v.range.start)+' – '+timecode(v.range.start+v.range.duration):'';
+  $('#burstRangeLabel').title='Native burst video up to 240 fps; project export is 24 fps. Stop keeps completed frames.';
+  d.button.disabled=!!v.error||!!activeJob()||submitting;
+  d.button.textContent=submitting?'Queuing burst…':'Generate burst';
+}
+async function queueDirectorBurst(){
+  const d=burstDirectorCurrent();if(!d||!burstDirectorActive()||d.button.disabled||activeJob()||burstSubmitting===project)return;
+  stop();if(d!==burstDirectorCurrent())return;
+  const v=burstDirectorValues(d);
+  if(v.error){refreshBurstDirector();return;}
+  const current=project,snapshot=structuredClone(S.shots),music=storyboardSourceKey(S.music),ratio=S.ratio,
+    follow=$('#burstLive').checked;
+  const payload={kind:'burst',id:uid(),timeline:snapshot,start:v.range.start,duration:v.range.duration,
+    frequency:v.f,unit:v.unit,reference:v.reference,prompt:v.prompt,quality:d.quality.value,
+    continuity:$('#burstContinuity').value,...readLocalControls('clip'),seed:v.seed};
+  burstSubmitting=current;refreshBurstDirector();
+  try{
+    await flush();
+    if(project!==current)return;
+    if(pictureSignature(S.shots)!==pictureSignature(snapshot)||storyboardSourceKey(S.music)!==music||S.ratio!==ratio)
+      throw Error('Timeline changed while queuing. Check the range and try again.');
+    const run={project:current,original:snapshot,expected:pictureSignature(snapshot),music,ratio,follow,last:0,gap:null};
+    const r=await api(endpoint('/jobs'),'POST',{...payload,revision:current.revision});
+    if(project!==current)return;
+    run.id=r.id;burstRun=run;pending.add(r.id);
+    tell('Burst queued. Stop keeps completed frames.');await poll();
+  }catch(e){report(e);}
+  finally{if(burstSubmitting===current)burstSubmitting=null;if(project===current)updateImageDirectorJob();}
 }
 function burstClear(){
   burstRun=null;
@@ -85,8 +151,7 @@ function burstClear(){
   $('#studio')?.classList?.remove('hasBurst');
 }
 function burstJobUI(){
-  const bar=$('#burstBar'),link=$('#burstLink');
-  if(link)link.hidden=!storyLocalAvailable();
+  const bar=$('#burstBar');
   if(!bar||!project)return;
   const job=project.jobs.find(j=>j.kind==='burst'&&!['completed','failed'].includes(j.status))||
     (burstRun?.project===project&&project.jobs.find(j=>j.id===burstRun.id));
@@ -173,4 +238,4 @@ async function burstJob(button){
   const run={project:current,original:task.timeline,expected:pictureSignature(S.shots),ratio:S.ratio,music:storyboardSourceKey(S.music),gap,last:0};
   hide();if(!await burstPlace(run,detail))tell('Cannot place this range. The video remains in Media.');
 }
-Object.assign(handlers,{burst:burstPanel,burstStop,burstFinalize,burstJob});
+Object.assign(handlers,{burstStop,burstFinalize,burstJob});
