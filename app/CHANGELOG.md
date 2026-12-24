@@ -1,5 +1,10 @@
 # Release history
 
+## v0.2.86
+- Detect insufficient physical disk space before local dependency provisioning and offline regression tests, with measured available capacity and a minimum of 1 GiB per relevant volume. Recheck after provisioning; do not bypass existing media storage guards or delete user files.
+- Watcher v0.1.10 pauses pending ZIP updates on low disk space, keeps the existing Studio available, avoids repeated failure storms, and resumes automatically when capacity recovers. Ubuntu checks free space before dependencies, release staging and tests.
+- Retain v0.2.85 VideoToolbox acceleration and software fallback unchanged. Add low-capacity, deduplication, recovery and installer preflight regressions.
+
 ## v0.2.85
 - Automatically probe real Apple VideoToolbox H.264 compression and decompression sessions through the installed FFmpeg on macOS; cache results per process. Use hardware encoding and eligible video decoding across import, clip derivatives, reference preparation, frame extraction, full and range exports, captions, REDLINE, Continuum and procedural graphics. Retain H.264/AAC MP4 compatibility, timings and existing visual effects.
 - Use VideoToolbox constant-quality mode where supported, or a high-quality bitrate profile otherwise. Keep Ubuntu on the existing software media path; retain software for unsupported operations, audio, effect computation, predictive-frame manipulation and resumable raw H.264 burst segments. Stream-copy muxing is unchanged.

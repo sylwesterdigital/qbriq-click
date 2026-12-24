@@ -9,7 +9,7 @@ for python in python3.12 python3.13 python3.14 python3.11 python3.10 python3; do
 from __future__ import annotations
 import argparse, codecs, datetime, fcntl, hashlib, json, os, re, secrets, selectors, shlex, shutil, signal, stat, subprocess, sys, tempfile, time, urllib.request, zipfile
 from pathlib import Path
-VERSION='0.1.9'
+VERSION='0.1.10'
 ROOT=Path(sys.argv[1]).resolve()
 ARGS=sys.argv[2:]
 os.chdir(ROOT)
@@ -78,6 +78,25 @@ def call(args,stdin=None,timeout=90,env=None):
             proc.kill();proc.wait();raise
     check(p.returncode==0,f'{args[0]} failed\n'+(p.stdout+p.stderr)[-1500:])
     return p.stdout.strip()
+
+UPDATE_MIN_FREE=1024**3
+
+def update_space_problem():
+    # The release has not been installed yet. This early read-only check
+    # prevents staging, provisioning and regression storms on a full disk.
+    try:
+        locations=[('release/runtime',STATE),('test temporary files',Path(tempfile.gettempdir()))]
+        seen=set()
+        for label,path in locations:
+            device=path.stat().st_dev
+            if device in seen:continue
+            seen.add(device)
+            free=shutil.disk_usage(path).free
+            if free<UPDATE_MIN_FREE:
+                return f'{label}: {free/1024**3:.2f} GiB available; at least 1.00 GiB required'
+    except OSError:
+        return 'Could not measure writable update/test volumes'
+    return None
 
 def watcher_version(payload):
     data=payload.decode()
@@ -352,6 +371,7 @@ def main():
     attempted=set()
     observed={}
     cycle_number=0
+    space_blocked=None
     def stop():
         nonlocal server
         if server and server.poll() is None:
@@ -378,6 +398,18 @@ def main():
                     ready.append((version,path))
                 observed[path]=stamp
             failed=False
+            if ready and not args.dry_run:
+                space_issue=update_space_problem()
+                if space_issue:
+                    blocked=max(ready)[1].name
+                    if blocked!=space_blocked:
+                        warn('Update paused · '+blocked+' · '+space_issue+'. Free disk space; the watcher will resume automatically. Existing Studio stays available.')
+                    space_blocked=blocked
+                    ready=[]
+                    failed=True
+                elif space_blocked:
+                    ok('Physical disk space recovered · resuming update')
+                    space_blocked=None
             if ready:
                 _,archive=max(ready)
                 try:

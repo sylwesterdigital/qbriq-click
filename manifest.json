@@ -3,9 +3,9 @@
   "project": "qbriq-click",
   "sha256": {
     "app/.gitignore": "fe90ee7a70efaea24acfe5d9ff1bf32d0176a1dce9ae4fe8249443e45b3e2f55",
-    "app/ABOUT.md": "84d98e8212801f420903dcd08ae860df21c9c04c03a7d04687b1c644e9b3138f",
-    "app/CHANGELOG.md": "93b7bb1b64cf552287fe48462c90e941bb6ebe48381c2ee0365c9142fb0258a6",
-    "app/README.md": "8206ef282dda4d88ada840a9ead95162b2b683ab7eac91b6f3354d70391dc074",
+    "app/ABOUT.md": "963dec7052d1bc1324a1bf70da1036028bbf2773a2ee7e52194822d2e46434d7",
+    "app/CHANGELOG.md": "daa96065d6bf71fd03e28d782fff5ef79c7b0ffadc76282a3672c24114af51e9",
+    "app/README.md": "b43f07e0d801fccab75a6945bad9d5abca72618ed1352496f13a466cf170e062",
     "app/artwork.py": "d0de1dc8ab5c0386ba40ea4622de6f7ad31f29d13e186a4e77511cfb6c8ef8bd",
     "app/burst.py": "c547b76fe8ed8b13e8616ff0b42d1504d436e99407f8b633659828ad3bbd6958",
     "app/caption_overlay.py": "3355e3059276eb2280d772a24a83c6a06be8ba82315bdc6ed8fe4f20d41a663d",
@@ -19,7 +19,8 @@
     "app/demo/3.jpg": "6d35289bd836f658ebefb2a9b4fb771ade6f9836b15539333ae62c413885a3f0",
     "app/demo/Signal.mp3": "b8f5371895d5cba16f2fa24f781912d487d8325264c333c1c4e75728f2c24ef4",
     "app/demo/peaks.json": "ebfcc2da378e918d012202ccaffef107347b3b26b777b7038e4c1c1c79d405d0",
-    "app/deploy/install.py": "1d1eee2652ebd724b725d07f647becbbf21c97209b7599dd7c39ebe99c94ce89",
+    "app/deploy/install.py": "83de0f9e19588934da124dc0dd7d342c71df3ce6e4a76df4f7b9f88863cf7b0b",
+    "app/disk_preflight.py": "65eaf54a79e7cc507a0fdbb786629eb09ced6e3552c45307d6a13cd67d46002c",
     "app/dreamshaper.py": "2681486c62b56debad72ded5156e87633affd74977f3a39f57b11a1ccca8f71f",
     "app/local.py": "8aa3af83b0ad0e28c0f78973650085be5264c5be83b154908efc531c6cde0fcc",
     "app/media.py": "719b0bec65e2537356c5021083f288262107a687c41ce99c1afbabe2699a4a3d",
@@ -82,7 +83,7 @@
     "app/redline_core.txt": "ae0a7e65b233e83045db932d08775faa3aac95aa6171ae0647526e8414dfe763",
     "app/requirements-dreamshaper.txt": "6a838555d0fb58993984eee4d4533372a38639856249ed4c8466bfdc7cd818e8",
     "app/requirements.txt": "1a8ba17c1f53921f0ca259a5e5413008f9dc0a587652b5f38a9309e891da7db6",
-    "app/run.sh": "ae8f1701b4a99f3d25c3056482ee6eeffe0251a7b9e092d879962b01417bd811",
+    "app/run.sh": "da0dd8a9857bcdb35a4ea939605028e54f471851a0c0c359d9da2e564bdb0a15",
     "app/static/400Regular.woff": "d1cb21921e7ec7689b924732326b75c180a6cb6abe734c3b0620b8107ca031b1",
     "app/static/700Bold.woff": "9c5cb064938321f39191a6ba24b7b1f8c5b02f6a954901a59348c93a24cb2ae4",
     "app/static/Lucide.txt": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57",
@@ -130,6 +131,7 @@
     "app/tests/test_continuum.py": "c1c50151982cc34d8d1d3f3db483c644ce3c9397bbe517cfcc6fb33945ff8258",
     "app/tests/test_creative.py": "5e6a6895f3cdcf7a737f75f13d1e8a3864e3ed995d88aa5a711d63462ef7155e",
     "app/tests/test_deploy.py": "cfdb1f58d387d1dcad107f898008d4498cdce30aa3a348f4c8a3aba08ffa5d2a",
+    "app/tests/test_disk_preflight.py": "62d0bdc0bca98fea9d17e330142100d0cd73477881518fa220cba6c0d9dd48c2",
     "app/tests/test_dreamshaper.py": "91908bb85107617ea920143668cb0f3c1e6f5b1cb63beb7a660b4bc10596fff7",
     "app/tests/test_export_range_ui.js": "9af4fc1174f9749973521a695063fa2647b973878b856077709f1a21c16a93e6",
     "app/tests/test_export_range_ui.py": "22e58d2ae7ccb67f4811db44b082752aebdb66bed927d02d094a20374362b83a",
@@ -153,12 +155,12 @@
     "app/tests/test_video_accel.py": "cd3a868bdb2e47c85efeacad0f7850f424cd6e75a82b1591a6b4bd908158507e",
     "app/tests/test_xai_storyboard.py": "31476451dae2390b3197600be543aa98ad584c6f7075b2cb00e013c305d3c866",
     "app/tools/build_release.py": "432f850967bded2d4c78b904003926908c5b2294c720793789981956b46c16d4",
-    "app/version.json": "6f97c6da7798708f2e8768faf62266484362dcadb27ccd75f79f4047af26995d",
+    "app/version.json": "09c1dfc832514de63bcb14ed76200885f218c8729bcdb04eb871f98073e10ce3",
     "app/video_accel.py": "e40c447e2395d8a570346d086e0edff5beb7857a4366b032750d816308416c05",
     "app/worker.py": "bac74c2fb6a54c638e4329b87cf8f5c071f7d2fe6f682797f528f3a4f8df4ce7",
     "app/xai.py": "4f7379d20b7090bbedb2e0328f968b8f421df490bd6ec6a16744d4fee1b95111",
-    "watch-updates.sh": "3083c4e3b5899e51ae281c8b1327d957eaae5df11dd20c7d8008fcb91b6cb205"
+    "watch-updates.sh": "3efc02630aa7fac838865817606f70e296c91f1f144002f26ada55f32b4b4ff6"
   },
-  "version": "0.2.85",
-  "watcher": "0.1.9"
+  "version": "0.2.86",
+  "watcher": "0.1.10"
 }

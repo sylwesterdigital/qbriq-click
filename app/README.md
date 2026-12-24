@@ -1,10 +1,14 @@
-# qbriq.click · v0.2.85
+# qbriq.click · v0.2.86
 
 A single-page music video studio for macOS and Ubuntu. Flask serves the editor and private media. SQLite keeps accounts, edits, prompts, references and render jobs. A separate worker talks to Meta and renders local MP4s with FFmpeg. Frontend libraries, fonts and the sample project ship with the release.
 
-## Updating to v0.2.85
+## Updating to v0.2.86
 
-When the project shows **Saved** and current renders have finished, put the intact `QBRIQ_CLICK_RELEASE_v0.2.85.zip` in `updates/`. The existing watcher picks it up. Refresh Studio after the local service restarts and check the version beside the logo. See ABOUT.md and CHANGELOG.md for the feature inventory and release history.
+When the project shows **Saved** and current renders have finished, put the intact `QBRIQ_CLICK_RELEASE_v0.2.86.zip` in `updates/`. The existing watcher picks it up. Refresh Studio after the local service restarts and check the version beside the logo. See ABOUT.md and CHANGELOG.md for the feature inventory and release history.
+
+### Update disk-space preflight
+
+Updates require at least **1 GiB of physical free space** on each relevant release, runtime and test temporary volume. Free at least 2 GiB where practical; larger renders and fresh dependency installations may need substantially more. The watcher pauses pending updates without stopping the existing Studio or deleting media, then resumes automatically after space recovers. Earlier watchers may report a blocked install until this release is installed. All regression checks and production media storage limits remain enabled. Ubuntu checks capacity before provisioning and testing too.
 
 ### Automatic macOS video acceleration
 

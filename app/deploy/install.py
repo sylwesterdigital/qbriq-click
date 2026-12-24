@@ -20,6 +20,12 @@ import sys
 import time
 import urllib.request
 
+# The installer is also launched directly from the staged deploy directory.
+if __package__ in (None, ""):
+    sys.dont_write_bytecode = True  # Do not modify the staged manifest contents.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from disk_preflight import check_update_space
+
 DOMAIN = "qbriq.click"
 APP = "qbriq-click"
 PORT = 18767
@@ -635,6 +641,7 @@ def prepare_release(stage, ver):
         )
         require(runtime_healthy(dest / ".venv", dest / "requirements.txt"), "Existing release runtime failed verification")
         return dest
+    require(not (problem := check_update_space(REL, BASE / "runtimes", "/tmp")), problem)
     shutil.copytree(stage / "app", dest)
     try:
         for p in [dest, *dest.rglob("*")]:
@@ -642,6 +649,7 @@ def prepare_release(stage, ver):
         env = select_runtime(dest / "requirements.txt")
         (dest / ".venv").symlink_to(env, target_is_directory=True)
         py = env / "bin/python"
+        require(not (problem := check_update_space(dest, env, "/tmp")), problem)
         progress("Running deployment regression tests as QBRIQ service account")
         account = pwd.getpwnam(APP)
         run_live(
@@ -776,6 +784,8 @@ def main():
                 >= tuple(map(int, version_of(LIVE).split("."))),
                 "Refusing downgrade",
             )
+        require(not (problem := check_update_space(BASE, BASE / "runtimes", "/tmp")), problem)
+        progress("Physical disk space preflight passed", "OK")
         progress("Checking server dependencies")
         packages()
         progress("Preparing isolated release directories")
