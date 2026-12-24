@@ -1,14 +1,14 @@
-# qbriq.click · v0.2.86
+# qbriq.click · v0.2.87
 
 A single-page music video studio for macOS and Ubuntu. Flask serves the editor and private media. SQLite keeps accounts, edits, prompts, references and render jobs. A separate worker talks to Meta and renders local MP4s with FFmpeg. Frontend libraries, fonts and the sample project ship with the release.
 
-## Updating to v0.2.86
+## Updating to v0.2.87
 
-When the project shows **Saved** and current renders have finished, put the intact `QBRIQ_CLICK_RELEASE_v0.2.86.zip` in `updates/`. The existing watcher picks it up. Refresh Studio after the local service restarts and check the version beside the logo. See ABOUT.md and CHANGELOG.md for the feature inventory and release history.
+When the project shows **Saved** and current renders have finished, put the intact `QBRIQ_CLICK_RELEASE_v0.2.87.zip` in `updates/`. The existing watcher picks it up. Refresh Studio after the local service restarts and check the version beside the logo. See ABOUT.md and CHANGELOG.md for the feature inventory and release history.
 
 ### Update disk-space preflight
 
-Updates require at least **1 GiB of physical free space** on each relevant release, runtime and test temporary volume. Free at least 2 GiB where practical; larger renders and fresh dependency installations may need substantially more. The watcher pauses pending updates without stopping the existing Studio or deleting media, then resumes automatically after space recovers. Earlier watchers may report a blocked install until this release is installed. All regression checks and production media storage limits remain enabled. Ubuntu checks capacity before provisioning and testing too.
+Updates require at least **1 GiB of physical free space** on each relevant release, runtime and test temporary volume. Free at least 2 GiB where practical; larger renders and fresh dependency installations may need substantially more. The watcher pauses pending updates without stopping the existing Studio or deleting media, then resumes automatically after space recovers. Earlier watchers may report a blocked install until this release is installed. All regression checks and production media storage limits remain enabled. Ubuntu reports capacity during the read-only preflight. If a deployment volume is below the reserve, the installer automatically reclaims only verified retired QBRIQ releases and unused installer-created Python runtimes on that volume. Capacity is rechecked after each removal. Current and previous code, all their runtime owners, the pending release, database backups, project media, keys, model weights and other applications are retained. Unknown, mounted or ambiguous paths are skipped. Successful cleanup can remove older code history beyond the immediate rollback release; if it cannot recover enough space, deployment pauses without changing the active service. Automatic cleanup does not rotate database backups or system-wide caches. In that case the server operator must free more space.
 
 ### Automatic macOS video acceleration
 
@@ -255,7 +255,7 @@ The watcher refuses to overwrite changed application files. It keeps older sourc
 
 - The server accepts username/password sign-up. Each account has its own media, projects, render queue and API key. Passwords are hashed. API keys are encrypted with a host-side Fernet key. The server operator controls the decryption key. This version has no e-mail verification or self-service password recovery.
 - The prompt, selected references and a stable pseudonymous identifier go to Meta only after generation confirmation. File uploads to Meta request a 24-hour expiry. Meta keeps finished jobs for up to 30 days. Deleting a studio project removes its local files and history. Meta retention is separate.
-- Keep private copies of the entire data directory, including `vault.key`, `session.key`, `studio.sqlite`, its WAL files and `media/`. Stop both services for a consistent filesystem copy and preserve owner-only permissions. Restore the same directory and keys together. Store backups off the web host. Rotate old backups and releases based on available disk space.
+- Keep private copies of the entire data directory, including `vault.key`, `session.key`, `studio.sqlite`, its WAL files and `media/`. Stop both services for a consistent filesystem copy and preserve owner-only permissions. Restore the same directory and keys together. Store backups off the web host. Rotate old database backups manually based on available disk space; the installer can reclaim verified obsolete code and unreferenced runtimes on low deployment volumes.
 - The service runs one render worker. Each account gets one active job at a time. For a public launch, monitor disk use and abuse, maintain OS security updates and configure your operator contact and privacy policy. The app has basic per-IP throttling. The media quota is set by `QBRIQ_QUOTA_MB` for both services. No third-party analytics are included.
 - For an alternate server the watcher reads `QBRIQ_SSH_HOST`, `QBRIQ_SSH_PORT` and `QBRIQ_EXPECTED_IP`. For a different local port use `QBRIQ_PORT`. Avoid putting API keys in the repository.
 

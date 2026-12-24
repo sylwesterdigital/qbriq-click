@@ -1,5 +1,10 @@
 # Release history
 
+## v0.2.87
+- Report Ubuntu capacity in read-only deployment preflight, including low-space cleanup candidates. Reclaim storage automatically on a low deployment volume before package provisioning, only from verified obsolete QBRIQ software releases and unreferenced installer-created Python runtimes. Remeasure capacity after every removal and stop as soon as the update reserve is restored.
+- Preserve active and previous releases, selected destination, all referenced Python runtime owners and other deployment dependencies. Skip unknown directories, symlinks, unexpected contents, and mounted trees. Never remove project data, credentials, media, database backups, model caches or other applications.
+- Report a clean storage-blocked exit if safe cleanup is insufficient; retain the 1 GiB minimum, all production storage guards and full offline regression gates. Add tests for dependency chains, orphan detection, mounted/unknown paths, healthy-volume preservation and interrupted cleanup.
+
 ## v0.2.86
 - Detect insufficient physical disk space before local dependency provisioning and offline regression tests, with measured available capacity and a minimum of 1 GiB per relevant volume. Recheck after provisioning; do not bypass existing media storage guards or delete user files.
 - Watcher v0.1.10 pauses pending ZIP updates on low disk space, keeps the existing Studio available, avoids repeated failure storms, and resumes automatically when capacity recovers. Ubuntu checks free space before dependencies, release staging and tests.

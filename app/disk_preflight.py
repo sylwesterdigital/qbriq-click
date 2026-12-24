@@ -36,7 +36,7 @@ def space_problem(paths, minimum=MIN_FREE):
     if problems:
         return ("Insufficient physical disk space for update · " + "; ".join(problems)
                 + f" · at least {minimum/1024**3:.2f} GiB free per volume required. "
-                  "Free disk space and retry; existing projects and releases are unchanged.")
+                  "Free disk space and retry; existing projects and active releases are retained.")
     return None
 
 

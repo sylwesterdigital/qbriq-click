@@ -101,7 +101,7 @@ Apply selected scenes at their saved caption boundaries, keeping unmatched exist
 
 Use the project ratio selector in the Preview toolbar to switch between landscape 16:9, portrait 9:16, square and the other supported formats, even while Image Director is active. The selected aspect ratio controls preview, new generation and exports. Existing images/video are not rewritten; select Fill frame to crop proportionally or Entire image to preserve the full source.
 
-The update watcher checks physical storage before staging or testing; pending updates pause below 1 GiB free on each relevant volume and resume when space recovers. No user media is deleted and runtime media storage guards remain in force. Ubuntu checks storage before provisioning and tests.
+The update watcher checks physical storage before staging or testing; pending updates pause below 1 GiB free on each relevant volume and resume when space recovers. No user media is deleted and runtime media storage guards remain in force. Ubuntu reports storage in its read-only preflight and, when a deployment volume is low, can automatically remove verified retired QBRIQ code and unused installer-created Python environments. It rechecks capacity after every removal and preserves current/previous releases, referenced environments, all project data, backups, model caches and other applications. Unsafe or unknown candidates are skipped; if recovery is insufficient the previous service stays active.
 
 Deployment diagnostics stream regression and dependency output to the watcher log, with elapsed-time heartbeats during silent operations. Ubuntu releases reuse verified compatible Python environments; incompatible runtimes are provisioned separately to preserve rollback.
 

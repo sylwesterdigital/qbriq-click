@@ -25,6 +25,7 @@ if __package__ in (None, ""):
     sys.dont_write_bytecode = True  # Do not modify the staged manifest contents.
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from disk_preflight import check_update_space
+from deploy.housekeeping import recover, candidates
 
 DOMAIN = "qbriq.click"
 APP = "qbriq-click"
@@ -487,6 +488,33 @@ def certificate():
     progress("Trusted certificate issued/renewed and verified", "OK")
 
 
+class StorageBlocked(RuntimeError):
+    """Capacity is insufficient; existing service must stay running."""
+
+
+def storage_paths():
+    return [("release", BASE), ("Python runtime", BASE / "runtimes"), ("test temporary files", "/tmp")]
+
+
+def check_storage(stage, ver, reclaim=False):
+    problem = check_update_space(BASE, BASE / "runtimes", "/tmp")
+    if not problem:
+        progress("Physical disk space preflight passed", "OK")
+        return
+    if not reclaim:
+        progress(problem, "WARN")
+        if stage is not None:
+            try:
+                old, orphaned = candidates(BASE, REL, LIVE, PREV, stage / "app", ver)
+                progress(f"Storage recovery candidates · {len(old)} older releases · {len(orphaned)} unreferenced runtimes; nothing removed", "INFO")
+            except (OSError, ValueError, RuntimeError):
+                progress("Could not safely identify storage recovery candidates", "WARN")
+        return
+    problem = recover(storage_paths(), BASE, REL, LIVE, PREV, stage / "app", ver, progress)
+    if problem:
+        raise StorageBlocked(problem)
+
+
 def dry_run(stage=None, ver=None):
     """Read-only preflight: no apt, certbot, service changes, files or reloads."""
     progress("DRY RUN: no server configuration will be modified")
@@ -497,6 +525,7 @@ def dry_run(stage=None, ver=None):
     select_backend_port()
     check_managed()
     progress("QBRIQ resource ownership and backend port verified", "OK")
+    check_storage(stage, ver)
     for tool in ("nginx", "openssl", "certbot", "systemctl", "python3", "c++"):
         progress(tool + (" available" if shutil.which(tool) else " missing (installer may install it)"),
                  "OK" if shutil.which(tool) else "WARN")
@@ -641,7 +670,8 @@ def prepare_release(stage, ver):
         )
         require(runtime_healthy(dest / ".venv", dest / "requirements.txt"), "Existing release runtime failed verification")
         return dest
-    require(not (problem := check_update_space(REL, BASE / "runtimes", "/tmp")), problem)
+    if problem := check_update_space(REL, BASE / "runtimes", "/tmp"):
+        raise StorageBlocked(problem)
     shutil.copytree(stage / "app", dest)
     try:
         for p in [dest, *dest.rglob("*")]:
@@ -649,7 +679,8 @@ def prepare_release(stage, ver):
         env = select_runtime(dest / "requirements.txt")
         (dest / ".venv").symlink_to(env, target_is_directory=True)
         py = env / "bin/python"
-        require(not (problem := check_update_space(dest, env, "/tmp")), problem)
+        if problem := check_update_space(dest, env, "/tmp"):
+            raise StorageBlocked(problem)
         progress("Running deployment regression tests as QBRIQ service account")
         account = pwd.getpwnam(APP)
         run_live(
@@ -784,8 +815,7 @@ def main():
                 >= tuple(map(int, version_of(LIVE).split("."))),
                 "Refusing downgrade",
             )
-        require(not (problem := check_update_space(BASE, BASE / "runtimes", "/tmp")), problem)
-        progress("Physical disk space preflight passed", "OK")
+        check_storage(args.stage, args.version, reclaim=True)
         progress("Checking server dependencies")
         packages()
         progress("Preparing isolated release directories")
@@ -795,4 +825,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except StorageBlocked as exc:
+        progress(str(exc), "WARN")
+        progress("Deployment paused; existing service and rollback retained. Free space and retry.", "WARN")
+        sys.exit(75)
