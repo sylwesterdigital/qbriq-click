@@ -1,6 +1,7 @@
 """Optional, keyless DreamShaper v7 LCM inference for a local Apple Silicon Mac."""
 import hashlib
 import json
+import math
 import os
 import platform
 import queue
@@ -12,7 +13,13 @@ import warnings
 from pathlib import Path
 
 MODEL = "local-dreamshaper-7-lcm"
+# Existing queued jobs without these fields retain their original settings.
 REFERENCE_STRENGTH = 0.75
+PROMPT_GUIDANCE = 8.0
+DEFAULT_STRENGTH = 0.35
+DEFAULT_GUIDANCE = 5.0
+MIN_STRENGTH, MAX_STRENGTH = 0.10, 0.90
+MIN_GUIDANCE, MAX_GUIDANCE = 3.0, 13.0
 REPO = "SimianLuo/LCM_Dreamshaper_v7"
 REVISION = "a85df6a8bd976cdd08b4fd8f3b73f229c9e54df5"
 BASE = Path(__file__).resolve().parent
@@ -30,6 +37,17 @@ SIZES = {
     "hd": {"16:9": (1024,576), "9:16": (576,1024), "4:3": (768,576),
            "3:4": (576,768), "1:1": (768,768), "21:9": (1120,480)},
 }
+
+
+def settings(raw, legacy=False):
+    """Validate the only two inference knobs accepted from a project or job."""
+    strength = raw.get("localStrength", REFERENCE_STRENGTH if legacy else DEFAULT_STRENGTH)
+    guidance = raw.get("localGuidance", PROMPT_GUIDANCE if legacy else DEFAULT_GUIDANCE)
+    if type(strength) not in (int, float) or not math.isfinite(strength) or not MIN_STRENGTH <= strength <= MAX_STRENGTH:
+        raise ValueError("DreamShaper image influence must be between 10% and 90%.")
+    if type(guidance) not in (int, float) or not math.isfinite(guidance) or not MIN_GUIDANCE <= guidance <= MAX_GUIDANCE:
+        raise ValueError("DreamShaper prompt guidance must be between 3 and 13.")
+    return {"localStrength": round(strength, 3), "localGuidance": round(guidance, 2)}
 
 
 def supported(public=False):
@@ -240,6 +258,8 @@ class Inference:
         import torch
         width, height, steps = job["width"], job["height"], job["steps"]
         reference = job.get("reference")
+        config = settings(job, legacy=True)
+        strength, guidance = config["localStrength"], config["localGuidance"]
         source = None
         if reference:
             from PIL import Image, ImageOps
@@ -248,17 +268,29 @@ class Inference:
                 source = ImageOps.fit(ImageOps.exif_transpose(original).convert("RGB"),
                                       (width, height), method=Image.Resampling.LANCZOS)
         pipeline = self.image_pipeline() if source is not None else self.pipe
+        render_steps = steps
+        if source is not None:
+            # At very high source influence the LCM original schedule has fewer
+            # than eight available timesteps. Never ask the scheduler for more.
+            original_steps = getattr(pipeline.scheduler.config, "original_inference_steps", 50)
+            if type(original_steps) is not int:
+                original_steps = 50
+            render_steps = min(steps, max(1, int(original_steps * strength)))
         def attempt():
             generator = torch.Generator(device="cpu").manual_seed(job["seed"])
             device = self.pipe.device.type
             mode = "image-to-image" if source is not None else "text-to-image"
-            print(f"[LOCAL ] DreamShaper · {device.upper()} float32 · {mode} · {width}x{height} · {steps} LCM steps", flush=True)
-            args = dict(prompt=job["prompt"], num_inference_steps=steps,
-                        guidance_scale=8.0, generator=generator, output_type="pil")
+            detail = f" · influence {round(100*(1-strength))}% (denoise {strength:.2f})" if source is not None else ""
+            print(f"[LOCAL ] DreamShaper · {device.upper()} float32 · {mode} · {width}x{height} · {render_steps} LCM steps · guidance {guidance:g}{detail}", flush=True)
+            args = dict(prompt=job["prompt"], num_inference_steps=render_steps,
+                        guidance_scale=guidance, generator=generator, output_type="pil")
             if source is None:
                 args.update(width=width, height=height)
             else:
-                args.update(image=source, strength=REFERENCE_STRENGTH)
+                # LCMScheduler truncates its original 50-step schedule using
+                # strength, then selects the requested 4/8 inference steps.
+                # render_steps is capped to the available schedule above.
+                args.update(image=source, strength=strength)
             try:
                 with torch.inference_mode(), warnings.catch_warnings():
                     # Diffusers may convert invalid decoded pixels to zeros during uint8 conversion.
@@ -322,6 +354,8 @@ class Client:
     def __init__(self):
         self.proc = None
         self.responses = None
+        self.quality = "hd"
+        self.local_settings = settings({}, legacy=True)
 
     def close(self):
         p, self.proc = self.proc, None
@@ -392,8 +426,12 @@ class Client:
         # Quality is set by worker; size alone is not an unambiguous step count.
         steps = 4 if self.quality == "preview" else 8
         try:
+            config = settings(self.local_settings, legacy=True)
+        except ValueError as exc:
+            raise Problem(str(exc)) from exc
+        try:
             self.proc.stdin.write(json.dumps(dict(prompt=prompt, width=width, height=height,
-                steps=steps, seed=secrets.randbits(63), output=str(output), reference=refs[0] if refs else None)) + "\n")
+                steps=steps, seed=secrets.randbits(63), output=str(output), reference=refs[0] if refs else None, **config)) + "\n")
             self.proc.stdin.flush()
         except OSError:
             self.close()

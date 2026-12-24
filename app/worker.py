@@ -244,6 +244,7 @@ class Worker:
                     if self.local_images is None:
                         self.local_images = dreamshaper.Client()
                     self.local_images.quality = state["storyboard"]["quality"]
+                    self.local_images.local_settings = storyboard.local_settings(state["storyboard"], legacy=True)
                     storyboard.image_step(self.local_images, self, job, state, assets, tmp)
                     return True
                 if job["kind"] == "storyboard" and state["storyboard"].get("model") in openai_images.MODELS:

@@ -139,16 +139,25 @@ class DreamShaperTests(unittest.TestCase):
         img_class.from_pipe.return_value=img
         scheduler=Mock()
         torch=SimpleNamespace(Generator=Mock(return_value=Mock()),inference_mode=contextlib.nullcontext)
+        img.scheduler.config.original_inference_steps=50
         with patch.dict(ds.sys.modules, {"torch":torch,"PIL":PIL,
               "diffusers":SimpleNamespace(LatentConsistencyModelImg2ImgPipeline=img_class,LCMScheduler=scheduler)}):
             inference=ds.Inference(txt)
             job=dict(prompt="Add more particles",width=432,height=768,steps=4,seed=17,reference="/project/image.webp")
             self.assertIs(inference.render(job),image)
             self.assertIs(inference.render(job),image)
+            # Old requests retain their historical fixed settings.
+            self.assertEqual(img.call_args.kwargs["strength"],ds.REFERENCE_STRENGTH)
+            self.assertEqual(img.call_args.kwargs["guidance_scale"],ds.PROMPT_GUIDANCE)
+            # High fidelity uses the requested source and actual scheduler strength.
+            job.update(localStrength=.1,localGuidance=3.5,steps=8)
+            self.assertIs(inference.render(job),image)
         img_class.from_pipe.assert_called_once()
         self.assertIs(img_class.from_pipe.call_args.args[0],txt)
         self.assertIs(img.call_args.kwargs["image"],source)
-        self.assertEqual(img.call_args.kwargs["strength"],ds.REFERENCE_STRENGTH)
+        self.assertEqual(img.call_args.kwargs["strength"],.1)
+        self.assertEqual(img.call_args.kwargs["guidance_scale"],3.5)
+        self.assertEqual(img.call_args.kwargs["num_inference_steps"],5)
         self.assertNotIn("width",img.call_args.kwargs)
         txt.assert_not_called()
 
@@ -157,3 +166,38 @@ class DreamShaperTests(unittest.TestCase):
         self.assertTrue(draft["refs"])
         self.assertTrue(draft["continuity"])
         self.assertEqual(draft["model"],ds.MODEL)
+        self.assertEqual(draft["localStrength"],.35)
+        self.assertEqual(draft["localGuidance"],5)
+        updated=storyboard.normalize_draft(dict(draft,localStrength=.15,localGuidance=4.2),{})
+        self.assertEqual((updated["localStrength"],updated["localGuidance"]),(.15,4.2))
+        cloud=storyboard.normalize_draft(dict(updated,model="meta"),{})
+        self.assertNotIn("localStrength",cloud)
+        self.assertNotIn("localGuidance",cloud)
+
+    def test_local_settings_validate_and_keep_legacy_jobs_stable(self):
+        self.assertEqual(ds.settings({},legacy=True),{"localStrength":.75,"localGuidance":8.0})
+        for key, values in (("localStrength",[0,.09,.91,True,None,".35",float("nan"),float("inf")]),
+                            ("localGuidance",[2.9,13.1,False,None,"5",float("nan")])):
+            for value in values:
+                with self.subTest(key=key,value=value):
+                    with self.assertRaises(ValueError):
+                        ds.settings({key:value})
+                    from model import Problem
+                    with self.assertRaises(Problem):
+                        storyboard.normalize_draft(dict(source=[],model=ds.MODEL,**{key:value}),{})
+        for strength in (.1,.35,.9):
+            self.assertEqual(ds.settings({"localStrength":strength})["localStrength"],strength)
+
+    def test_warm_client_sends_parameters_for_each_request(self):
+        with tempfile.TemporaryDirectory() as folder:
+            output=Path(folder)/"result.webp"
+            output.touch()
+            client=ds.Client()
+            client.proc=SimpleNamespace(stdin=io.StringIO())
+            with patch.object(ds,"status",return_value={"available":True}),patch.object(client,"_start"),patch.object(client,"_receive",return_value={"ok":True}):
+                for strength,guidance in ((.2,3.5),(.6,9.0)):
+                    client.local_settings=ds.settings(dict(localStrength=strength,localGuidance=guidance))
+                    client.generate_image("Keep the cave", "432x768", "owner", ["source.webp"], output)
+            jobs=[json.loads(line) for line in client.proc.stdin.getvalue().splitlines()]
+            self.assertEqual([(j["localStrength"],j["localGuidance"]) for j in jobs],[(.2,3.5),(.6,9.0)])
+            self.assertEqual([j["reference"] for j in jobs],["source.webp","source.webp"])

@@ -134,12 +134,12 @@ class ImageGenerationTests(unittest.TestCase):
             db.execute("UPDATE users SET token=NULL WHERE id=?", (self.owner,))
             db.execute("DELETE FROM provider_keys WHERE owner=?", (self.owner,))
         prompt = "A cinematic forest at night"
-        jid=self.enqueue(state,assets,clipImage=target,imagePrompt=prompt,model=dreamshaper.MODEL,quality="preview",imageRefs=[target["id"]])
+        jid=self.enqueue(state,assets,clipImage=target,imagePrompt=prompt,model=dreamshaper.MODEL,quality="preview",imageRefs=[target["id"]],localStrength=.2,localGuidance=4.5)
         calls=[]
         class Fake:
             def upload(self,path): return str(path)
             def generate_image(self, text, size, owner, refs, path):
-                calls.append((text,size,refs,self.quality))
+                calls.append((text,size,refs,self.quality,self.local_settings.copy()))
                 path.write_bytes((model.BASE/"demo/0.jpg").read_bytes())
         with patch("dreamshaper.status",return_value={"available":True}),patch("dreamshaper.Client",Fake):
             self.assertTrue(worker.Worker(self.store).step())
@@ -148,7 +148,9 @@ class ImageGenerationTests(unittest.TestCase):
         self.assertEqual(info["provider"],"local")
         self.assertEqual(info["imageGeneration"]["prompt"],prompt)
         self.assertEqual(info["imageGeneration"]["model"],dreamshaper.MODEL)
-        self.assertEqual(calls[0][2:],([str(self.store.files/assets[target["id"]]["file"])],"preview"))
+        self.assertEqual(calls[0][2:],([str(self.store.files/assets[target["id"]]["file"])],"preview",{"localStrength":.2,"localGuidance":4.5}))
+        self.assertEqual(info["imageGeneration"]["localStrength"],.2)
+        self.assertEqual(info["imageGeneration"]["localGuidance"],4.5)
         self.assertEqual(info["imageGeneration"]["references"],[target["id"]])
         state, assets=self.project()
         jid=self.enqueue(state,assets,clipImage=target,imagePrompt=prompt,model=dreamshaper.MODEL,quality="hd")
@@ -167,13 +169,15 @@ class ImageGenerationTests(unittest.TestCase):
         duration=storyboard.length(storyboard.music(state,assets))
         state["storyboard"]=storyboard.normalize_draft(dict(source=storyboard.music(state,assets),
             captions=[dict(start=0,end=1,text="Blue cave"),dict(start=1,end=min(2,duration),text="Red light")],
-            group=1,model=dreamshaper.MODEL,quality="preview",refs=True,continuity=True),assets)
+            group=1,model=dreamshaper.MODEL,quality="preview",refs=True,continuity=True,localStrength=.15,localGuidance=3.5),assets)
         jid=self.enqueue(state,assets)
         refs_seen=[]
+        local_seen=[]
         class Fake:
             def upload(self,path):return str(path)
             def generate_image(self,text,size,owner,refs,path):
                 refs_seen.append(refs)
+                local_seen.append(self.local_settings.copy())
                 path.write_bytes((model.BASE/"demo/0.jpg").read_bytes())
         with patch("dreamshaper.status",return_value={"available":True}),patch("dreamshaper.Client",Fake):
             engine=worker.Worker(self.store)
@@ -182,6 +186,9 @@ class ImageGenerationTests(unittest.TestCase):
         first,second=result["storyboardResult"]["images"]
         self.assertEqual(refs_seen,[[str(self.store.files/assets[initial]["file"])],[str(self.store.files/assets[first]["file"])]])
         self.assertEqual(assets[second]["imageGeneration"]["references"],[first])
+        self.assertEqual(local_seen,[{"localStrength":.15,"localGuidance":3.5}]*2)
+        self.assertEqual(assets[second]["imageGeneration"]["localStrength"],.15)
+        self.assertEqual(assets[second]["imageGeneration"]["localGuidance"],3.5)
 
     def test_openai_prompt_metadata(self):
         state, assets = self.project()

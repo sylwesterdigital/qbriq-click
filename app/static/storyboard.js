@@ -19,6 +19,31 @@ const localSizes={
   '16:9':['768×432','1024×576'], '9:16':['432×768','576×1024'], '4:3':['640×480','768×576'],
   '3:4':['480×640','576×768'], '1:1':['512×512','768×768'], '21:9':['896×384','1120×480'],
 };
+// Higher image influence means less injected noise (not a pixel blend).
+const localNumber=(v,lo,hi,fallback)=>v!==''&&v!=null&&Number.isFinite(+v)&&+v>=lo&&+v<=hi?+v:fallback;
+const localInfluence=raw=>Math.round((1-localNumber(raw?.localStrength,.1,.9,.35))*100);
+const localGuidance=raw=>localNumber(raw?.localGuidance,3,13,5);
+function localControls(prefix,raw){
+  const influence=localInfluence(raw), guidance=localGuidance(raw);
+  return `<div id="${prefix}LocalControls" class="localImageControls" hidden>
+    <label id="${prefix}InfluenceRow"><span>Image influence <output id="${prefix}InfluenceValue">${influence}%</output></span><input aria-label="Image influence" id="${prefix}Influence" type="range" min="10" max="90" step="1" value="${influence}"><small>Higher preserves more of the reference composition.</small></label>
+    <label><span>Prompt guidance <output id="${prefix}GuidanceValue">${guidance}</output></span><input aria-label="Prompt guidance" id="${prefix}Guidance" type="range" min="3" max="13" step=".1" value="${guidance}"><small>Higher follows the text more strongly.</small></label>
+  </div>`;
+}
+function readLocalControls(prefix){
+  return {localStrength:Math.round(100-localNumber($('#'+prefix+'Influence')?.value,10,90,65))/100,
+    localGuidance:localNumber($('#'+prefix+'Guidance')?.value,3,13,5)};
+}
+function refreshLocalControls(prefix,visible,reference){
+  const box=$('#'+prefix+'LocalControls');
+  if(!box)return;
+  box.hidden=!visible;
+  const row=$('#'+prefix+'InfluenceRow'), input=$('#'+prefix+'Influence');
+  row.hidden=!reference;input.disabled=!visible||!reference;
+  const values=readLocalControls(prefix);
+  $('#'+prefix+'InfluenceValue').textContent=Math.round(100*(1-values.localStrength))+'%';
+  $('#'+prefix+'GuidanceValue').textContent=String(values.localGuidance);
+}
 function storyOptions(selected, choices=Object.entries(storyModels)) {
   const available=choices.filter(([value])=>storyModelAvailable(value));
   const missing=!available.some(([value])=>value===selected);
@@ -151,21 +176,27 @@ async function storyboardQueue(kind, button, extra={}) {
   // Generation and resume buttons display the price or variable API billing before the user clicks.
   if(useOpenai){if(!me.hasOpenaiKey)return tell('Add your OpenAI API key in Workspace settings first.');extra.confirmOpenai=true;}
   if (!useLocal && !useOpenai && (useXai ? !me.hasXaiKey : !me.hasKey)) return tell('Add your '+(useXai?'xAI':'Meta')+' API key in Workspace settings first.');
-  const pid = project.id;
+  const pid = project.id, currentProject=project;
+  const {livePlacement=false,...payload}=extra;
+  let live=null;
+  if(kind==='storyboard'&&livePlacement&&liveStoryboard)return tell('Stop the current live storyboard first.');
   button.disabled = true;
   const old = button.innerHTML;
   button.innerHTML = icon('LoaderCircle','spin')+' Queuing…';
   button.dataset.requestId ||= uid();
   try {
     await flush();
-    if (project.id !== pid) return;
+    if (project!==currentProject) return;
+    if(kind==='storyboard'&&livePlacement)live=makeLiveStoryboard('ai');
     const r=await api(endpoint('/jobs'),'POST',{
-      kind, id:button.dataset.requestId, revision:project.revision, ...extra,
+      kind, id:button.dataset.requestId, revision:project.revision, ...payload,
     });
-    if (project.id !== pid) return;
-    pending.add(r.id); hide(); await poll();
-    tell(kind === 'storyboard' ? (extra.clipImage||extra.playheadImage?'Image queued. It will appear in the timeline when ready.':'Storyboard queued. Results are saved individually.') :
+    if (project!==currentProject) return;
+    if(live){live.id=r.id;liveStoryboard=live;liveStatus(live,'Waiting for the first scene…');}
+    pending.add(r.id); hide();
+    tell(kind === 'storyboard' ? (extra.clipImage||extra.playheadImage?'Image queued. It will appear in the timeline when ready.':livePlacement?'Live storyboard queued. Scenes appear as they finish.':'Storyboard queued. Results are saved individually.') :
       kind === 'caption' ? 'Transcribing the edited soundtrack…' : 'Correcting the captions…');
+    await poll();
   } catch(e) {
     report(e);
   } finally {
@@ -235,7 +266,9 @@ async function storyboardPanel(jobId=null, captionsOnly=false) {
         <label><span id="storyQualityLabel">Image resolution</span><select id="storyQuality"><option value="preview" ${draft.quality==='preview'?'selected':''}>Preview · ${storyboardSizes[S.ratio][0]}</option><option value="hd" ${draft.quality==='hd'?'selected':''}>HD · ${storyboardSizes[S.ratio][1]}</option></select></label></div>
       <label class="storyCheck"><input id="storyRefs" type="checkbox" ${draft.refs?'checked':''}> Use selected visual references (${refs})</label>
       <label class="storyCheck"><input id="storyContinuity" type="checkbox" ${draft.continuity?'checked':''}> Carry visual continuity from the previous image</label>
+      ${localControls('story',draft)}
       <label>Generation scope<select id="storyScope"><option value="all">All caption groups</option></select></label>
+      <label>Timeline placement<select id="storyPlacement"><option value="review">Review results first</option><option value="live">Live · place and follow each scene</option></select></label>
       <div id="storyPlan" class="note" role="status"></div>
       <div class="actions"><button class="subtle" data-act="close">Close</button><button id="generateStoryboard" class="primary" ${running?'disabled':''}>${icon('Sparkles')}Generate images</button></div>
       <p class="small" id="storyProviderNote"></p>
@@ -253,7 +286,7 @@ async function storyboardPanel(jobId=null, captionsOnly=false) {
     const model=$('#storyModel').value||draft.model||'meta';
     return {...draft, model, captions:readRows(), group:$('#storyGroup').valueAsNumber,
       quality:$('#storyQuality').value, style:$('#storyStyle').value.trim(), lyrics:$('#storyLyrics').value,
-      refs:(model==='meta'||model==='grok-imagine-image-2.0'||storyLocal(model))&&$('#storyRefs').checked, continuity:(model==='meta'||model==='grok-imagine-image-2.0'||storyLocal(model))&&$('#storyContinuity').checked};
+      refs:(model==='meta'||model==='grok-imagine-image-2.0'||storyLocal(model))&&$('#storyRefs').checked, continuity:(model==='meta'||model==='grok-imagine-image-2.0'||storyLocal(model))&&$('#storyContinuity').checked,...(storyLocal(model)?readLocalControls('story'):{})};
   }
   function validate(d, needsRows=true) {
     if (d.captions.length>600) throw Error('Use up to 600 captions.');
@@ -278,7 +311,8 @@ async function storyboardPanel(jobId=null, captionsOnly=false) {
     const options=$('#storyQuality').options;
     $('#storyModelCheckRow').hidden=!x||!$('#storyModel').value;
     options[0].textContent=unavailable?'Preview':local?'4 steps · '+localSizes[S.ratio][0]:storyOpenai(d.model)?'Low quality · draft':video?'480p · preview':d.model==='grok-imagine-image'?'1K':x?'1K · low':('Preview · '+storyboardSizes[S.ratio][0]);
-    options[1].textContent=unavailable?'HD':local?'8 steps · '+localSizes[S.ratio][1]:storyOpenai(d.model)?'Medium quality':video?'720p · HD':d.model==='grok-imagine-image'?'2K':x?'2K · medium':('HD · '+storyboardSizes[S.ratio][1]);
+    options[1].textContent=unavailable?'HD':local?'Up to 8 steps · '+localSizes[S.ratio][1]:storyOpenai(d.model)?'Medium quality':video?'720p · HD':d.model==='grok-imagine-image'?'2K':x?'2K · medium':('HD · '+storyboardSizes[S.ratio][1]);
+    refreshLocalControls('story',local&&!unavailable,(d.refs&&refs>0)||d.continuity);
     $('#storyRefs').disabled=$('#storyContinuity').disabled=unavailable||(x&&d.model!=='grok-imagine-image-2.0');
     $('#storyProviderNote').textContent=unavailable?'Choose an available model before generating.':local?'Local DreamShaper · one source image or text alone. Continuity uses the last generated image. No API charges.':storyOpenai(d.model)?'OpenAI · model access checked before generation. Variable token billing; check API credits. Text-only generation at project aspect ratio. No fixed price estimate available.':x
       ? 'xAI · model access is checked before generation. Text-driven generation from caption groups. Imagine 2.0 supports up to five reference images including continuity. Video scenes over 15 seconds are split into shorter clips. Costs are estimates; check your xAI credits before generating.'
@@ -372,10 +406,10 @@ async function storyboardPanel(jobId=null, captionsOnly=false) {
     button.disabled=true;
     try{await saveDraft();button.disabled=false;await storyboardQueue('align',button,{lyrics});}catch(ex){report(ex);button.disabled=false;}
   };
-  $('#findArtwork').onclick=async()=>{try{const d=await saveDraft();if(d.captions.length)storyPlan({...d,model:'meta'});artworkPanel(d);}catch(e){report(e);}};
+  $('#findArtwork').onclick=async()=>{try{const live=$('#storyPlacement')?.value==='live';const d=await saveDraft();if(d.captions.length)storyPlan({...d,model:'meta'});artworkPanel(d,live);}catch(e){report(e);}};
   generation.onclick=async()=>{
     generation.disabled=true;
-    try{const scope=$('#storyScope').value;const d=await saveDraft();generation.disabled=false;await storyboardQueue('storyboard',generation,{model:d.model,cents:storyPrice(d,scope==='all'?storyPlan(d):[{}]),...(scope==='all'?{}:{captionIndex:+scope})});}catch(ex){report(ex);generation.disabled=false;}
+    try{const scope=$('#storyScope').value, livePlacement=$('#storyPlacement')?.value==='live';const d=await saveDraft();generation.disabled=false;await storyboardQueue('storyboard',generation,{livePlacement,model:d.model,cents:storyPrice(d,scope==='all'?storyPlan(d):[{}]),...(scope==='all'?{}:{captionIndex:+scope})});}catch(ex){report(ex);generation.disabled=false;}
   };
   refresh();
 }
@@ -435,6 +469,7 @@ function storyboardResults(job) {
     <div class="storyResultGrid">${plan.map((p,i)=>`<article>${images[i]? `<button data-item="${images[i]}" title="Preview scene ${i+1}"><img loading="lazy" src="${file(images[i],true)}" alt=""></button>`:'<div class="storyPlaceholder">'+icon('Image')+'</div>'}
       <div class="small">${timecode(p.start)} – ${timecode(p.start+p.duration)}</div><p>${esc(p.text)}</p></article>`).join('')}</div>
     <p>${complete ? playheadTarget?'Place the new image at the saved playhead range. Footage outside this range and the soundtrack stay unchanged.':target?'Replace only the selected image clip.':single?'Replace only this caption time range. Other footage and soundtrack remain unchanged.':'Replace the '+S.shots.length+' current picture clips with this timed sequence. Your soundtrack and media stay unchanged. Undo restores the previous cut.' : storyLocal(model)?'Completed results are saved in Media. Resume the remaining local images without API charges.':'Completed results are saved in Media. Check the provider for interrupted requests before resuming. A known xAI request ID will be reused without resubmitting that scene.'}</p>
+    ${!direct&&job.status==='failed'&&valid&&storyModelAvailable(model)?'<label>Timeline placement<select id="resumePlacement"><option value="review">Review results first</option><option value="live">Live · place and follow each scene</option></select></label>':''}
     <div class="actions"><button class="outline" data-act="storyboard">${job.status==='failed'&&model!=='meta'?'Change model / storyboard':'Back to captions'}</button><div class="spacer"></div>
     ${single&&complete&&storyModelAvailable(model)?`<button id="regenerateCaption" class="outline" ${running?'disabled':''}>Regenerate caption · ${money(storyPrice(job.draft,plan))}</button>`:''}
     ${complete?`<button id="applyStoryboard" class="primary" ${valid?'':'disabled'}>${icon('Film')}${playheadTarget?'Place at '+timecode(plan[0].start):target?'Replace selected section':`Place ${images.length} ${noun} on timeline`}</button>`:
@@ -474,13 +509,13 @@ function storyboardResults(job) {
   const regen=$('#regenerateCaption');
   if(regen)regen.onclick=()=>{
     const d=S.storyboard, i=plan[0].singleCaption, c=d?.captions[i];
-    if(!c||!storyboardSourceMatches(job.source)||c.text!==plan[0].text||c.start!==plan[0].start||Math.abs(c.end-c.start-plan[0].duration)>.001||d.model!==job.draft.model||d.quality!==job.draft.quality||d.style!==job.draft.style)return tell('Caption or settings changed. Return to captions and select the caption again.');
+    if(!c||!storyboardSourceMatches(job.source)||c.text!==plan[0].text||c.start!==plan[0].start||Math.abs(c.end-c.start-plan[0].duration)>.001||d.model!==job.draft.model||d.quality!==job.draft.quality||d.style!==job.draft.style||(storyLocal(d.model)&&((d.localStrength??.75)!==(job.draft.localStrength??.75)||(d.localGuidance??8)!==(job.draft.localGuidance??8))))return tell('Caption or settings changed. Return to captions and select the caption again.');
     storyboardQueue('storyboard',regen,{captionIndex:i,model:d.model,cents:storyPrice(d,[{}])});
   };
   const checkButton=$('#resultModelCheck');
   if(checkButton)checkButton.onclick=()=>checkStoryModel(checkButton,$('#resultModelCheckResult'),model);
   const resume=$('#resumeStoryboard');
-  if(resume)resume.onclick=()=>storyboardQueue('storyboard',resume,{resume:job.id,model,cents:remaining});
+  if(resume)resume.onclick=()=>storyboardQueue('storyboard',resume,{resume:job.id,model,cents:remaining,livePlacement:$('#resumePlacement')?.value==='live'});
 }
 Object.assign(handlers,{
   storyboard:()=>storyboardPanel(),
@@ -499,13 +534,142 @@ function artworkSequence(shots, ranges, chosen, blankId, framing='contain') {
   if(out.length>180||out.some(c=>c.duration<.1))throw Error('The resulting cut exceeds 180 clips or contains a fragment shorter than 0.1 s. Adjust scene grouping or existing cuts.');
   return out;
 }
-function artworkPanel(d) {
-  const pid=project.id, groups=[], chosen=new Map(), selectedImages=new Map(), overrides=new Map();
+// The live controller is intentionally scoped to the open project/browser session.
+// Provider jobs keep running if following is stopped; no paid requests are repeated.
+let liveStoryboard=null;
+function makeLiveStoryboard(kind) {
+  if(liveStoryboard)throw Error('Stop the current live storyboard first.');
+  return {kind,project,original:structuredClone(S.shots),expected:pictureSignature(S.shots),
+    soundtrack:storyboardSourceKey(S.music),captions:JSON.stringify(S.storyboard?.captions||[]),
+    ratio:S.ratio,placed:new Map(),gap:null,stopped:false,busy:false};
+}
+function liveStatus(run,message) {
+  if(liveStoryboard!==run)return;
+  const bar=$('#liveStoryboardBar'), label=$('#liveStoryboardStatus');
+  if(bar)bar.hidden=run.stopped;
+  $('#studio')?.classList?.toggle('hasLiveStoryboard',!run.stopped);
+  if(label)label.textContent=message;
+}
+function finishLiveStoryboard(run,message='') {
+  if(liveStoryboard!==run)return;
+  liveStoryboard=null;
+  const bar=$('#liveStoryboardBar');if(bar)bar.hidden=true;
+  $('#studio')?.classList?.remove('hasLiveStoryboard');
+  if(message)tell(message);
+}
+function stopLiveStoryboard(message='Live placement stopped. Generated media remains in Media.',run=liveStoryboard) {
+  if(!run||liveStoryboard!==run||run.stopped)return;
+  run.stopped=true;liveStatus(run,'');
+  if(message)tell(message);
+  if(run.kind==='artwork')finishLiveStoryboard(run);
+}
+function liveMatches(run) {
+  return liveStoryboard===run&&!run.stopped&&project===run.project&&
+    pictureSignature(S.shots)===run.expected&&storyboardSourceKey(S.music)===run.soundtrack&&
+    JSON.stringify(S.storyboard?.captions||[])===run.captions&&S.ratio===run.ratio;
+}
+function liveGuard(run) {
+  if(liveMatches(run))return true;
+  if(liveStoryboard===run&&!run.stopped)stopLiveStoryboard('Timeline changed. Live placement stopped; results remain in Media.',run);
+  return false;
+}
+function liveEditorBusy() {
+  return modal.open||playing||trimDrag||deriving;
+}
+function followLiveScene(start) {
+  lane='video';seek(start);
+  const region=$('#scroll');
+  if(region&&zoom>1){
+    const x=(start/span())*region.scrollWidth;
+    if(x<region.scrollLeft||x>region.scrollLeft+region.clientWidth-25)region.scrollLeft=Math.max(0,x-30);
+  }
+}
+async function applyLiveScene(run,ranges,index,id,framing='contain') {
+  if(!liveGuard(run))return false;
+  if(run.placed.get(index)===id)return true;
+  if(!['image','video'].includes(A[id]?.kind))throw Error('Scene media is unavailable.');
+  const selection=new Map(run.placed);selection.set(index,id);
+  let next=artworkSequence(run.original,ranges,selection,run.gap,framing);
+  if(next.some(c=>!c.id)){
+    run.gap=await getTimelineGap(run.project.id);
+    if(!liveGuard(run))return false;
+    next=artworkSequence(run.original,ranges,selection,run.gap,framing);
+  }
+  if(!liveGuard(run))return false;
+  if(liveEditorBusy())return false;
+  if(!next.every(c=>A[c.id]))throw Error('Timeline media is unavailable.');
+  const range=ranges[index];
+  // The first scene may cover an instrumental intro. Follow the caption within
+  // the scene rather than stopping on a captionless opening frame.
+  const start=(S.storyboard?.captions||[]).find(c=>c.start>=range.start&&c.start<range.end)?.start??range.start;
+  stop();imageDirectorMode='selection';imageDirectorKey='';
+  if(pictureSignature(next)!==run.expected){
+    edit('Placed storyboard scene '+(index+1),()=>{
+      S.shots=next;lane='video';pos=start;selected=pictureIndexAtHead();
+      multiClips.clear();selectionAnchor=-1;
+    });
+    run.expected=pictureSignature(S.shots);
+  }
+  run.placed=selection;
+  followLiveScene(start);
+  liveStatus(run,'Scene '+(index+1)+' / '+ranges.length+' · '+timecode(start)+' · placed '+run.placed.size);
+  await flush();
+  return liveGuard(run);
+}
+async function pollLiveStoryboard(run,list) {
+  if(liveStoryboard!==run||run.kind!=='ai'||run.busy)return;
+  const job=list.find(j=>j.id===run.id);
+  if(!job)return;
+  const terminal=['completed','failed'].includes(job.status);
+  if(!liveGuard(run)){
+    if(terminal)finishLiveStoryboard(run);
+    return;
+  }
+  if(liveEditorBusy()){
+    liveStatus(run,'Following paused · close dialogs or pause playback');
+    return;
+  }
+  if(!terminal&&run.lastOutput===job.output){
+    liveStatus(run,run.placed.size+' scenes placed · '+(job.message||job.status));
+    return;
+  }
+  run.busy=true;
+  try{
+    // One response can contain several newly committed scenes. Process each in order.
+    const detail=await api(endpoint('/jobs/'+run.id+'/storyboard'));
+    if(!liveGuard(run))return;
+    if(detail.plan?.[0]?.clipImage||detail.plan?.[0]?.playheadImage||!storyboardSourceMatches(detail.source)||detail.ratio!==run.ratio){
+      stopLiveStoryboard('Storyboard timing or format changed. Results remain in Media.',run);return;
+    }
+    const ids=detail.result?.images||[], ranges=(detail.plan||[]).map(p=>({start:p.start,end:p.start+p.duration}));
+    if(ids.length>ranges.length){stopLiveStoryboard('Invalid storyboard result. Open Results for details.',run);return;}
+    if(ids.some(id=>!A[id])){
+      const fresh=await api(endpoint());
+      if(!liveGuard(run))return;
+      project.assets=fresh.assets;A=Object.fromEntries(fresh.assets.map(a=>[a.id,a]));mediaBin();
+    }
+    for(let i=0;i<ids.length;i++){
+      if(run.placed.get(i)===ids[i])continue;
+      if(liveEditorBusy())return;
+      try{if(!await applyLiveScene(run,ranges,i,ids[i]))return;}
+      catch(e){stopLiveStoryboard('Live placement stopped · '+e.message+' · Results remain in Media.',run);return;}
+    }
+    if(!liveGuard(run))return;
+    run.lastOutput=job.output;
+    if(terminal&&['completed','failed'].includes(detail.status)){
+      finishLiveStoryboard(run,detail.status==='completed'?'Storyboard complete · '+run.placed.size+' scenes placed.':'Storyboard stopped · '+run.placed.size+' scenes placed. Open Results for details.');
+    }else if(!run.placed.size)liveStatus(run,job.message||'Waiting for the first scene…');
+  }finally{run.busy=false;}
+}
+Object.assign(handlers,{stopLiveStoryboard:()=>stopLiveStoryboard()});
+function artworkPanel(d, follow=false) {
+  const pid=project.id, artworkProject=project, groups=[], chosen=new Map(), selectedImages=new Map(), overrides=new Map();
   for(let i=0;i<d.captions.length;i+=d.group)groups.push(d.captions.slice(i,i+d.group).map(c=>c.text).join(' '));
-  show('Find artwork',`<div class="stack"><p>Search free licensed photos and artwork using Openverse, Wikimedia Commons and museum collections. Check the original licence and visible watermarks before use.</p><label>Scene<select id="artScene"><option value="-1">Custom search</option>${groups.map((g,i)=>`<option value="${i}">${i+1} · ${esc(g.slice(0,100))}</option>`).join('')}</select></label><div class="artSearchFields"><label>Keywords / visual description<input id="artQuery" maxlength="500"></label><label>Source<select id="artSource"><option value="all">All sources</option><option value="openverse">Openverse</option><option value="commons">Wikimedia Commons</option><option value="chicago">Art Institute of Chicago</option><option value="met">Metropolitan Museum</option><option value="loc">Library of Congress</option><option value="cleveland">Cleveland Museum of Art</option><option value="wellcome">Wellcome Collection</option></select></label><label>Connection<select id="artConnection"><option value="browser">Browser · direct</option><option value="server">Studio server</option></select></label></div><p class="small"><span id="artConnectionHint">Direct browser access · no API keys or AI tokens. Public repositories receive visual keywords. Browser-reported licence metadata. Made with Openverse.</span></p><button id="artAuto" class="primary" ${groups.length?'':'disabled'}>Find and import artwork for all scenes</button><button id="artCancel" class="outline" disabled>Stop automatic search</button><div class="actions"><button id="artBack" class="outline">Back</button><button id="artProbe" class="outline">Test connections</button><button id="artSearch" class="primary">Search artwork</button></div><p id="artStatus" role="status" aria-live="polite"></p><div id="artAlternatives" class="artAlternatives"></div><details id="artDiagnostics" hidden><summary>Search details</summary><div id="artLog" class="small" role="log"></div></details><div id="artResults" class="storyResultGrid"></div><div class="row"><label>Image framing<select id="artFit"><option value="cover" selected>Fill frame · crop edges</option><option value="contain">Entire image · allow borders</option></select></label><div class="spacer"></div><button id="artFitExisting" class="outline" disabled>Apply to existing artwork</button></div><button id="artApply" class="primary" disabled>Apply selected scene sequence</button></div>`,true);
+  show('Find artwork',`<div class="stack"><p>Search free licensed photos and artwork using Openverse, Wikimedia Commons and museum collections. Check the original licence and visible watermarks before use.</p><label>Scene<select id="artScene"><option value="-1">Custom search</option>${groups.map((g,i)=>`<option value="${i}">${i+1} · ${esc(g.slice(0,100))}</option>`).join('')}</select></label><div class="artSearchFields"><label>Keywords / visual description<input id="artQuery" maxlength="500"></label><label>Source<select id="artSource"><option value="all">All sources</option><option value="openverse">Openverse</option><option value="commons">Wikimedia Commons</option><option value="chicago">Art Institute of Chicago</option><option value="met">Metropolitan Museum</option><option value="loc">Library of Congress</option><option value="cleveland">Cleveland Museum of Art</option><option value="wellcome">Wellcome Collection</option></select></label><label>Connection<select id="artConnection"><option value="browser">Browser · direct</option><option value="server">Studio server</option></select></label></div><p class="small"><span id="artConnectionHint">Direct browser access · no API keys or AI tokens. Public repositories receive visual keywords. Browser-reported licence metadata. Made with Openverse.</span></p><label>Timeline placement<select id="artPlacement"><option value="review">Review results first</option><option value="live" ${follow?'selected':''}>Live · place and follow each scene</option></select></label><button id="artAuto" class="primary" ${groups.length?'':'disabled'}>Find and import artwork for all scenes</button><button id="artCancel" class="outline" disabled>Stop automatic search</button><div class="actions"><button id="artBack" class="outline">Back</button><button id="artProbe" class="outline">Test connections</button><button id="artSearch" class="primary">Search artwork</button></div><p id="artStatus" role="status" aria-live="polite"></p><div id="artAlternatives" class="artAlternatives"></div><details id="artDiagnostics" hidden><summary>Search details</summary><div id="artLog" class="small" role="log"></div></details><div id="artResults" class="storyResultGrid"></div><div class="row"><label>Image framing<select id="artFit"><option value="cover" selected>Fill frame · crop edges</option><option value="contain">Entire image · allow borders</option></select></label><div class="spacer"></div><button id="artFitExisting" class="outline" disabled>Apply to existing artwork</button></div><button id="artApply" class="primary" disabled>Apply selected scene sequence</button></div>`,true);
   const rememberAsset=asset=>{A[asset.id]=asset;if(!project.assets.some(a=>a.id===asset.id))project.assets.unshift(asset);mediaBin();refreshStorage();};
   const apply=$('#artApply'), framing=$('#artFit'), existingFit=$('#artFitExisting');
   framing.value='cover';
+  if(follow)$('#artPlacement').value='live';
   const artworkIndices=()=>typeof S==='undefined'?[]:S.shots.flatMap((c,i)=>A[c.id]?.origin==='artwork'?[i]:[]);
   const refreshFit=()=>{existingFit.disabled=!artworkIndices().length;};
   refreshFit();
@@ -593,16 +757,28 @@ function artworkPanel(d) {
   };
   cancel.onclick=()=>{cancelled=true;status.textContent='Stopping after current request…';};
   auto.onclick=async()=>{
+    const follow=$('#artPlacement')?.value==='live';
+    let live=null;
+    if(follow){
+      try{await flush();if(project!==artworkProject||!results.isConnected)return;live=makeLiveStoryboard('artwork');liveStoryboard=live;}
+      catch(e){status.textContent=e.message;return;}
+    }
     cancelled=false;resetTrace();auto.disabled=true;search.disabled=true;probe.disabled=true;connection.disabled=true;apply.disabled=true;cancel.disabled=false;scene.disabled=true;query.disabled=true;source.disabled=true;
     const used=new Set(selectedImages.values()), failures=[], sourceErrors=new Set(), cache=new Map();
     let interrupted='';
     for(const id of chosen.values()){const a=A[id]?.attribution;if(a)for(const k of identity(a))used.add(k);}
-    const active=()=>!cancelled&&results.isConnected&&project.id===pid;
+    const active=()=>!cancelled&&project===artworkProject&&(live?liveGuard(live):results.isConnected);
+    const mode=framing.value;
+    if(live){hide();liveStatus(live,'Searching licensed artwork…');}
     try{
+      if(live){
+        for(const [index,id] of [...chosen].sort((a,b)=>a[0]-b[0])){if(!await applyLiveScene(live,ranges,index,id,mode)){stopLiveStoryboard('Live artwork stopped. Imported images remain in Media.',live);return;}}
+      }
       for(let i=0;i<groups.length&&active();i++){
         if(chosen.has(i))continue;
         scene.value=String(i);scene.onchange();
         status.textContent=`Scene ${i+1}/${groups.length} · searching: ${query.value}`;
+        if(live)liveStatus(live,'Scene '+(i+1)+' / '+groups.length+' · searching artwork…');
         try{
           const key=sceneQuery(i);
           if(!key){failures.push('Scene '+(i+1)+': no visual keywords');trace(failures.at(-1));continue;}
@@ -618,15 +794,22 @@ function artworkPanel(d) {
           for(const item of ranked.slice(0,3)){
             if(!active())break;
             status.textContent=`Scene ${i+1}/${groups.length} · downloading ${item.title}…`;
+            if(live)liveStatus(live,'Scene '+(i+1)+' / '+groups.length+' · downloading…');
             try{asset=await importCandidate(item);if([...chosen.values()].includes(asset.id)){asset=null;continue;}selectedItem=item;break;}
             catch(e){trace('Scene '+(i+1)+' · '+item.title+' · '+e.message);if([413,429,503,507].includes(e.status)){interrupted=e.message;break;}}
           }
-          if(project.id!==pid)break;
+          if(project!==artworkProject)break;
           if(interrupted)break;
           if(!asset){const msg=`Scene ${i+1}: no relevant, unused downloadable match`;failures.push(msg);trace(msg);continue;}
           rememberAsset(asset);
           chosen.set(i,asset.id);for(const k of identity(selectedItem))used.add(k);selectedImages.set(i,selectedItem.image);
           trace('Scene '+(i+1)+' · imported '+selectedItem.title+(asset.attribution?.importedFrom?.previewFallback?' · preview-sized fallback':''));
+          if(live){
+            if(!liveGuard(live))break;
+            try{if(!await applyLiveScene(live,ranges,i,asset.id,mode)){stopLiveStoryboard('Live artwork stopped. Imported images remain in Media.',live);break;}}
+            catch(e){stopLiveStoryboard('Live artwork stopped · '+e.message+' · Imported images remain in Media.',live);break;}
+            continue;
+          }
           if(!results.isConnected)break;
           const card=document.createElement('article'),img=document.createElement('img'),label=document.createElement('p');
           img.src=file(asset.id,true);img.loading='lazy';img.referrerPolicy='no-referrer';img.alt=selectedItem.title;
@@ -639,6 +822,7 @@ function artworkPanel(d) {
       if(chosen.size<groups.length)auto.textContent='Retry missing scenes';
       status.textContent=`${chosen.size}/${groups.length} scenes selected${cancelled?' · stopped':''}${failures.length?' · '+failures.length+' unmatched scenes':''}. ${interrupted|| (chosen.size?'Review and apply the selected scenes.':'No images imported. Try the suggested visual keywords or another source.')}`;
       if(interrupted||sourceErrors.size)diagnostics.open=true;
+      if(live)finishLiveStoryboard(live,live.placed.size+'/'+groups.length+' artwork scenes placed. '+(interrupted||'Unmatched footage left unchanged.'));
     }
   };
   search.onclick=async()=>{
@@ -660,11 +844,17 @@ function artworkPanel(d) {
         link.href=item.source;link.target='_blank';link.rel='noopener noreferrer';link.textContent='Source / licence';
         button.textContent=sceneIndex>=0?'Use for scene '+(sceneIndex+1):'Import to media';button.className='outline';
         button.onclick=async()=>{
+          let live=null;
+          const mode=framing.value;
+          if(sceneIndex>=0&&$('#artPlacement')?.value==='live'){
+            try{live=makeLiveStoryboard('artwork');liveStoryboard=live;hide();liveStatus(live,'Downloading artwork…');}
+            catch(e){status.textContent=e.message;return;}
+          }
           button.disabled=true;button.textContent='Downloading…';auto.disabled=true;search.disabled=true;probe.disabled=true;apply.disabled=true;
           try{
             const asset=await importCandidate(item);
-            if(project.id!==pid)return;
-            rememberAsset(asset);previews.local(img,previewLabel,file(asset.id,true));
+            if(project!==artworkProject)return;
+            rememberAsset(asset);if(live){if(await applyLiveScene(live,ranges,sceneIndex,asset.id,mode))finishLiveStoryboard(live,'Artwork placed · '+timecode(ranges[sceneIndex].start));else finishLiveStoryboard(live,'Artwork saved in Media; timeline was busy or changed.');return;}previews.local(img,previewLabel,file(asset.id,true));
             button.textContent=asset.attribution?.importedFrom?.previewFallback?'Imported · preview sized':'Imported';
             if(sceneIndex>=0){
               chosen.set(sceneIndex,asset.id);selectedImages.set(sceneIndex,item.image);updateApply();
@@ -674,7 +864,7 @@ function artworkPanel(d) {
               place.onclick=()=>{if(project.id===pid){appendShot(asset.id,framing.value);place.disabled=true;refreshFit();}};card.append(place);
             }
           }catch(e){button.disabled=false;button.textContent='Retry import';status.textContent=e.message;trace(e.message);}
-          finally{auto.disabled=!groups.length;search.disabled=false;probe.disabled=false;updateApply();}
+          finally{if(live)finishLiveStoryboard(live,'Artwork import ended. Check Media or retry search.');auto.disabled=!groups.length;search.disabled=false;probe.disabled=false;updateApply();}
         };
         card.append(previewBox,text,link,button);results.append(card);
         previews.add(img,previewLabel,item);
@@ -766,6 +956,7 @@ function imageDirector(){
       <div id="clipSelectedRefs" class="imageSelectedRefs" hidden></div>
       <details id="clipRefPicker" class="imageRefPicker"><summary>${atHead?'Choose reference images':'Add other images'}</summary><input id="clipRefSearch" type="search" placeholder="Search project images" aria-label="Search reference images"><div id="clipOtherRefs" class="imageRefGrid"></div></details>
     </div>
+    ${localControls('clip',generation?.model==='local-dreamshaper-7-lcm'?generation:S.storyboard)}
     <small id="clipTextOnly" hidden>This model generates from text only. Select Grok Imagine 2.0 or Meta to use image references.</small>
     ${localSetupNote()?'<small role="status">'+esc(localSetupNote())+' · Reload Studio to refresh.</small>':''}
     <small id="clipImageCost" role="status"></small>
@@ -814,13 +1005,14 @@ function imageDirector(){
       $('#clipSelfStatus').textContent=selfRef?'✓':'+';
     }
     $('#clipRefCount').textContent=selection().length+' / '+maxRefs();
+    refreshLocalControls('clip',storyLocal(model.value),selection().length>0);
     if(storyLocal(model.value))$('#clipImageCost').textContent=selection().length?'Local · image-to-image · no API charges':'Local · text-to-image · no API charges';
     renderChosen();renderPicker();
   }
   function update(){
     $('#clipModelCheckRow').hidden=!model.value||model.value==='meta'||storyLocal(model.value);
     quality.options[0].textContent=storyLocal(model.value)?'4 steps · '+localSizes[S.ratio][0]:'Low / preview';
-    quality.options[1].textContent=storyLocal(model.value)?'8 steps · '+localSizes[S.ratio][1]:'Medium / HD';
+    quality.options[1].textContent=storyLocal(model.value)?'Up to 8 steps · '+localSizes[S.ratio][1]:'Medium / HD';
     $('#clipImageRefs').hidden=!supportsRefs();
     $('#clipTextOnly').hidden=supportsRefs();
     const price=storyPrice({model:model.value,quality:quality.value},[{}]);
@@ -832,6 +1024,7 @@ function imageDirector(){
     const target=$('#clipModelCheckResult');target.hidden=true;target.replaceChildren();update();updateImageDirectorJob();
   };
   quality.onchange=update;
+  $('#clipInfluence').oninput=$('#clipGuidance').oninput=()=>refreshLocalControls('clip',storyLocal(model.value),selection().length>0);
   $('#clipModelCheck').onclick=()=>checkStoryModel($('#clipModelCheck'),$('#clipModelCheckResult'),model.value);
   picker.ontoggle=renderPicker;
   $('#clipRefSearch').oninput=renderPicker;
@@ -862,6 +1055,6 @@ function imageDirector(){
       placement={playheadImage:{start,duration,timeline:structuredClone(S.shots)}};
     }else placement={clipImage:{index,id:clip.id,timeline:structuredClone(S.shots)}};
     delete button.dataset.requestId;
-    storyboardQueue('storyboard',button,{...placement,project:project.id,imagePrompt:prompt,imageRefs:refs,model:model.value,quality:quality.value,cents});
+    storyboardQueue('storyboard',button,{...placement,project:project.id,imagePrompt:prompt,imageRefs:refs,model:model.value,quality:quality.value,cents,...(storyLocal(model.value)?readLocalControls('clip'):{})});
   };
 }

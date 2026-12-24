@@ -48,6 +48,13 @@ def captions(raw, duration):
     return rows
 
 
+def local_settings(raw, legacy=False):
+    try:
+        return dreamshaper.settings(raw, legacy=legacy)
+    except ValueError as exc:
+        raise Problem(str(exc)) from exc
+
+
 def normalize_draft(raw, assets):
     check(isinstance(raw, dict), "Invalid storyboard.")
     # Reuse the ordinary timeline validator for the saved soundtrack snapshot.
@@ -66,7 +73,8 @@ def normalize_draft(raw, assets):
     check(model in ("meta",) + xai.MODELS + openai_images.MODELS + (dreamshaper.MODEL,), "Unsupported storyboard model.")
     return dict(**({"model": model} if model != "meta" else {}), source=source, captions=captions(raw.get("captions", []), duration), group=group,
                 quality=quality, style=style.strip(), lyrics=lyrics, refs=model in ("meta", xai.IMAGE, dreamshaper.MODEL) and raw.get("refs") is True,
-                continuity=model in ("meta", xai.IMAGE, dreamshaper.MODEL) and raw.get("continuity") is True)
+                continuity=model in ("meta", xai.IMAGE, dreamshaper.MODEL) and raw.get("continuity") is True,
+                **(local_settings(raw) if model == dreamshaper.MODEL else {}))
 
 
 def plan(draft):
@@ -214,7 +222,8 @@ def enqueue_task(kind, state, assets, obj):
         check(isinstance(refs, list) and len(refs) <= 10 and all(isinstance(i,str) and i in assets and assets[i]["kind"] == "image" for i in refs), "Invalid image references.")
         check(not refs or (model in ("meta", xai.IMAGE, dreamshaper.MODEL) and len(refs) <= (1 if model == dreamshaper.MODEL else 5 if model == xai.IMAGE else 10)), "Use one source image for DreamShaper, up to five for Grok Imagine 2.0, or up to ten for Meta.")
         state["refs"] = list(dict.fromkeys(refs))
-        draft = dict(model=model, source=source, captions=[], group=1, quality=quality, style=prompt.strip(), lyrics="", refs=bool(refs), continuity=False)
+        draft = dict(model=model, source=source, captions=[], group=1, quality=quality, style=prompt.strip(), lyrics="", refs=bool(refs), continuity=False,
+                     **(local_settings(obj) if model == dreamshaper.MODEL else {}))
         state["storyboard"] = draft
         shots = [dict(start=start, duration=duration, text=prompt.strip(), **target_data)]
         state["storyboardTask"] = {"plan": shots}
@@ -362,7 +371,8 @@ def image_generation(draft, shots, index, refs=(), previous=None, submitted=None
         if draft.get("model") == xai.IMAGE and (refs or previous):
             submitted = submitted.replace("@Image", "source image ")
     return dict(prompt=prompt, submittedPrompt=submitted, model=draft.get("model", "meta"),
-                quality=draft["quality"], references=list(refs) + ([previous] if previous else []))
+                quality=draft["quality"], references=list(refs) + ([previous] if previous else []),
+                **(local_settings(draft, legacy=True) if draft.get("model") == dreamshaper.MODEL else {}))
 
 
 def restore_image_generations(db, pid, assets):

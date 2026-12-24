@@ -5,11 +5,14 @@ const studio=fs.readFileSync(path.join(__dirname,'../static/studio.js'),'utf8');
 const nodes=new Map();
 function node(id){if(!nodes.has(id))nodes.set(id,{id,hidden:false,style:{},dataset:{},classList:{toggle(){}},querySelectorAll:()=>[],replaceChildren(){},setAttribute(k,v){this[k]=v},getAttribute(k){return this[k]},removeAttribute(k){delete this[k]},value:'',innerHTML:'',textContent:'',pause(){},load(){}});return nodes.get(id)}
 const panel=node('#imageDirector');
-Object.defineProperty(panel,'innerHTML',{set(v){this.markup=v;for(const id of ['#clipImagePrompt','#clipImageModel','#clipImageQuality','#headImageDuration','#clipImageGenerate'])nodes.delete(id);
+Object.defineProperty(panel,'innerHTML',{set(v){this.markup=v;for(const id of ['#clipImagePrompt','#clipImageModel','#clipImageQuality','#headImageDuration','#clipImageGenerate','#clipInfluence','#clipGuidance'])nodes.delete(id);
 node('#clipImagePrompt').value=v.match(/id="clipImagePrompt"[^>]*>(.*?)<\/textarea>/s)[1];
 node('#clipImageModel').value=v.match(/<option value="([^"]+)" selected>/)[1];
 node('#clipImageQuality').options=[{},{}];
 node('#clipImageQuality').value=v.match(/<option value="(preview|hd)" selected>/)[1];
+for(const id of ['clipInfluence','clipGuidance']){
+ const m=v.match(new RegExp('id="'+id+'"[^>]*value="([^"]+)"'));if(m)node('#'+id).value=m[1];
+}
 const dur=v.match(/id="headImageDuration"[^>]*value="([^"]+)"/);
 if(dur)node('#headImageDuration').valueAsNumber=Number(dur[1]);
 },get(){return this.markup}});
@@ -38,9 +41,26 @@ c.storyboardQueue=(_kind,_button,extra)=>{submitted=structuredClone(extra)};
  assert.equal(node('#clipImageRefs').hidden,false);
  assert.equal(node('#clipModelCheckRow').hidden,true);
  assert.match(node('#clipImageCost').textContent,/no API charges/);
+ assert.equal(node('#clipLocalControls').hidden,false);
+ assert.equal(node('#clipInfluenceRow').hidden,false);
+ assert.equal(node('#clipInfluence').value,'65');
+ node('#clipInfluence').value='85';node('#clipInfluence').oninput();
+ node('#clipGuidance').value='4.2';node('#clipGuidance').oninput();
+ assert.equal(node('#clipInfluenceValue').textContent,'85%');
+ assert.equal(node('#clipGuidanceValue').textContent,'4.2');
  node('#clipImageGenerate').onclick();
  assert.equal(submitted.model,'local-dreamshaper-7-lcm');assert.equal(submitted.cents,0);assert.deepEqual(submitted.imageRefs,['original']);
- node('#clipSelfRef').onclick();node('#clipImageGenerate').onclick();assert.deepEqual(submitted.imageRefs,[]);
+ assert.equal(submitted.localStrength,.15);assert.equal(submitted.localGuidance,4.2);
+ node('#clipSelfRef').onclick();assert.equal(node('#clipInfluenceRow').hidden,true);
+ node('#clipImageGenerate').onclick();assert.deepEqual(submitted.imageRefs,[]);
+ node('#clipImageModel').value='meta';node('#clipImageModel').onchange();
+ assert.equal(node('#clipLocalControls').hidden,true);
+ node('#clipImageGenerate').onclick();assert.equal(submitted.localStrength,undefined);
+ // Selecting a previously generated local asset restores its exact settings.
+ original.imageGeneration={prompt:'Old prompt',model:'local-dreamshaper-7-lcm',quality:'preview',localStrength:.12,localGuidance:3.7};
+ c.A.original=original;vm.runInContext("imageDirectorKey=''",c);c.imageDirector();
+ assert.equal(node('#clipInfluence').value,'88');assert.equal(node('#clipGuidance').value,'3.7');
+ original.imageGeneration={prompt:'Old prompt',model:'grok-imagine-image-2.0',quality:'preview'};
  c.me={localImage:{supported:false,available:false}};
  vm.runInContext("imageDirectorKey=''",c); c.imageDirector();
  assert.doesNotMatch(panel.innerHTML,/DreamShaper 7 LCM/);

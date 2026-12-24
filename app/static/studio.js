@@ -202,6 +202,7 @@ async function openProject(id, resume = false) {
   clearTimeout(pollTimer);
   $('#gate').hidden = true;
   $('#studio').hidden = false;
+  if(typeof liveStoryboard!=='undefined'&&liveStoryboard)finishLiveStoryboard(liveStoryboard);
   project = next;
   imageDirectorKey = '';
   imageDirectorMode = 'selection';
@@ -1294,12 +1295,14 @@ function jobPanel() {
 function planPoll() {
   clearTimeout(pollTimer);
   const job = activeJob();
-  if (job || pending.size) pollTimer = setTimeout(poll, Math.min(60000,(job?.kind === 'muse' ? 10000 : 2200)*2**Math.min(5,pollFailures)));
+  if (job || pending.size || (typeof liveStoryboard!=='undefined'&&liveStoryboard?.kind==='ai'&&liveStoryboard.project===project)) pollTimer = setTimeout(poll, Math.min(60000,(job?.kind === 'muse' ? 10000 : 2200)*2**Math.min(5,pollFailures)));
   else pollFailures=0;
 }
 async function poll() {
   clearTimeout(pollTimer);
   const current = project;
+  if(poll.current===current){planPoll();return;}
+  poll.current=current;
   try {
     const list = (await api(endpoint('/jobs'))).items;
     if (current !== project) return;
@@ -1320,6 +1323,16 @@ async function poll() {
     const changed = JSON.stringify(project.jobs) !== JSON.stringify(list);
     project.jobs = list;
     if (changed) jobsUI();
+    const live=typeof liveStoryboard!=='undefined'?liveStoryboard:null;
+    if(live?.kind==='ai'&&live.project===current){
+      await pollLiveStoryboard(live,list);
+      if(current!==project)return;
+      if(finished?.id===live.id){
+        pending.delete(finished.id);refreshStorage();
+        // Live results stay in the editor, including partial/failed results.
+        return;
+      }
+    }
     if (finished) {
       pending.delete(finished.id);
       refreshStorage();
@@ -1368,10 +1381,13 @@ async function poll() {
   } catch (e) {
     if (current === project) {
       pollFailures++;
+      if(typeof liveStoryboard!=='undefined'&&liveStoryboard?.kind==='ai')liveStatus(liveStoryboard,'Connection interrupted · retrying status without resubmitting');
       if (activeJob() && (pollFailures===1||pollFailures%5===0)) tell('Job status unavailable · '+e.message+' · reconnecting without resubmitting.');
     }
+  } finally {
+    if(poll.current===current)poll.current=null;
+    if(current===project)planPoll();
   }
-  if (current === project) planPoll();
 }
 async function queue(kind) {
   const button = $('#submitJob');

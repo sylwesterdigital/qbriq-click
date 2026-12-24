@@ -1,0 +1,117 @@
+/* Offline execution of the actual live controller, polling path and artwork panel. */
+const fs=require('fs'),vm=require('vm'),path=require('path'),assert=require('assert/strict');
+const story=fs.readFileSync(path.join(__dirname,'../static/storyboard.js'),'utf8');
+const studio=fs.readFileSync(path.join(__dirname,'../static/studio.js'),'utf8');
+const nodes=new Map();
+const node=(value='')=>({value,hidden:true,textContent:'',children:[],isConnected:true,disabled:false,
+  append(...items){this.children.push(...items)},replaceChildren(...items){this.children=items},remove(){},click(){return this.onclick?.()}});
+const $=id=>nodes.get(id);
+const bar=node(),label=node(),scroll=Object.assign(node(),{scrollWidth:1200,clientWidth:300,scrollLeft:0});
+nodes.set('#liveStoryboardBar',bar);nodes.set('#liveStoryboardStatus',label);nodes.set('#scroll',scroll);
+let edits=[],seeks=[],messages=[],saves=0,popups=0,details=0,responses=[],statusList=[],detail,assetList=[],artworkCalls=[];
+const fixtureMusic=[{id:'music',start:0,duration:24}],captions=[
+  {start:2,end:5,text:'router'},{start:8,end:10,text:'forest'},{start:16,end:20,text:'bear'}];
+const plan=[{start:0,duration:8},{start:8,duration:8},{start:16,duration:8}];
+const project={id:'p',assets:[],jobs:[]};
+const c={console,JSON,Map,Set,structuredClone,FormData,Blob,URL,AbortController,setTimeout,clearTimeout,
+  $,project,S:{shots:[],music:structuredClone(fixtureMusic),ratio:'16:9',storyboard:{captions:structuredClone(captions)}},A:{},
+  handlers:{},modal:{open:false},body:{dataset:{}},playing:false,trimDrag:null,deriving:false,
+  document:{createElement:()=>node(),activeElement:null},imageDirectorMode:'selection',imageDirectorKey:'',
+  pos:0,selected:-1,lane:'video',multiClips:new Set(),selectionAnchor:-1,zoom:3,span:()=>24,
+  pictureIndexAtHead:()=>0,stop:()=>{c.playing=false},seek:n=>{c.pos=n;seeks.push(n)},timecode:n=>String(n),
+  tell:m=>messages.push(m),report:e=>messages.push(e.message),edit:(label,fn)=>{edits.push({label,before:structuredClone(c.S.shots)});fn()},
+  flush:async()=>{saves++},jobsUI:()=>{},mediaBin:()=>{},refreshStorage:()=>{},pending:new Set(['j']),
+  pollTimer:null,pollFailures:0,planPoll:()=>{},activeJob:()=>statusList.find(j=>!['completed','failed'].includes(j.status)),
+  storyboardKinds:['storyboard'],storyboardPanel:async()=>{popups++},endpoint:s=>'/api/projects/p'+(s||''),
+  api:async(route,method,data)=>{
+    if(route.endsWith('/jobs'))return {items:structuredClone(statusList)};
+    if(route.endsWith('/storyboard')){details++;return structuredClone(detail);}
+    if(route.endsWith('/timeline-gap'))return {id:'gap',kind:'image',origin:'timeline-gap'};
+    if(route.includes('/artwork/')){artworkCalls.push({route,method,data});const r=responses.shift();if(r instanceof Error)throw r;return r;}
+    return {assets:assetList};
+  },storyboardLength:()=>24,esc:String,file:id=>'/api/media/'+id+'?thumb',
+  show:(title,markup)=>{
+    c.modal.open=true;
+    for(const m of markup.matchAll(/id="([^"]+)"/g))nodes.set('#'+m[1],node());
+    nodes.get('#artSource').value='all';
+  },
+  hide:()=>{c.modal.open=false;for(const [id,n] of nodes)if(id.startsWith('#art'))n.isConnected=false;}
+};
+vm.createContext(c);
+// Load production helpers, not a second implementation of placement.
+vm.runInContext(story.slice(story.indexOf('const storyboardSourceKey'),story.indexOf('const storyboardTime')),c);
+vm.runInContext(story.slice(story.indexOf('const pictureSignature'),story.indexOf('// Apply one image atomically')),c);
+vm.runInContext(story.slice(story.indexOf('function artworkSequence('),story.indexOf('// Context-sensitive image director')),c);
+vm.runInContext(fs.readFileSync(path.join(__dirname,'../static/artwork-browser.js'),'utf8'),c);
+vm.runInContext(studio.slice(studio.indexOf('async function poll()'),studio.indexOf('async function queue(')),c);
+const current=()=>vm.runInContext('liveStoryboard',c);
+function begin(kind='ai'){vm.runInContext(`liveStoryboard=makeLiveStoryboard('${kind}');liveStoryboard.id='j'`,c);return current();}
+const shot=(id,duration,start=0,speed=1)=>({id,duration,start,speed});
+function reset(shots=[]){
+ if(current())c.finishLiveStoryboard(current());
+ c.S.shots=structuredClone(shots);c.S.music=structuredClone(fixtureMusic);c.S.storyboard.captions=structuredClone(captions);
+ c.S.ratio='16:9';c.project=project;project.jobs=[];project.assets=[];
+ c.A={old:{id:'old',kind:'video'},tail:{id:'tail',kind:'image'}};
+ c.modal.open=false;c.playing=false;c.trimDrag=null;c.pending=new Set(['j']);c.pollFailures=0;
+ edits=[];seeks=[];messages=[];saves=0;popups=0;details=0;statusList=[];assetList=[];
+ scroll.scrollLeft=0;
+}
+function update(ids,status='waiting',kind='image',scenes=plan){
+ statusList=[{id:'j',kind:'storyboard',status,output:ids.at(-1)||null,message:ids.length+' ready'}];
+ detail={id:'j',kind:'storyboard',status,ratio:c.S.ratio,source:fixtureMusic,plan:scenes,result:{images:ids}};
+ assetList=[...Object.values(c.A),...ids.map(id=>({id,kind}))];
+}
+async function main(){
+ // Existing footage spans the new scenes and extends beyond the soundtrack.
+ reset([shot('old',27,10,1.5),shot('tail',3)]);begin();
+ update(['a']);await c.poll();
+ assert.deepEqual(Array.from(c.S.shots,x=>x.id),['a','old','tail']);
+ assert.equal(c.S.shots[1].start,22);assert.equal(c.S.shots[1].duration,19);
+ assert.deepEqual(seeks,[2]);assert.equal(edits.length,1);assert.equal(saves,1);assert.equal(bar.hidden,false);
+ await c.poll();assert.equal(edits.length,1);assert.equal(details,1);
+ // A polling interval may return several finished images. Placement and following
+ // remain sequential; a completed job does not open the old results modal.
+ update(['a','b','c'],'completed');await c.poll();
+ assert.deepEqual(seeks,[2,8,16]);assert.deepEqual(Array.from(c.S.shots,x=>x.id),['a','b','c','old','tail']);
+ assert.equal(c.S.shots[3].start,46);assert.equal(c.S.shots[3].duration,3);
+ assert.deepEqual(c.S.music,fixtureMusic);assert.deepEqual(c.S.storyboard.captions,captions);
+ assert.equal(edits.length,3);assert.equal(saves,3);assert.equal(popups,0);assert.equal(bar.hidden,true);assert.equal(current(),null);
+ assert.equal(c.pending.size,0);assert.ok(scroll.scrollLeft>0);
+ // A modal/playing transport delays placement even after completion.
+ reset();begin();c.modal.open=true;update(['a','b'],'completed','video',plan.slice(0,2));
+ await c.poll();assert.equal(edits.length,0);assert.ok(current());assert.equal(popups,0);
+ c.modal.open=false;c.playing=true;await c.poll();assert.equal(edits.length,0);
+ c.playing=false;await c.poll();assert.deepEqual(seeks,[2,8]);assert.equal(current(),null);assert.equal(popups,0);
+ // Failure retains and places committed prefix; no popup or resubmission.
+ reset();begin();update(['a'],'failed');await c.poll();
+ assert.deepEqual(Array.from(c.S.shots,x=>x.id),['a']);assert.equal(current(),null);assert.match(messages.at(-1),/stopped.*1 scenes placed/);
+ // A later edit/undo is never overwritten by a subsequent result.
+ reset();begin();update(['a']);await c.poll();c.S.shots[0].duration=7;
+ update(['a','b'],'completed');await c.poll();assert.equal(c.S.shots[0].duration,7);assert.equal(edits.length,1);assert.equal(popups,0);assert.equal(current(),null);
+ // Stop means stop following, not cancel a paid batch.
+ reset();begin();update(['a']);await c.poll();c.handlers.stopLiveStoryboard();
+ update(['a','b'],'completed');await c.poll();assert.equal(edits.length,1);assert.equal(popups,0);assert.equal(current(),null);
+ // The standard review-first path and single-image workflow are untouched.
+ reset();update(['a'],'failed');await c.poll();assert.equal(popups,1);assert.equal(edits.length,0);
+ // A sparse artwork result leaves a black prefix gap and doesn't shift the caption.
+ reset();let run=begin('artwork');c.A.b={id:'b',kind:'image'};
+ const ranges=plan.map(x=>({start:x.start,end:x.start+x.duration}));
+ await c.applyLiveScene(run,ranges,1,'b','cover');
+ assert.deepEqual(Array.from(c.S.shots,x=>[x.id,x.duration]),[['gap',8],['b',8]]);
+ assert.equal(c.S.shots[1].fit,'cover');assert.deepEqual(seeks,[8]);
+ c.finishLiveStoryboard(run);assert.equal(bar.hidden,true);
+ // Run the real automatic artwork panel with live mode, including a missing match.
+ reset();artworkCalls=[];
+ const item=(id,title)=>({title,source:'https://example.org/'+id,image:'https://example.org/'+id+'.jpg',token:id,license:'CC0',repository:'Openverse',relevance:8});
+ const first=item('a','Router'),third=item('c','Bear');
+ responses=[{query:'router',items:[first],errors:[]},{id:'a',kind:'image',attribution:first},
+  {query:'forest',items:[],errors:[]},{query:'bear',items:[third],errors:[]},{id:'c',kind:'image',attribution:third}];
+ c.artworkPanel({group:1,captions,source:fixtureMusic},true);
+ assert.equal($('#artPlacement').value,'live');
+ await $('#artAuto').onclick();
+ assert.deepEqual(Array.from(c.S.shots,x=>x.id),['a','gap','c']);assert.deepEqual(seeks,[2,16]);
+ assert.equal(c.S.shots[0].fit,'cover');assert.equal(c.modal.open,false);assert.equal(current(),null);
+ assert.equal(artworkCalls.length,5);assert.equal(popups,0);
+ console.log('PASS: live AI and artwork placement, preview following, multi-result polling, safe pause, stop, failure, review, sparse ranges, framing and preserved footage.');
+}
+main().catch(e=>{console.error(e);process.exitCode=1});
