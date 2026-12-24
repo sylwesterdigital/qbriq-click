@@ -221,6 +221,7 @@ def create_app(root=None, public=None):
             "hasXaiKey": xai_key,
             "hasOpenaiKey": openai_key,
             "localImage": dreamshaper.status(public),
+            "videoAcceleration": media.video_accel.status(),
             **storage,
             "version": VERSION,
         }

@@ -1,10 +1,14 @@
-# qbriq.click · v0.2.84
+# qbriq.click · v0.2.85
 
 A single-page music video studio for macOS and Ubuntu. Flask serves the editor and private media. SQLite keeps accounts, edits, prompts, references and render jobs. A separate worker talks to Meta and renders local MP4s with FFmpeg. Frontend libraries, fonts and the sample project ship with the release.
 
-## Updating to v0.2.84
+## Updating to v0.2.85
 
-When the project shows **Saved** and current renders have finished, put the intact `QBRIQ_CLICK_RELEASE_v0.2.84.zip` in `updates/`. The existing watcher picks it up. Refresh Studio after the local service restarts and check the version beside the logo. See ABOUT.md and CHANGELOG.md for the feature inventory and release history.
+When the project shows **Saved** and current renders have finished, put the intact `QBRIQ_CLICK_RELEASE_v0.2.85.zip` in `updates/`. The existing watcher picks it up. Refresh Studio after the local service restarts and check the version beside the logo. See ABOUT.md and CHANGELOG.md for the feature inventory and release history.
+
+### Automatic macOS video acceleration
+
+Workspace shows the detected video-processing backend. On macOS, QBRIQ probes the installed FFmpeg for working Apple VideoToolbox H.264 hardware encoding and decoding and uses it automatically where appropriate. No extra software is required. Import, reference preparation, clip extraction, export and native-effect pipelines use the shared codec path. Ubuntu keeps its existing software codecs. Software retries handle incompatible codecs and failed hardware sessions; a segmented export is rebuilt consistently if an AVC compatibility check fails. Hardware and software H.264 compression are not bit-identical, and output size can differ. Filters, captions, audio analysis, local AI inference, C++ effects and resumable raw burst segments retain their existing processing engines. VideoToolbox is not an AI acceleration or a guarantee that every export will be faster. The optional environment setting `QBRIQ_VIDEO_ACCEL=software` disables acceleration for diagnostics.
 
 ### DreamShaper burst (Apple Silicon Mac)
 With the local model ready, select an image or use Image at playhead, choose DreamShaper, then switch **Still → Burst** in the Image Director. The existing prompt, reference, quality, influence and guidance are shared between modes. Set cadence (images/second or seconds/image) and reference mode; expand **Range & options** for a custom or IN/OUT range, seed and live placement. Click **Generate burst**. Fixed source creates related independent variations; previous frame evolves the sequence. Up to 2,400 images per job. Live placement is on by default: a single MP4 grows at the chosen range and the playhead follows new checkpoints. The soundtrack and everything outside the generated range stay intact. While editing or playing, placement pauses; if the timeline changes, the burst continues in Media. Jobs can place the latest completed video if the saved range still matches.

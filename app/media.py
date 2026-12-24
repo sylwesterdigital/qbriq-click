@@ -1,12 +1,16 @@
 """Local media ingest and render. Only raw uploads go through the restricted demuxers."""
 
 import array
+from contextvars import ContextVar
+from functools import wraps
 import json
 import math
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+
+import video_accel
 
 SIZES = {
     "16:9": (1280, 720),
@@ -136,23 +140,117 @@ def last_visible_frame(src, end, dest):
     raise MediaError("No decoded video frame exists before the clip's out point.")
 
 
+class RetryVideoSoftware(MediaError):
+    """Retry an entire segment group without hardware encoding."""
+
+
+# No mixed hardware/software H.264 fragments in one stream-copy assembly.
+# A ContextVar keeps independent HTTP requests/jobs isolated.
+_video_group = ContextVar("video_group", default=None)
+
+
+def consistent_video(fn):
+    @wraps(fn)
+    def wrapped(*args, **kwargs):
+        if _video_group.get() is not None:
+            return fn(*args, **kwargs)
+        group = {"software": False, "hardware": False, "software_decode": False}
+        token = _video_group.set(group)
+        try:
+            try:
+                return fn(*args, **kwargs)
+            except RetryVideoSoftware:
+                group.update(software=True, hardware=False, software_decode=False)
+                video_accel.note(f"{fn.__name__} · restarting with software H.264 to keep every segment compatible")
+                return fn(*args, **kwargs)
+        finally:
+            _video_group.reset(token)
+    return wrapped
+
+
+def _can_retry(exc):
+    # Disk exhaustion and time limits should not start another expensive run.
+    detail = str(exc).lower()
+    return not any(term in detail for term in ("physical disk", "quota exhausted", "no space left", "timed out", "timeout"))
+
+
+def _with_video_accel(commands, execute):
+    group = _video_group.get()
+    allow_encode = not (group and group["software"])
+    allow_decode = not (group and group["software_decode"])
+    planned = [video_accel.command(c, encode=allow_encode, decode=allow_decode) for c in commands]
+    attempts_encode = any(p.encode for p in planned)
+    attempts_decode = any(p.decode for p in planned)
+    if not attempts_encode and not attempts_decode:
+        return execute(commands)
+    try:
+        result = execute([p.args for p in planned])
+    except MediaError as exc:
+        if not _can_retry(exc):
+            raise
+        if attempts_decode:
+            # A codec/size unsupported by the hardware decoder must not force
+            # the entire render onto the CPU. Keep the selected encoder first.
+            video_accel.note("VideoToolbox decode attempt failed · retrying with software decode")
+            if group:
+                group["software_decode"] = True
+            planned = [video_accel.command(c, encode=allow_encode, decode=False) for c in commands]
+            try:
+                result = execute([p.args for p in planned])
+            except MediaError as encode_error:
+                if not attempts_encode or not _can_retry(encode_error):
+                    raise
+                if group:
+                    raise RetryVideoSoftware("VideoToolbox H.264 encode failed") from encode_error
+                video_accel.note("VideoToolbox encode attempt failed · retrying with software H.264")
+                return execute(commands)
+        elif attempts_encode:
+            if group:
+                raise RetryVideoSoftware("VideoToolbox H.264 encode failed") from exc
+            video_accel.note("VideoToolbox encode attempt failed · retrying with software H.264")
+            return execute(commands)
+        else:
+            raise
+    if attempts_encode and group:
+        group["hardware"] = True
+    return result
+
+
+def accelerated_pipeline(execute, decode, effect, encode, *args, **kwargs):
+    """Retry a bounded, reaped pipeline from the beginning, never a partial stream."""
+    return _with_video_accel([decode, encode],
+                             lambda commands: execute(commands[0], effect, commands[1], *args, **kwargs))
+
+
 def ff(*args, timeout=240, cwd=None):
-    return run(
-        [
-            "ffmpeg",
-            "-nostdin",
-            "-y",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-filter_threads",
-            "2",
-            "-threads",
-            "2",
-            *args,
-        ],
-        timeout, cwd=cwd,
-    )
+    command = ["ffmpeg", "-nostdin", "-y", "-hide_banner", "-loglevel", "error",
+               "-filter_threads", "2", "-threads", "2", *args]
+    return _with_video_accel([command], lambda commands: run(commands[0], timeout, cwd=cwd))
+
+
+def validate_video_parts(folder, parts):
+    """Some VideoToolbox versions produce different AVC parameter sets between
+    sessions. Never publish a joined track with differing stream descriptions.
+    Check actual frame counts too; the software renderer remains the fallback.
+    """
+    group = _video_group.get()
+    if not group or not group["hardware"]:
+        return
+    first = None
+    for name, expected_frames in parts:
+        try:
+            raw = run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_data",
+                       "-show_entries", "stream=codec_name,width,height,pix_fmt,time_base,extradata,nb_frames",
+                       "-of", "json", folder / name], 20)
+            stream = json.loads(raw)["streams"][0]
+            frames = int(stream.pop("nb_frames"))
+            if frames != expected_frames or not stream.get("extradata") or (first is not None and stream != first):
+                raise ValueError("Inconsistent encoded segments")
+            first = stream
+        except (MediaError, ValueError, KeyError, IndexError, TypeError) as exc:
+            if isinstance(exc, MediaError) and not _can_retry(exc):
+                raise
+            raise RetryVideoSoftware("VideoToolbox segment parameters or frame count differ") from exc
 
 
 def fit(ratio, dimensions=None, pixel_format="yuv420p", framing="contain"):
@@ -233,6 +331,7 @@ def ingest(path, kind, folder, ident, ratio, native=False, progress=lambda stage
             if native:  # keep the MP4 downloaded from Meta or built by our exporter
                 path.replace(dest)
             else:
+                progress("Converting video · " + video_accel.description())
                 w, h = v["width"], v["height"]
                 if any(abs(x.get("rotation", 0)) % 180 == 90 for x in v.get("side_data_list", [])):
                     w, h = h, w
@@ -308,6 +407,7 @@ def conform(path, ratio, dest):
 
 
 
+@consistent_video
 def prepare_muse_video(path, ratio, dest, seconds):
     """Build a CFR, frame-exact reference before a paid Muse submission.
 
@@ -332,7 +432,12 @@ def prepare_muse_video(path, ratio, dest, seconds):
         args += ["-an"]
     args += ["-movflags", "+faststart", dest]
     ff(*args, timeout=420)
-    validate_muse_frames(dest, frames)
+    try:
+        validate_muse_frames(dest, frames)
+    except MediaError as exc:
+        if _video_group.get()["hardware"] and _can_retry(exc):
+            raise RetryVideoSoftware("VideoToolbox reference validation failed") from exc
+        raise
     return dest
 
 
@@ -427,6 +532,7 @@ def write_audio(clips, assets, folder, dest, start, duration, pad=True):
                 out.writeframesraw(block)
 
 
+@consistent_video
 def reverse_video(path, start, duration, sound, dest):
     """Reverse only the marked range, buffering up to two seconds of frames per pass."""
     frames = max(2, math.ceil((duration - 0.00051) * 24))
@@ -435,6 +541,7 @@ def reverse_video(path, start, duration, sound, dest):
     with tempfile.TemporaryDirectory(dir=dest.parent) as temp:
         tmp = Path(temp)
         pieces = []
+        part_counts = []
         for n in range(0, frames, 48):
             count = min(frames - n, 48)
             name = f"{n}.mp4"
@@ -456,6 +563,8 @@ def reverse_video(path, start, duration, sound, dest):
                 tmp / name,
             )
             pieces.append(name)
+            part_counts.append((name,count))
+        validate_video_parts(tmp, part_counts)
         playlist = tmp / "list.txt"
         playlist.write_text("".join(f"file '{p}'\n" for p in reversed(pieces)))
         args = ["-f", "concat", "-safe", "1", "-i", playlist]
@@ -478,6 +587,7 @@ def reverse_video(path, start, duration, sound, dest):
         ff(*args, "-c:v", "copy", "-t", f"{length:.6f}", "-movflags", "+faststart", dest)
 
 
+@consistent_video
 def render(state, assets, folder, dest, progress, window=None, burn_captions=False, creative_style=None, phase=None):
     """Render a full cut or a frame-aligned timeline range, with its matching soundtrack."""
     from caption_overlay import current_rows, normalize_style, write_ass, volume_sampler
@@ -489,6 +599,8 @@ def render(state, assets, folder, dest, progress, window=None, burn_captions=Fal
     audio_fx = creative.audio_filters(finish_style)
     native = creative.native_scan(finish_style)
     dimensions = creative.dimensions(finish_style, state["ratio"])
+    if phase:
+        phase("Video codec · " + ("Software H.264 (retry)" if _video_group.get()["software"] else video_accel.description()))
     post_style = creative.post_style(finish_style) if visual else None
     if native:
         import redline
@@ -618,6 +730,7 @@ def render(state, assets, folder, dest, progress, window=None, burn_captions=Fal
             progress(i + 1, len(state["shots"]))
             if cursor >= end:
                 break
+        validate_video_parts(tmp, parts)
         index = tmp / "parts.txt"
         index.write_text("".join(f"file '{name}'\nduration {count / 24:.9f}\n" for name, count in parts))
         if mosh:
@@ -659,3 +772,4 @@ def render(state, assets, folder, dest, progress, window=None, burn_captions=Fal
             "+faststart+write_colr" if native or continuous else "+faststart",
             dest,
         )
+        validate_video_parts(dest.parent, [(dest.name, frames)])

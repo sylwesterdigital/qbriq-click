@@ -911,6 +911,7 @@ async function settings(activeProvider = null) {
  ${me.used>=me.limit?'<p class="danger">Workspace quota reached. Increase the local quota if disk space permits, or contact the server operator.</p>':''}
  
  </div>
+ ${me.videoAcceleration?`<div class="row"><strong>Video processing</strong><div class="spacer"></div><span class="small">${esc(me.videoAcceleration.label)}</span></div>`:''}
  <div class="row"><strong>API providers</strong><div class="spacer"></div><span class="small">Encrypted keys</span></div>
  ${[
  {id:'meta',name:'Meta',form:'keyForm',input:'key',saved:me.hasKey,remove:'id="forgetMetaKey"',usage:'https://dev.meta.ai/',billing:'https://dev.meta.ai/'},

@@ -46,6 +46,10 @@ def render_args(binary, style, size, count, start, shot, features):
 
 
 def pipeline(decode, effect, encode, folder, timeout):
+    return media.accelerated_pipeline(_pipeline, decode, effect, encode, folder, timeout)
+
+
+def _pipeline(decode, effect, encode, folder, timeout):
     """Bounded three-process pipe, no shell, no raw video written to disk.
 
     Stderr goes to job-local files instead of backpressure-prone pipes.
@@ -80,7 +84,11 @@ def pipeline(decode, effect, encode, folder, timeout):
                         raise media.MediaError("Physical disk or filesystem quota exhausted while processing REDLINE media.")
                 raise media.MediaError("REDLINE reference render failed while decoding, processing or encoding. "
                                        "Check source media, disk space and FFmpeg.")
-    except (OSError, subprocess.TimeoutExpired) as exc:
+    except subprocess.TimeoutExpired as exc:
+        raise media.MediaError("REDLINE reference render timed out. Try a shorter range or 720p.") from exc
+    except OSError as exc:
+        if getattr(exc, "errno", None) in (28, 69, 122):
+            raise media.MediaError("Physical disk or filesystem quota exhausted while processing REDLINE media.") from exc
         raise media.MediaError("REDLINE reference render could not finish. Check disk space and source media.") from exc
     finally:
         for child in processes:

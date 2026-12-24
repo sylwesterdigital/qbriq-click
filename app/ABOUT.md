@@ -46,6 +46,8 @@ The local Studio and hosted Studio share the application code but not automatica
 
 ## 06 — Rendering and experimental audiovisual processing
 
+- On supported macOS systems, a cached runtime probe enables FFmpeg's Apple VideoToolbox H.264 hardware encoder and eligible hardware decoding throughout local video processing, including import, clip derivatives, references, exports and native effect pipelines. AVC parameter and frame-count validation protects joined streams; failures retry with software. Workspace displays capability status. Ubuntu, audio and effect engines, raw resumable burst segments and codec-specific datamoshing retain their existing paths. Hardware support and performance vary by device and codec.
+
 - Local MP4 output uses H.264/AAC at 24 fps. Output follows project aspect ratio, with 720p and 1080p class creative resolutions. Picture duration determines output length; a short score is padded with silence. Captions are optionally composited after effects. No paid provider call is required for local rendering.
 - IN and OUT export markers isolate a test interval without changing the edit. Temporal effects initialize at the selected start. Full export remains available.
 - Clean preserves the conventional edit. Cinematic Drift adds slow centred reframing and soft transitions; Pulse uses smoothed bass/volume; Kinetic strengthens motion and warm grading; Spectral uses cyan/hue and chromatic accents. These are not whole-camera shake effects.

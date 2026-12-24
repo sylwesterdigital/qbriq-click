@@ -111,6 +111,10 @@ def compile_core(folder):
 
 
 def pipeline(decode, effect, encode, folder, count, progress, label="Procedural graphics"):
+    return media.accelerated_pipeline(_pipeline, decode, effect, encode, folder, count, progress, label)
+
+
+def _pipeline(decode, effect, encode, folder, count, progress, label="Procedural graphics"):
     processes = []
     logs = [folder / name for name in ("procedural-decode.log", "procedural-frames.log", "procedural-encode.log")]
     deadline = time.monotonic() + max(240, count/24*20)
@@ -142,8 +146,14 @@ def pipeline(decode, effect, encode, folder, count, progress, label="Procedural 
                         progress(f"{label} · {min(100,round(n/count*100))}%")
                 time.sleep(.25)
             if any(p.poll() != 0 for p in processes):
+                for log in logs:
+                    detail = log.read_text(errors="replace").lower()
+                    if "no space left on device" in detail or "disk quota exceeded" in detail:
+                        raise media.MediaError(f"Physical disk or filesystem quota exhausted while processing {label} media.")
                 raise media.MediaError(f"{label} pipeline failed. Check FFmpeg, source media and disk space.")
     except OSError as exc:
+        if getattr(exc, "errno", None) in (28, 69, 122):
+            raise media.MediaError(f"Physical disk or filesystem quota exhausted while processing {label} media.") from exc
         raise media.MediaError(f"Could not start the {label} renderer.") from exc
     finally:
         for child in processes:
@@ -153,6 +163,7 @@ def pipeline(decode, effect, encode, folder, count, progress, label="Procedural 
             child.wait()
 
 
+@media.consistent_video
 def render(state, assets, folder, dest, progress):
     task = state["proceduralTask"]
     s = task["settings"]
@@ -162,6 +173,7 @@ def render(state, assets, folder, dest, progress):
     tmp = dest.parent
     music = tmp / "procedural-audio.wav"
     score = media.soundtrack(state, assets)
+    progress("Video codec · " + ("Software H.264 (retry)" if media._video_group.get()["software"] else media.video_accel.description()))
     progress("Mixing the selected soundtrack range")
     media.write_audio(score or state["shots"], assets, folder, music, start, count/24)
     progress("Measuring volume, bass, midrange, treble and transients")
@@ -201,3 +213,4 @@ def render(state, assets, folder, dest, progress):
     progress("Rendering procedural graphics · 0%")
     pipeline(decode,args,encode,tmp,count,progress)
     progress("Validating generated clip")
+    media.validate_video_parts(dest.parent, [(dest.name, count)])

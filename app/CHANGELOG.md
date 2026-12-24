@@ -1,5 +1,11 @@
 # Release history
 
+## v0.2.85
+- Automatically probe real Apple VideoToolbox H.264 compression and decompression sessions through the installed FFmpeg on macOS; cache results per process. Use hardware encoding and eligible video decoding across import, clip derivatives, reference preparation, frame extraction, full and range exports, captions, REDLINE, Continuum and procedural graphics. Retain H.264/AAC MP4 compatibility, timings and existing visual effects.
+- Use VideoToolbox constant-quality mode where supported, or a high-quality bitrate profile otherwise. Keep Ubuntu on the existing software media path; retain software for unsupported operations, audio, effect computation, predictive-frame manipulation and resumable raw H.264 burst segments. Stream-copy muxing is unchanged.
+- Retry failed hardware decoding in software, and restart a multi-segment render with a consistent software encoder if hardware encoding or AVC parameter/frame validation fails. Preserve resource-limit errors. Report detected support in Workspace and processing logs, with no added dependencies or reinstall of existing tools.
+- Add offline command-routing, capability, fallback, segment-compatibility, pipeline and real-FFmpeg regressions. Actual Mac hardware acceleration and speedup depend on the installed FFmpeg build and media engine.
+
 ## v0.2.84
 - Copy the full Shift-selected clip range in timeline order, using immutable clip snapshots that preserve source trims, speed and framing. Right-clicking a selected clip keeps the group selected; the menu displays the clip count. Clipboard is scoped to the open project.
 - Add a compact timeline Paste: Append / Insert toggle. Append defaults to the end of the copied track. Insert places at the exact playhead, splitting a clip if necessary and shifting later clips only on that track. On picture tracks, an empty region is represented by the existing black gap asset; music and captions are not shifted by picture insertion. Audio insertion beyond the music track is rejected.
