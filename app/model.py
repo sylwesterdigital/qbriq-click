@@ -40,7 +40,7 @@ CREATE TABLE IF NOT EXISTS history(
 CREATE TABLE IF NOT EXISTS jobs(
  id TEXT PRIMARY KEY, project TEXT NOT NULL REFERENCES projects ON DELETE CASCADE,
  kind TEXT, status TEXT, state TEXT, price INTEGER, remote TEXT, output TEXT, message TEXT,
- created REAL, updated REAL, due REAL, attempts INTEGER DEFAULT 0, files TEXT DEFAULT '[]');
+ created REAL, updated REAL, due REAL, attempts INTEGER DEFAULT 0, files TEXT DEFAULT '[]', cancel_requested INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS by_user ON projects(owner,updated);
 CREATE INDEX IF NOT EXISTS by_project ON media(project);
 CREATE INDEX IF NOT EXISTS by_event ON history(project,id);
@@ -143,6 +143,16 @@ def copy_project_records(db, source, name, assets, ids):
             for clip in task["timeline"] + task["music"] + task["placement"]:
                 if "id" in clip:
                     clip["id"] = mapped(clip["id"])
+        burst = state.get("burstTask")
+        if burst and burst.get("project") == old:
+            burst["project"] = pid
+            burst["reference"] = mapped(burst["reference"])
+            for clip in burst["timeline"] + burst["music"]:
+                clip["id"] = mapped(clip["id"])
+            # Private recovery segments belong only to the original job.
+            result = state.get("burstResult", {})
+            if result.get("generated",0) > result.get("published",0):
+                result["generated"] = result["published"]
         result = state.get("storyboardResult")
         if result and "images" in result:
             result["images"] = [mapped(ident) for ident in result["images"]]
@@ -356,6 +366,9 @@ class Store:
         with self.db() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(SCHEMA)
+        with self.db(True) as db:
+            if "cancel_requested" not in {r["name"] for r in db.execute("PRAGMA table_info(jobs)")}:
+                db.execute("ALTER TABLE jobs ADD COLUMN cancel_requested INTEGER NOT NULL DEFAULT 0")
         self.master = self.secret("vault.key", Fernet.generate_key())
         self.vault = Fernet(self.master)
         self.cookie = self.secret("session.key", secrets.token_bytes(48))

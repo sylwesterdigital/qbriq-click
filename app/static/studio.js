@@ -18,12 +18,12 @@ const when = (t) =>
     hour: '2-digit',
     minute: '2-digit',
   });
-const file = (id, thumb = false) => '/api/media/' + id + (thumb ? '?thumb' : '');
+const file = (id, thumb = false) => '/api/media/' + id + (thumb ? '?thumb' : A[id]?.origin==='burst'?'?v='+A[id].burstFrames:'');
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const action = (name, text, ic = '', cl = 'outline') =>
   `<button class="${cl}" data-act="${name}">${ic ? icon(ic) : ''}${text}</button>`;
 const download = (id) =>
-  `<a class="primary" href="${file(id)}?download" download>${icon('Download')}Download</a>`;
+  `<a class="primary" href="/api/media/${id}?download" download>${icon('Download')}Download</a>`;
 const modal = $('#modal'),
   body = $('#body'),
   audio = $('#music'),
@@ -203,6 +203,7 @@ async function openProject(id, resume = false) {
   $('#gate').hidden = true;
   $('#studio').hidden = false;
   if(typeof liveStoryboard!=='undefined'&&liveStoryboard)finishLiveStoryboard(liveStoryboard);
+  if(typeof burstClear==='function')burstClear();
   project = next;
   imageDirectorKey = '';
   imageDirectorMode = 'selection';
@@ -516,9 +517,9 @@ function sync(force = false) {
   const i = pos >= total()-0.000001 ? -1 : indexAt(pos),
     s = S.shots[i],
     a = s && A[s.id],
-    changed = showId !== i + '-' + a?.id;
+    changed = showId !== i + '-' + a?.id + (a?.origin==='burst'?'-'+a.burstFrames:'');
   if (changed || force) {
-    showId = i + '-' + a?.id;
+    showId = i + '-' + a?.id + (a?.origin==='burst'?'-'+a.burstFrames:'');
     still.hidden = a?.kind !== 'image';
     movie.hidden = a?.kind !== 'video';
     $('#frameReference').hidden = !a || a.origin==='timeline-gap';
@@ -543,7 +544,7 @@ function sync(force = false) {
     if (movie.playbackRate !== rate) movie.playbackRate = rate;
     movie.muted = muted || !!S.song;
     if (force || changed || Math.abs(movie.currentTime - v) > 0.24)
-      movie.currentTime = Math.min(a.duration - 0.025, v);
+      movie.currentTime = Math.max(0,Math.min(a.duration - (a.burstFps?0.5/a.burstFps:0.025), v));
     if (playing && movie.paused && !movie.ended) movie.play().catch(() => {});
   }
   $('#blank').hidden = playing || (!!a && a.origin!=='timeline-gap');
@@ -1101,7 +1102,7 @@ function inspect(id) {
  </div>`
         : ''
     }<div class="row"><small>${a.width ? a.width + ' × ' + a.height + ' · ' : ''}${a.duration ? timecode(a.duration) + ' · ' : ''}${esc(a.origin)}</small><div class="spacer"></div>
- <a href="${file(id)}?download" class="subtle" download>${icon('Download')}Download</a></div>
+ <a href="/api/media/${id}?download" class="subtle" download>${icon('Download')}Download</a></div>
  <div class="actions">${action('assetRef', S.refs.includes(id) ? 'Remove reference' : kind === 'video' ? 'Use full video as reference' : 'Use as reference', 'AtSign')}
  ${kind === 'video' && a.duration >= 4 ? action('assetCut', 'Extract clip', 'Scissors') : ''}
  ${kind === 'video' ? action('assetPrevious', 'Continue', 'SkipForward') + action('assetEdit', 'Edit', 'Pencil') : ''}
@@ -1244,6 +1245,7 @@ function jobModelLabel(job) {
   if (!job) return '';
   if (job.kind === 'storyboard') return job.model ? (storyModels[job.model] || job.model) : 'Storyboard';
   if (job.kind === 'muse') return 'Muse Video 2 · Meta';
+  if (job.kind === 'burst') return 'DreamShaper 7 LCM · Local burst';
   if (job.kind === 'procedural') return 'Procedural FX · local';
   if (job.kind === 'align') return 'Muse Spark · Meta';
   if (job.kind === 'caption') return 'Muse Voice · Meta';
@@ -1265,6 +1267,7 @@ function jobsUI() {
       ) + esc([jobModelLabel(latest), running ? 'Processing' : latest.status === 'completed' ? 'Results' : 'Job failed'].filter(Boolean).join(' · '));
   $('#make').disabled = !!running;
   updateImageDirectorJob();
+  if(typeof burstJobUI==='function')burstJobUI();
 }
 function exportRecoveryActions(j) {
   if(j.kind!=='export'||j.status!=='failed')return '';
@@ -1284,7 +1287,7 @@ function jobPanel() {
  ${j.kind === 'muse' ? `<p>${esc(j.prompt)}</p>` : ''}
  ${jobModelLabel(j) ? `<small>${esc(jobModelLabel(j))}</small>` : ''}<div class="${j.status === 'failed' ? 'err' : 'accent'}">${esc(j.kind==='export'&&j.message==='Storage full. If generated, retrieve the original in Meta.'?'Previous export could not be saved because the workspace quota was exceeded. Retry the original export.':j.message || j.status)}</div>
  ${j.remote ? `<small>${esc(j.remote)}</small>` : ''}
- ${storyboardKinds.includes(j.kind) ? `<div class="actions"><button class="outline" data-act="storyboardJob" data-job="${j.id}">${j.kind==='storyboard'?'Open storyboard':'Review captions'}</button></div>` : j.output ? `<div class="actions"><button data-item="${j.output}" class="outline">Preview</button>${j.kind==='procedural'?`<button class="outline" data-act="proceduralJob" data-job="${j.id}">Place at saved range</button>`:''}${download(j.output)}</div>` : exportRecoveryActions(j)}</div>`,
+ ${j.kind==='burst'? `<div class="actions">${!['completed','failed'].includes(j.status)?`<button class="outline" data-act="burstStop" data-job="${j.id}" ${j.cancel_requested?'disabled':''}>${j.cancel_requested?'Stopping…':'Stop & keep frames'}</button>`:''}${j.output?`<button class="outline" data-act="burstJob" data-job="${j.id}">Place latest video</button>${download(j.output)}`:''}${j.status==='failed'&&j.burstGenerated>j.burstPublished?`<button class="outline" data-act="burstFinalize" data-job="${j.id}">Finalize saved frames</button>`:''}</div>`:storyboardKinds.includes(j.kind) ? `<div class="actions"><button class="outline" data-act="storyboardJob" data-job="${j.id}">${j.kind==='storyboard'?'Open storyboard':'Review captions'}</button></div>` : j.output ? `<div class="actions"><button data-item="${j.output}" class="outline">Preview</button>${j.kind==='procedural'?`<button class="outline" data-act="proceduralJob" data-job="${j.id}">Place at saved range</button>`:''}${download(j.output)}</div>` : exportRecoveryActions(j)}</div>`,
       )
       .join('') || '<p>Generated shots and exports will appear here.</p>',
     true,
@@ -1295,7 +1298,7 @@ function jobPanel() {
 function planPoll() {
   clearTimeout(pollTimer);
   const job = activeJob();
-  if (job || pending.size || (typeof liveStoryboard!=='undefined'&&liveStoryboard?.kind==='ai'&&liveStoryboard.project===project)) pollTimer = setTimeout(poll, Math.min(60000,(job?.kind === 'muse' ? 10000 : 2200)*2**Math.min(5,pollFailures)));
+  if (job || pending.size || (typeof burstRun!=='undefined'&&burstRun?.project===project) || (typeof liveStoryboard!=='undefined'&&liveStoryboard?.kind==='ai'&&liveStoryboard.project===project)) pollTimer = setTimeout(poll, Math.min(60000,(job?.kind === 'muse' ? 10000 : 2200)*2**Math.min(5,pollFailures)));
   else pollFailures=0;
 }
 async function poll() {
@@ -1323,6 +1326,11 @@ async function poll() {
     const changed = JSON.stringify(project.jobs) !== JSON.stringify(list);
     project.jobs = list;
     if (changed) jobsUI();
+    if(typeof burstPoll==='function'){
+      await burstPoll(list,finished);
+      if(current!==project)return;
+      if(finished?.kind==='burst'){pending.delete(finished.id);refreshStorage();return;}
+    }
     const live=typeof liveStoryboard!=='undefined'?liveStoryboard:null;
     if(live?.kind==='ai'&&live.project===current){
       await pollLiveStoryboard(live,list);

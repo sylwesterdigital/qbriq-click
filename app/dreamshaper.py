@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import warnings
 from pathlib import Path
 
@@ -349,6 +350,10 @@ def serve():
                 reply({"error": "Local inference failed. Check Mac memory and the watcher output, then retry."})
 
 
+class GenerationInterrupted(RuntimeError):
+    """A requested burst cancellation interrupted an uncommitted frame."""
+
+
 class Client:
     """One warm isolated model process per Studio worker, with bounded waits."""
     def __init__(self):
@@ -370,10 +375,28 @@ class Client:
             p.stdin.close()
             p.stdout.close()
 
-    def _receive(self, timeout):
+    def _receive(self, timeout, cancel=None):
         from model import Problem
         try:
-            raw = self.responses.get(timeout=timeout)
+            if cancel is None:
+                raw = self.responses.get(timeout=timeout)
+            else:
+                deadline = time.monotonic() + timeout
+                stop_at = None
+                while True:
+                    now = time.monotonic()
+                    if cancel() and stop_at is None:
+                        stop_at = now + 10
+                    if stop_at is not None and now >= stop_at:
+                        self.close()
+                        raise GenerationInterrupted("Burst stop requested.")
+                    if now >= deadline:
+                        raise queue.Empty()
+                    try:
+                        raw = self.responses.get(timeout=min(1, deadline-now))
+                        break
+                    except queue.Empty:
+                        continue
             if raw is None:
                 raise ValueError("Model process stopped")
             result = json.loads(raw)
@@ -386,7 +409,7 @@ class Client:
             raise Problem(result["error"])
         return result
 
-    def _start(self):
+    def _start(self, cancel=None):
         if self.proc is not None and self.proc.poll() is None:
             return
         self.close()
@@ -404,7 +427,7 @@ class Client:
                 responses.put(None)
         threading.Thread(target=read, daemon=True).start()
         try:
-            if self._receive(300).get("ready") is not True:
+            if (self._receive(300) if cancel is None else self._receive(300,cancel)).get("ready") is not True:
                 raise RuntimeError("Invalid model readiness")
         except Exception:
             self.close()
@@ -416,12 +439,14 @@ class Client:
         check(path.is_file(), "Reference image unavailable.")
         return str(path.resolve())
 
-    def generate_image(self, prompt, size, owner, refs, output):
+    def generate_image(self, prompt, size, owner, refs, output, *, seed=None, cancel=None):
         from model import Problem, check
         import secrets
         check(len(refs) <= 1, "DreamShaper accepts one source image.")
         check(status().get("available"), "The local DreamShaper model is not ready.")
-        self._start()
+        if cancel is not None and cancel():
+            raise GenerationInterrupted("Burst stop requested.")
+        self._start() if cancel is None else self._start(cancel)
         width, height = map(int, size.split("x"))
         # Quality is set by worker; size alone is not an unambiguous step count.
         steps = 4 if self.quality == "preview" else 8
@@ -431,12 +456,12 @@ class Client:
             raise Problem(str(exc)) from exc
         try:
             self.proc.stdin.write(json.dumps(dict(prompt=prompt, width=width, height=height,
-                steps=steps, seed=secrets.randbits(63), output=str(output), reference=refs[0] if refs else None, **config)) + "\n")
+                steps=steps, seed=secrets.randbits(63) if seed is None else seed, output=str(output), reference=refs[0] if refs else None, **config)) + "\n")
             self.proc.stdin.flush()
         except OSError:
             self.close()
             raise Problem("Local model stopped; retry generation.")
-        check(self._receive(1500).get("ok") is True and output.is_file(), "Local model did not save an image.")
+        check((self._receive(1500) if cancel is None else self._receive(1500,cancel)).get("ok") is True and output.is_file(), "Local model did not save an image.")
 
 
 if __name__ == "__main__":

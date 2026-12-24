@@ -1,5 +1,10 @@
 # Release history
 
+## v0.2.81
+- Add Mac-only DreamShaper Burst with fixed-source or evolving image-to-image reference, adjustable influence, prompt guidance, quality and seed. Choose selected clip, playhead, IN/OUT or a custom range; set cadence from one image per 50 seconds to 240 images per second (maximum 2,400 generated images per job).
+- Generate each still once, encode its held frames and progressively publish one growing silent H.264 MP4 at 24–240 fps. Live mode follows the most recent published frame, replaces only the requested range without moving other footage, and preserves the soundtrack. Dense bursts publish checkpoints rather than thousands of timeline clips. The existing project exporter remains 24 fps; cadence does not represent real-time model speed.
+- Show frame counts and latest generated image in Studio and log generation/checkpoints in the watcher. Stop & keep frames cancels subsequent inference, interrupts a nonresponsive local inference after a short grace period, and finalizes completed images; incomplete finalization retains frames for a recovery attempt. No new model weights, dependencies or API charges. Include real FFmpeg and browser-controller regressions.
+
 ## v0.2.80
 - Add genuine DreamShaper image-to-image controls in the Image Director and Storyboard: Image influence 10–90% (inverted denoising strength 0.90–0.10) and prompt guidance 3–13. New generations default to 65% source influence (0.35 denoise) and guidance 5 rather than the previous fixed 0.75 denoise and guidance 8. Use 80–90% influence and guidance 3–5 for close variations; the influence is a noise control, not a literal image blend or guaranteed similarity.
 - Pass validated settings through saved drafts, direct generation jobs, local worker IPC and the real LCM pipeline, including storyboard continuity and identical-parameter CPU fallback. Retain the exact settings in generated image provenance so selecting a generated clip restores them. Older queued/resumed jobs without these fields retain their prior settings. At the strongest influence values, cap the HD step count to the available LCM timestep schedule.

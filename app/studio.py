@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import sqlite3
 import tempfile
 import threading
@@ -505,6 +506,8 @@ def create_app(root=None, public=None):
                 409,
             )
             check_project_limit(db)
+            check(not db.execute(f"SELECT 1 FROM jobs WHERE project=? AND kind='burst' AND status IN {ACTIVE}",(pid,)).fetchone(),
+                  "Wait for the growing burst video to finish before duplicating.",409)
             return row
 
         def check_space(db, size):
@@ -535,7 +538,10 @@ def create_app(root=None, public=None):
     def jobs(db, pid):
         items = [dict(row) for row in db.execute(
             """SELECT id,kind,status,output,message,price,created,updated,remote,
-            json_extract(state,'$.prompt') AS prompt, json_extract(state,'$.storyboard.model') AS model
+            json_extract(state,'$.prompt') AS prompt, json_extract(state,'$.storyboard.model') AS model,
+            cancel_requested, json_extract(state,'$.burstResult.generated') AS burstGenerated,
+            json_extract(state,'$.burstResult.published') AS burstPublished,
+            json_extract(state,'$.burstTask.count') AS burstCount
             FROM jobs WHERE project=? ORDER BY created DESC LIMIT 100""",
             (pid,))]
         for item in items:
@@ -588,6 +594,7 @@ def create_app(root=None, public=None):
                 "Wait for active jobs to finish first.",
             )
             files = mapping(db, pid).values()
+            bursts = [r[0] for r in db.execute("SELECT id FROM jobs WHERE project=? AND kind='burst'", (pid,))]
             exports = [r[0] for r in db.execute("SELECT id FROM jobs WHERE project=? AND kind='export'", (pid,))]
             db.execute("DELETE FROM projects WHERE id=?", (pid,))
         for item in files:
@@ -595,6 +602,9 @@ def create_app(root=None, public=None):
             (store.files / (item["id"] + ".thumb.jpg")).unlink(missing_ok=True)
         for ident in exports:
             store.finished_export(ident).unlink(missing_ok=True)
+        import burst
+        for ident in bursts:
+            shutil.rmtree(burst.workdir(store,ident),ignore_errors=True)
         return {"ok": True}
 
     @app.get("/api/projects/<pid>/history")
@@ -1007,6 +1017,58 @@ def create_app(root=None, public=None):
                         plan=state.get("storyboardTask", {}).get("plan", []),
                         result=state.get("storyboardResult", {}), ratio=state["ratio"])
 
+    def burst_job(db, pid, jid):
+        project(db, pid)
+        row = db.execute("SELECT * FROM jobs WHERE project=? AND id=? AND kind='burst'",(pid,jid)).fetchone()
+        check(row,"Burst job unavailable.",404)
+        return row
+
+    @app.get("/api/projects/<pid>/jobs/<jid>/burst")
+    def burst_result(pid,jid):
+        with store.db() as db:
+            row = burst_job(db,pid,jid)
+            state = json.loads(row["state"])
+            assets = mapping(db,pid)
+            return dict(id=jid,status=row["status"],message=row["message"],cancelRequested=bool(row["cancel_requested"]),
+                        output=row["output"],asset=assets.get(row["output"]),task=state["burstTask"],result=state["burstResult"])
+
+    @app.get("/api/projects/<pid>/jobs/<jid>/burst/preview")
+    def burst_preview(pid,jid):
+        import burst
+        with store.db() as db:
+            row = burst_job(db,pid,jid)
+            path = burst.preview_path(store,jid,json.loads(row["state"]))
+            check(path and path.is_file(),"Burst preview not available.",404)
+            try:
+                response=send_file(path,mimetype="image/webp",conditional=False)
+            except FileNotFoundError:
+                check(False,"Burst preview not available.",404)
+            response.headers["Cache-Control"]="private, no-store"
+            return response
+
+    @app.post("/api/projects/<pid>/jobs/<jid>/burst/stop")
+    def burst_stop(pid,jid):
+        with store.db(True) as db:
+            row=burst_job(db,pid,jid)
+            if row["status"] not in ("completed","failed"):
+                db.execute("UPDATE jobs SET cancel_requested=1,message=?,updated=? WHERE id=?",
+                           ("Stopping burst · keeping completed frames",time.time(),jid))
+        return {"ok":True}
+
+    @app.post("/api/projects/<pid>/jobs/<jid>/burst/finalize")
+    def burst_finalize(pid,jid):
+        import burst
+        with store.db(True) as db:
+            row=burst_job(db,pid,jid)
+            state=json.loads(row["state"]);result=state["burstResult"]
+            check(row["status"]=="failed" and result["generated"]>result["published"] and burst.workdir(store,jid).is_dir(),
+                  "No unpublished burst frames to finalize.",409)
+            check(not db.execute(f"SELECT 1 FROM jobs j JOIN projects p ON p.id=j.project WHERE p.owner=? AND j.status IN {ACTIVE}",(g.user["id"],)).fetchone(),
+                  "Wait for the current job to finish.",409)
+            db.execute("UPDATE jobs SET status='waiting',cancel_requested=1,due=?,updated=?,message=? WHERE id=?",
+                       (time.time(),time.time(),"Finalizing retained burst frames",jid))
+        return {"id":jid},202
+
     @app.get("/api/projects/<pid>/jobs/<jid>/procedural")
     def procedural_result(pid, jid):
         with store.db() as db:
@@ -1071,7 +1133,7 @@ def create_app(root=None, public=None):
         rate("jobs", 40, 600)
         obj = data()
         kind = obj.get("kind")
-        check(kind in ("muse", "export", "procedural") + storyboard.KINDS, "Unsupported job.")
+        check(kind in ("muse", "export", "procedural","burst") + storyboard.KINDS, "Unsupported job.")
         with store.db(True) as db:
             row = project(db, pid)
             check(
@@ -1097,7 +1159,12 @@ def create_app(root=None, public=None):
             state = normalize(json.loads(row["state"]), assets)
             price = 0
             resume_remote = None
-            if kind == "procedural":
+            if kind == "burst":
+                import burst
+                check(dreamshaper.status(public)["available"],"Local DreamShaper model is unavailable on this system.",503)
+                task=burst.enqueue(state,assets,obj,pid)
+                burst.require_space(store,db,g.user["id"],task)
+            elif kind == "procedural":
                 import procedural
                 task = procedural.enqueue(state, assets, obj, pid)
                 procedural.require_space(store, db, g.user["id"], task)
@@ -1194,8 +1261,8 @@ def create_app(root=None, public=None):
             )
             labels = {"muse": "Requested Muse video", "export": "Started MP4 export",
                       "caption": "Requested vocal transcription", "align": "Requested lyrics correction",
-                      "storyboard": "Requested storyboard images", "procedural": "Queued procedural graphics clip"}
-            record(db, pid, "Started test MP4 export" if kind == "export" and state.get("exportRange") else labels[kind], None if kind in storyboard.KINDS or kind == "procedural" or (kind == "export" and state.get("exportRange")) else state)
+                      "storyboard": "Requested storyboard images", "procedural": "Queued procedural graphics clip", "burst":"Queued DreamShaper burst"}
+            record(db, pid, "Started test MP4 export" if kind == "export" and state.get("exportRange") else labels[kind], None if kind in storyboard.KINDS or kind in ("procedural","burst") or (kind == "export" and state.get("exportRange")) else state)
         return {"id": ident}, 202
 
     # Mount the original motion engine under an isolated URL and cookie scope.

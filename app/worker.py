@@ -219,13 +219,19 @@ class Worker:
                 return False
             assets = mapping(db, job["project"])
         ident = job["id"]
-        self._job_kind = job["kind"]
+        self._job_kind = "local" if job["kind"] == "burst" else job["kind"]
         state = json.loads(job["state"])
         if job["kind"] == "storyboard" and state.get("storyboard",{}).get("model","meta") != "meta":
             self._job_kind = "local" if state["storyboard"].get("model") == dreamshaper.MODEL else "openai" if state["storyboard"].get("model") in openai_images.MODELS else "xai"
         secret = ""
         preserved = self.store.finished_export(ident) if job["kind"] == "export" else None
         try:
+            if job["kind"] == "burst":
+                import burst
+                if self.local_images is None:
+                    self.local_images = dreamshaper.Client()
+                burst.step(self.local_images,self,job,state,assets)
+                return True
             if job["kind"] == "export":
                 if not preserved.is_file():
                     with self.store.db() as db:
@@ -472,8 +478,8 @@ class Worker:
             record(
                 db,
                 job["project"],
-                "Export failed" if job["kind"] == "export" else "Procedural FX failed" if job["kind"] == "procedural" else "Muse request failed",
-                None if job["kind"] in storyboard.KINDS or job["kind"] == "procedural" else state,
+                "Export failed" if job["kind"] == "export" else "Procedural FX failed" if job["kind"] == "procedural" else "Burst failed" if job["kind"] == "burst" else "Muse request failed",
+                None if job["kind"] in storyboard.KINDS or job["kind"] in ("procedural","burst") else state,
             )
         return True
 

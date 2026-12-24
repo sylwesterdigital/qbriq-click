@@ -15,6 +15,7 @@
     <script defer src="/static/captions.js?v=__QBRIQ_VERSION__"></script>
     <script defer src="/static/creative.js?v=__QBRIQ_VERSION__"></script>
     <script defer src="/static/procedural.js?v=__QBRIQ_VERSION__"></script>
+    <script defer src="/static/burst.js?v=__QBRIQ_VERSION__"></script>
   </head>
   <body>
     <div id="sprite" aria-hidden="true"><!-- icon-sprite --></div>
@@ -209,6 +210,7 @@
           <h2>Timeline</h2>
           <button class="outline compact storyboardLink" data-act="storyboard" aria-label="Lyrics storyboard" title="Generate a lyrics storyboard from the soundtrack"><i data-i="Sparkles"></i><span>Storyboard</span></button>
           <button class="outline compact imageAtHeadLink" data-act="imageAtPlayhead" aria-label="Generate new image at playhead" title="Generate a new image at the playhead"><i data-i="ImagePlus"></i><span>Image at playhead</span></button>
+          <button id="burstLink" class="outline compact" data-act="burst" hidden title="DreamShaper local image burst"><i data-i="Film"></i>Burst</button>
           <div class="divider"></div>
           <button class="icon" data-act="undo" title="Undo · ⌘/Ctrl Z"><i data-i="Undo2"></i></button
           ><button class="icon" data-act="redo" title="Redo · ⌘/Ctrl Shift Z">
@@ -260,6 +262,7 @@
           /><button class="icon" data-act="in" title="Zoom in"><i data-i="Plus"></i></button>
         </div>
         <div id="liveStoryboardBar" hidden><span id="liveStoryboardStatus" role="status" aria-live="polite"></span><button class="outline compact" data-act="stopLiveStoryboard">Stop live placement</button></div>
+        <div id="burstBar" hidden><img id="burstLatest" alt="Latest generated frame" hidden><span id="burstProgress" role="status" aria-live="polite"></span><button id="burstStop" data-act="burstStop" class="outline compact">Stop &amp; keep frames</button></div>
         <div id="tracks">
           <div class="trackNames">
             <div id="exportRangeLabel" hidden><span id="exportTimelineIn"></span><span id="exportTimelineOut"></span></div>
