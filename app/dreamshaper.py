@@ -8,9 +8,11 @@ import shutil
 import subprocess
 import sys
 import threading
+import warnings
 from pathlib import Path
 
 MODEL = "local-dreamshaper-7-lcm"
+REFERENCE_STRENGTH = 0.75
 REPO = "SimianLuo/LCM_Dreamshaper_v7"
 REVISION = "a85df6a8bd976cdd08b4fd8f3b73f229c9e54df5"
 BASE = Path(__file__).resolve().parent
@@ -162,7 +164,7 @@ def offline_env():
 
 def probe():
     import torch
-    from diffusers import LatentConsistencyModelPipeline
+    from diffusers import LatentConsistencyModelPipeline, LatentConsistencyModelImg2ImgPipeline
     from transformers import CLIPTextModel
     if not torch.backends.mps.is_available():
         raise RuntimeError("Apple MPS unavailable. A supported native Apple Silicon macOS runtime is required.")
@@ -181,35 +183,119 @@ def load_pipeline():
     from diffusers import LatentConsistencyModelPipeline
     probe()
     pipe = LatentConsistencyModelPipeline.from_pretrained(
-        str(root_path() / "model"), torch_dtype=torch.float16,
+        str(root_path() / "model"), torch_dtype=torch.float32,
         use_safetensors=True, local_files_only=True,
         safety_checker=None, feature_extractor=None, requires_safety_checker=False)
-    pipe.to("mps")
     pipe.enable_attention_slicing()
+    pipe.enable_vae_tiling()
+    try:
+        pipe.to("mps")
+    except RuntimeError as exc:
+        if not mps_failure(exc):
+            raise
+        print("[LOCAL ] DreamShaper · MPS memory/runtime unavailable; using CPU float32", flush=True)
+        pipe.to("cpu")
+        torch.mps.empty_cache()
     return pipe
+
+
+class BlankImage(RuntimeError):
+    """Do not publish numerically invalid or effectively black images."""
+
+
+def mps_failure(exc):
+    text = str(exc).lower()
+    return any(word in text for word in ("mps", "metal", "out of memory", "nan", "non-finite"))
+
+
+def checked_image(image, width, height):
+    if image.size != (width, height):
+        raise BlankImage("Unexpected image dimensions.")
+    rgb = image.convert("RGB")
+    # Only reject pixels that are effectively all-zero, not normal dark artwork.
+    if max(high for low, high in rgb.getextrema()) <= 2:
+        raise BlankImage("DreamShaper produced an effectively black image.")
+    return rgb
 
 
 def validate():
     load_pipeline()
 
 
+class Inference:
+    """Share the pinned generation weights across text and image-to-image modes."""
+    def __init__(self, pipe):
+        self.pipe = pipe
+        self.img_pipe = None
+
+    def image_pipeline(self):
+        from diffusers import LatentConsistencyModelImg2ImgPipeline, LCMScheduler
+        if self.img_pipe is None:
+            self.img_pipe = LatentConsistencyModelImg2ImgPipeline.from_pipe(
+                self.pipe, scheduler=LCMScheduler.from_config(self.pipe.scheduler.config),
+                safety_checker=None, feature_extractor=None, requires_safety_checker=False)
+        return self.img_pipe
+
+    def render(self, job):
+        import torch
+        width, height, steps = job["width"], job["height"], job["steps"]
+        reference = job.get("reference")
+        source = None
+        if reference:
+            from PIL import Image, ImageOps
+            with Image.open(reference) as original:
+                # Match the actual requested project composition without stretching.
+                source = ImageOps.fit(ImageOps.exif_transpose(original).convert("RGB"),
+                                      (width, height), method=Image.Resampling.LANCZOS)
+        pipeline = self.image_pipeline() if source is not None else self.pipe
+        def attempt():
+            generator = torch.Generator(device="cpu").manual_seed(job["seed"])
+            device = self.pipe.device.type
+            mode = "image-to-image" if source is not None else "text-to-image"
+            print(f"[LOCAL ] DreamShaper · {device.upper()} float32 · {mode} · {width}x{height} · {steps} LCM steps", flush=True)
+            args = dict(prompt=job["prompt"], num_inference_steps=steps,
+                        guidance_scale=8.0, generator=generator, output_type="pil")
+            if source is None:
+                args.update(width=width, height=height)
+            else:
+                args.update(image=source, strength=REFERENCE_STRENGTH)
+            try:
+                with torch.inference_mode(), warnings.catch_warnings():
+                    # Diffusers may convert invalid decoded pixels to zeros during uint8 conversion.
+                    warnings.filterwarnings("error", message="invalid value encountered in cast", category=RuntimeWarning)
+                    result = pipeline(**args)
+                return checked_image(result.images[0], width, height)
+            except RuntimeWarning as exc:
+                raise BlankImage("Non-finite decoded pixels.") from exc
+        try:
+            return attempt()
+        except RuntimeError as exc:
+            if self.pipe.device.type != "mps" or not (isinstance(exc, BlankImage) or mps_failure(exc)):
+                raise
+            print("[LOCAL ] DreamShaper · invalid MPS output/runtime issue; retrying once on CPU float32 with identical seed (slower)", flush=True)
+            # Both pipelines share the same components; no duplicate model or download.
+            self.pipe.to("cpu")
+            if self.img_pipe is not None:
+                self.img_pipe.to("cpu")
+            torch.mps.empty_cache()
+        return attempt()
+
+
 def serve():
     # All subsequent generation is offline. No custom model code or pickle files.
     os.environ.update(offline_env())
     import contextlib
-    import torch
-    from diffusers import LatentConsistencyModelPipeline
     out = sys.stdout
     def reply(obj):
         print(json.dumps(obj), file=out, flush=True)
     with contextlib.redirect_stdout(sys.stderr):
         try:
-            print("[LOCAL ] DreamShaper · loading cached checkpoint into Apple MPS", flush=True)
-            pipe = load_pipeline()
+            print("[LOCAL ] DreamShaper · loading cached checkpoint in float32", flush=True)
+            inference = Inference(load_pipeline())
             reply({"ready": True})
         except Exception as exc:
             print("[LOCAL ] DreamShaper model load failed · " + type(exc).__name__, flush=True)
-            reply({"error": "Could not load DreamShaper into Apple MPS; check the local runtime and available memory."})
+            reply({"error": "Could not load DreamShaper; check the local runtime and available memory."})
             return
         for line in sys.stdin:
             try:
@@ -220,13 +306,12 @@ def serve():
                     raise ValueError("Invalid image size.")
                 if steps not in (4, 8):
                     raise ValueError("Invalid steps.")
-                generator = torch.Generator(device="cpu").manual_seed(job["seed"])
-                print(f"[LOCAL ] DreamShaper · MPS {width}x{height} · {steps} LCM steps", flush=True)
-                with torch.inference_mode():
-                    result = pipe(prompt=job["prompt"], width=width, height=height,
-                                  num_inference_steps=steps, guidance_scale=8.0, generator=generator)
-                result.images[0].save(job["output"], format="WEBP", quality=95)
+                image = inference.render(job)
+                image.save(job["output"], format="WEBP", quality=95)
                 reply({"ok": True})
+            except BlankImage:
+                print("[LOCAL ] DreamShaper · blank/invalid image rejected; timeline unchanged", flush=True)
+                reply({"error": "DreamShaper returned a blank or invalid image. Nothing was placed; retry at preview quality."})
             except Exception as exc:
                 print("[LOCAL ] DreamShaper inference failed · " + type(exc).__name__, flush=True)
                 reply({"error": "Local inference failed. Check Mac memory and the watcher output, then retry."})
@@ -291,10 +376,16 @@ class Client:
             self.close()
             raise
 
+    def upload(self, path):
+        # Local-only reference: never sent to a network service.
+        from model import check
+        check(path.is_file(), "Reference image unavailable.")
+        return str(path.resolve())
+
     def generate_image(self, prompt, size, owner, refs, output):
         from model import Problem, check
         import secrets
-        check(not refs, "DreamShaper is a text-to-image model.")
+        check(len(refs) <= 1, "DreamShaper accepts one source image.")
         check(status().get("available"), "The local DreamShaper model is not ready.")
         self._start()
         width, height = map(int, size.split("x"))
@@ -302,12 +393,12 @@ class Client:
         steps = 4 if self.quality == "preview" else 8
         try:
             self.proc.stdin.write(json.dumps(dict(prompt=prompt, width=width, height=height,
-                steps=steps, seed=secrets.randbits(63), output=str(output))) + "\n")
+                steps=steps, seed=secrets.randbits(63), output=str(output), reference=refs[0] if refs else None)) + "\n")
             self.proc.stdin.flush()
         except OSError:
             self.close()
             raise Problem("Local model stopped; retry generation.")
-        check(self._receive(600).get("ok") is True and output.is_file(), "Local model did not save an image.")
+        check(self._receive(1500).get("ok") is True and output.is_file(), "Local model did not save an image.")
 
 
 if __name__ == "__main__":

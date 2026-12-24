@@ -65,8 +65,8 @@ def normalize_draft(raw, assets):
     model = raw.get("model", "meta")
     check(model in ("meta",) + xai.MODELS + openai_images.MODELS + (dreamshaper.MODEL,), "Unsupported storyboard model.")
     return dict(**({"model": model} if model != "meta" else {}), source=source, captions=captions(raw.get("captions", []), duration), group=group,
-                quality=quality, style=style.strip(), lyrics=lyrics, refs=model in ("meta", xai.IMAGE) and raw.get("refs") is True,
-                continuity=model in ("meta", xai.IMAGE) and raw.get("continuity") is True)
+                quality=quality, style=style.strip(), lyrics=lyrics, refs=model in ("meta", xai.IMAGE, dreamshaper.MODEL) and raw.get("refs") is True,
+                continuity=model in ("meta", xai.IMAGE, dreamshaper.MODEL) and raw.get("continuity") is True)
 
 
 def plan(draft):
@@ -212,7 +212,7 @@ def enqueue_task(kind, state, assets, obj):
         check(quality in ("preview", "hd"), "Invalid quality.")
         refs = obj.get("imageRefs", [])
         check(isinstance(refs, list) and len(refs) <= 10 and all(isinstance(i,str) and i in assets and assets[i]["kind"] == "image" for i in refs), "Invalid image references.")
-        check(not refs or (model in ("meta", xai.IMAGE) and len(refs) <= (5 if model == xai.IMAGE else 10)), "References require Meta or Grok Imagine 2.0 (maximum five for Grok).")
+        check(not refs or (model in ("meta", xai.IMAGE, dreamshaper.MODEL) and len(refs) <= (1 if model == dreamshaper.MODEL else 5 if model == xai.IMAGE else 10)), "Use one source image for DreamShaper, up to five for Grok Imagine 2.0, or up to ten for Meta.")
         state["refs"] = list(dict.fromkeys(refs))
         draft = dict(model=model, source=source, captions=[], group=1, quality=quality, style=prompt.strip(), lyrics="", refs=bool(refs), continuity=False)
         state["storyboard"] = draft
@@ -244,7 +244,7 @@ def enqueue_task(kind, state, assets, obj):
         shots = plan(draft)
     if draft["refs"]:
         images = [i for i in state["refs"] if assets[i]["kind"] == "image"]
-        check(len(images) <= ((5 if draft.get("model") == xai.IMAGE else 10) - int(draft["continuity"])),
+        check(len(images) <= (1 if draft.get("model") == dreamshaper.MODEL else (5 if draft.get("model") == xai.IMAGE else 10) - int(draft["continuity"])),
               "Too many references for the selected model and continuity setting.")
     state["storyboardTask"] = {"plan": shots}
     state["storyboardResult"] = {"images": []}
@@ -338,6 +338,9 @@ def size_for(draft, ratio):
 
 def image_prompt(draft, shots, index, references, previous):
     p = shots[index]
+    if draft.get("model") == dreamshaper.MODEL:
+        # CLIP has a short context; foreground the actual scene rather than generic instructions.
+        return draft["style"] if p.get("clipImage") or p.get("playheadImage") else p["text"] + ". " + (draft["style"] or DEFAULT_STYLE)
     text = (draft["style"] or DEFAULT_STYLE) + "\n"
     if p.get("clipImage") or p.get("playheadImage"):
         return text + ("Use " + ", ".join(f"@Image{i+1}" for i in range(references)) + " as visual references." if references else "")
@@ -382,7 +385,7 @@ def restore_image_generations(db, pid, assets):
             if ident not in missing or index >= len(shots):
                 continue
             previous = ids[index-1] if draft.get("continuity") and index else None
-            assets[ident]["imageGeneration"] = image_generation(draft, shots, index, refs, previous)
+            assets[ident]["imageGeneration"] = image_generation(draft, shots, index, [] if previous and draft.get("model") == dreamshaper.MODEL else refs, previous)
             missing.remove(ident)
         if not missing:
             break
@@ -408,7 +411,12 @@ def image_step(client, worker, job, state, assets, tmp):
     use_previous = draft["continuity"] and bool(ids)
     inputs = list(handles)
     if use_previous:
-        inputs.append(client.upload(worker.store.files / assets[ids[-1]]["file"]))
+        previous_handle = client.upload(worker.store.files / assets[ids[-1]]["file"])
+        if draft.get("model") == dreamshaper.MODEL:
+            inputs = [previous_handle]
+            user_images = []
+        else:
+            inputs.append(previous_handle)
     prompt = image_prompt(draft, shots, index, len(handles), use_previous)
     worker.event(job["id"], draft.get("model", "Muse Image 2"), f"image {index+1}/{len(shots)} · {size_for(draft, state['ratio'])}")
     worker.change(job["id"], status="submitting", message=f"Generating image {index+1}/{len(shots)}")

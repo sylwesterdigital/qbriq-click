@@ -134,9 +134,10 @@ class ImageGenerationTests(unittest.TestCase):
             db.execute("UPDATE users SET token=NULL WHERE id=?", (self.owner,))
             db.execute("DELETE FROM provider_keys WHERE owner=?", (self.owner,))
         prompt = "A cinematic forest at night"
-        jid=self.enqueue(state,assets,clipImage=target,imagePrompt=prompt,model=dreamshaper.MODEL,quality="preview")
+        jid=self.enqueue(state,assets,clipImage=target,imagePrompt=prompt,model=dreamshaper.MODEL,quality="preview",imageRefs=[target["id"]])
         calls=[]
         class Fake:
+            def upload(self,path): return str(path)
             def generate_image(self, text, size, owner, refs, path):
                 calls.append((text,size,refs,self.quality))
                 path.write_bytes((model.BASE/"demo/0.jpg").read_bytes())
@@ -147,7 +148,8 @@ class ImageGenerationTests(unittest.TestCase):
         self.assertEqual(info["provider"],"local")
         self.assertEqual(info["imageGeneration"]["prompt"],prompt)
         self.assertEqual(info["imageGeneration"]["model"],dreamshaper.MODEL)
-        self.assertEqual(calls[0][2:],([],"preview"))
+        self.assertEqual(calls[0][2:],([str(self.store.files/assets[target["id"]]["file"])],"preview"))
+        self.assertEqual(info["imageGeneration"]["references"],[target["id"]])
         state, assets=self.project()
         jid=self.enqueue(state,assets,clipImage=target,imagePrompt=prompt,model=dreamshaper.MODEL,quality="hd")
         with patch("dreamshaper.status",return_value={"available":False}),patch("dreamshaper.Client") as client:
@@ -157,6 +159,29 @@ class ImageGenerationTests(unittest.TestCase):
             row=db.execute("SELECT status,price,message FROM jobs WHERE id=?",(jid,)).fetchone()
             self.assertEqual((row["status"],row["price"]),("failed",0))
             self.assertIn("unavailable",row["message"])
+
+    def test_local_storyboard_continuity_uses_one_reference(self):
+        state, assets = self.project()
+        initial=state["shots"][0]["id"]
+        state["refs"]=[initial]
+        duration=storyboard.length(storyboard.music(state,assets))
+        state["storyboard"]=storyboard.normalize_draft(dict(source=storyboard.music(state,assets),
+            captions=[dict(start=0,end=1,text="Blue cave"),dict(start=1,end=min(2,duration),text="Red light")],
+            group=1,model=dreamshaper.MODEL,quality="preview",refs=True,continuity=True),assets)
+        jid=self.enqueue(state,assets)
+        refs_seen=[]
+        class Fake:
+            def upload(self,path):return str(path)
+            def generate_image(self,text,size,owner,refs,path):
+                refs_seen.append(refs)
+                path.write_bytes((model.BASE/"demo/0.jpg").read_bytes())
+        with patch("dreamshaper.status",return_value={"available":True}),patch("dreamshaper.Client",Fake):
+            engine=worker.Worker(self.store)
+            self.assertTrue(engine.step());self.assertTrue(engine.step())
+        result,assets=self.result(jid)
+        first,second=result["storyboardResult"]["images"]
+        self.assertEqual(refs_seen,[[str(self.store.files/assets[initial]["file"])],[str(self.store.files/assets[first]["file"])]])
+        self.assertEqual(assets[second]["imageGeneration"]["references"],[first])
 
     def test_openai_prompt_metadata(self):
         state, assets = self.project()

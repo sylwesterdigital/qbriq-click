@@ -253,7 +253,7 @@ async function storyboardPanel(jobId=null, captionsOnly=false) {
     const model=$('#storyModel').value||draft.model||'meta';
     return {...draft, model, captions:readRows(), group:$('#storyGroup').valueAsNumber,
       quality:$('#storyQuality').value, style:$('#storyStyle').value.trim(), lyrics:$('#storyLyrics').value,
-      refs:(model==='meta'||model==='grok-imagine-image-2.0')&&$('#storyRefs').checked, continuity:(model==='meta'||model==='grok-imagine-image-2.0')&&$('#storyContinuity').checked};
+      refs:(model==='meta'||model==='grok-imagine-image-2.0'||storyLocal(model))&&$('#storyRefs').checked, continuity:(model==='meta'||model==='grok-imagine-image-2.0'||storyLocal(model))&&$('#storyContinuity').checked};
   }
   function validate(d, needsRows=true) {
     if (d.captions.length>600) throw Error('Use up to 600 captions.');
@@ -279,8 +279,8 @@ async function storyboardPanel(jobId=null, captionsOnly=false) {
     $('#storyModelCheckRow').hidden=!x||!$('#storyModel').value;
     options[0].textContent=unavailable?'Preview':local?'4 steps · '+localSizes[S.ratio][0]:storyOpenai(d.model)?'Low quality · draft':video?'480p · preview':d.model==='grok-imagine-image'?'1K':x?'1K · low':('Preview · '+storyboardSizes[S.ratio][0]);
     options[1].textContent=unavailable?'HD':local?'8 steps · '+localSizes[S.ratio][1]:storyOpenai(d.model)?'Medium quality':video?'720p · HD':d.model==='grok-imagine-image'?'2K':x?'2K · medium':('HD · '+storyboardSizes[S.ratio][1]);
-    $('#storyRefs').disabled=$('#storyContinuity').disabled=local||(x&&d.model!=='grok-imagine-image-2.0');
-    $('#storyProviderNote').textContent=unavailable?'Choose an available model before generating.':local?'Local DreamShaper · text-to-image on this Mac. No API charges; no image references.':storyOpenai(d.model)?'OpenAI · model access checked before generation. Variable token billing; check API credits. Text-only generation at project aspect ratio. No fixed price estimate available.':x
+    $('#storyRefs').disabled=$('#storyContinuity').disabled=unavailable||(x&&d.model!=='grok-imagine-image-2.0');
+    $('#storyProviderNote').textContent=unavailable?'Choose an available model before generating.':local?'Local DreamShaper · one source image or text alone. Continuity uses the last generated image. No API charges.':storyOpenai(d.model)?'OpenAI · model access checked before generation. Variable token billing; check API credits. Text-only generation at project aspect ratio. No fixed price estimate available.':x
       ? 'xAI · model access is checked before generation. Text-driven generation from caption groups. Imagine 2.0 supports up to five reference images including continuity. Video scenes over 15 seconds are split into shorter clips. Costs are estimates; check your xAI credits before generating.'
       : 'Muse Image 2 · $0.01 per image. Review the results and replace the picture track in one undoable edit. The soundtrack stays unchanged.';
     $('#storySourceWarning').hidden=storyboardSourceMatches(d.source);
@@ -292,7 +292,7 @@ async function storyboardPanel(jobId=null, captionsOnly=false) {
       validate(d);
       if(!$('#storyModel').value||!storyModelAvailable(d.model))throw Error('Choose an available model.');
       if (!storyboardSourceMatches(d.source)) throw Error('Review timing for the changed soundtrack.');
-      if (d.refs&&refs>((d.model==='grok-imagine-image-2.0'?5:10)-(d.continuity?1:0))) throw Error('Too many references for this model.');
+      if (d.refs&&refs>(local?1:((d.model==='grok-imagine-image-2.0'?5:10)-(d.continuity?1:0)))) throw Error('Too many references for this model.');
       if(single&&video)throw Error("Choose an image model for a single caption.");
       if(single&&d.captions[+scope.value].end-d.captions[+scope.value].start<.09999)throw Error("Caption must last at least 0.1 seconds.");
       const plan=single?[{}]:storyPlan(d), count=plan.length, price=storyPrice(d,plan), noun=video?'video clips':'images';
@@ -777,8 +777,8 @@ function imageDirector(){
     </div>`;
   panel.scrollTop=0;
   const model=$('#clipImageModel'), quality=$('#clipImageQuality'), button=$('#clipImageGenerate'), picker=$('#clipRefPicker');
-  const supportsRefs=()=>['meta','grok-imagine-image-2.0'].includes(model.value);
-  const maxRefs=()=>model.value==='grok-imagine-image-2.0'?5:10;
+  const supportsRefs=()=>storyLocal(model.value)||['meta','grok-imagine-image-2.0'].includes(model.value);
+  const maxRefs=()=>storyLocal(model.value)?1:model.value==='grok-imagine-image-2.0'?5:10;
   let selfRef=!atHead;
   if(atHead){
     $('#closeHeadImage').onclick=()=>{imageDirectorMode='video';imageDirectorKey='';imageDirector();};
@@ -802,6 +802,7 @@ function imageDirector(){
     grid.querySelectorAll('[data-image-ref]').forEach(b=>b.onclick=()=>{
       const id=b.dataset.imageRef;
       if(chosen.has(id))chosen.delete(id);
+      else if(storyLocal(model.value)){selfRef=false;chosen.clear();chosen.add(id);}
       else if(selection().length>=maxRefs())return tell('Reference limit: '+maxRefs()+' images.');
       else chosen.add(id);
       refreshRefs();
@@ -813,6 +814,7 @@ function imageDirector(){
       $('#clipSelfStatus').textContent=selfRef?'✓':'+';
     }
     $('#clipRefCount').textContent=selection().length+' / '+maxRefs();
+    if(storyLocal(model.value))$('#clipImageCost').textContent=selection().length?'Local · image-to-image · no API charges':'Local · text-to-image · no API charges';
     renderChosen();renderPicker();
   }
   function update(){
@@ -822,7 +824,8 @@ function imageDirector(){
     $('#clipImageRefs').hidden=!supportsRefs();
     $('#clipTextOnly').hidden=supportsRefs();
     const price=storyPrice({model:model.value,quality:quality.value},[{}]);
-    $('#clipImageCost').textContent=storyLocal(model.value)?'Local · no API charges':!model.value?'Choose an available model':price===null?'OpenAI · variable API cost (image and prompt tokens)':money(price)+' estimated per generation';
+    if(storyLocal(model.value)&&selection().length>1){if(selfRef)chosen.clear();else{const first=[...chosen][0];chosen.clear();chosen.add(first);}}
+    $('#clipImageCost').textContent=storyLocal(model.value)?(selection().length?'Local · image-to-image · no API charges':'Local · text-to-image · no API charges'):!model.value?'Choose an available model':price===null?'OpenAI · variable API cost (image and prompt tokens)':money(price)+' estimated per generation';
     refreshRefs();
   }
   model.onchange=()=>{
@@ -833,6 +836,7 @@ function imageDirector(){
   picker.ontoggle=renderPicker;
   $('#clipRefSearch').oninput=renderPicker;
   if(!atHead)$('#clipSelfRef').onclick=()=>{
+    if(!selfRef&&storyLocal(model.value))chosen.clear();
     if(!selfRef&&selection().length>=maxRefs())return tell('Remove another reference first.');
     selfRef=!selfRef;refreshRefs();
   };

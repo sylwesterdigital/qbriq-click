@@ -1,5 +1,10 @@
 # Release history
 
+## v0.2.78
+- Address black DreamShaper renders with full float32 Apple MPS inference and tiled VAE processing; detect invalid pixel casts, wrong output dimensions and effectively black output before saving. Retry a failed numerical/MPS render once using CPU float32 with the same seed, logging the fallback; if still invalid, fail the job without replacing the timeline. CPU fallback is slower and float32 uses more memory.
+- Add genuine LCM image-to-image generation using the same cached checkpoint, with one selectable source image, centered aspect-ratio crop and 0.75 variation strength. Image Director defaults to the selected still and permits a different project image or text-only mode; storyboard can use one initial reference and/or the previous generated image for continuity. Save actual reference provenance and remove the outdated text-only notice for DreamShaper. No new model weights or dependencies.
+- Add offline regression coverage for black output rejection, CPU fallback, image-to-image argument routing, source selection and continuity. Ubuntu and cloud provider behaviour remain unchanged.
+
 ## v0.2.77
 - Local Apple Silicon DreamShaper: remove the optional post-generation image classifier at the user’s request; save the generated image instead of rejecting benign artwork. Existing model weights and isolated runtime remain compatible and cached. New installations download only the required generation components (~4.3 GB). Cloud provider behaviour and Ubuntu deployments are unchanged. Add offline pipeline loading and image-return regressions.
 

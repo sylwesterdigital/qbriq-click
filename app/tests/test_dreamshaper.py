@@ -61,7 +61,7 @@ class DreamShaperTests(unittest.TestCase):
         pipe = Mock()
         pipeline = Mock()
         pipeline.from_pretrained.return_value = pipe
-        torch = SimpleNamespace(float16="float16")
+        torch = SimpleNamespace(float32="float32")
         with patch.dict(ds.sys.modules, {"torch":torch,
                                         "diffusers":SimpleNamespace(LatentConsistencyModelPipeline=pipeline)}), \
                 patch.object(ds, "probe") as probe:
@@ -71,13 +71,22 @@ class DreamShaperTests(unittest.TestCase):
         self.assertIsNone(kwargs["safety_checker"])
         self.assertIsNone(kwargs["feature_extractor"])
         self.assertFalse(kwargs["requires_safety_checker"])
+        self.assertEqual(kwargs["torch_dtype"],"float32")
         self.assertTrue(kwargs["local_files_only"])
         self.assertTrue(kwargs["use_safetensors"])
         pipe.to.assert_called_once_with("mps")
 
+    def fake_image(self, high=180):
+        image=Mock()
+        image.size=(432,768)
+        image.convert.return_value=image
+        image.getextrema.return_value=((0,high),(0,high),(0,high))
+        return image
+
     def test_local_image_return_without_checker_metadata(self):
-        image = Mock()
+        image = self.fake_image()
         pipeline = Mock(return_value=SimpleNamespace(images=[image], nsfw_content_detected=None))
+        pipeline.device = SimpleNamespace(type="mps")
         generator = Mock()
         torch = SimpleNamespace(Generator=Mock(return_value=generator),
                                 inference_mode=contextlib.nullcontext)
@@ -94,8 +103,57 @@ class DreamShaperTests(unittest.TestCase):
                          [{"ready":True},{"ok":True}])
         image.save.assert_called_once_with(job["output"],format="WEBP",quality=95)
 
-    def test_saved_draft_strips_unsupported_references(self):
+    def test_blank_image_retries_cpu_and_never_saves_black(self):
+        black, good = self.fake_image(0), self.fake_image(8)
+        pipeline=Mock(side_effect=[SimpleNamespace(images=[black]),SimpleNamespace(images=[good])])
+        pipeline.device=SimpleNamespace(type="mps")
+        def move(device): pipeline.device.type=device
+        pipeline.to.side_effect=move
+        generator=Mock()
+        torch=SimpleNamespace(Generator=Mock(return_value=generator),
+                              inference_mode=contextlib.nullcontext,mps=Mock())
+        job=dict(prompt="Gloomy cave",width=432,height=768,steps=4,seed=123,output="unused.webp")
+        with patch.dict(ds.sys.modules,{"torch":torch}):
+            self.assertIs(ds.Inference(pipeline).render(job),good)
+            pipeline.to.assert_called_once_with("cpu")
+            self.assertEqual(pipeline.call_count,2)
+            self.assertEqual(generator.manual_seed.call_count,2)
+            pipeline.side_effect=None
+            pipeline.return_value=SimpleNamespace(images=[black])
+            with self.assertRaises(ds.BlankImage):
+                ds.Inference(pipeline).render(job)
+        black.save.assert_not_called()
+
+    def test_image_to_image_uses_shared_weights_and_source_pixels(self):
+        image=self.fake_image()
+        original=Mock()
+        source=Mock()
+        opener=Mock(return_value=contextlib.nullcontext(original))
+        ops=Mock()
+        ops.fit.return_value=source
+        PIL=SimpleNamespace(Image=SimpleNamespace(open=opener,Resampling=SimpleNamespace(LANCZOS=1)),ImageOps=ops)
+        txt=Mock()
+        txt.device=SimpleNamespace(type="mps")
+        img=Mock(return_value=SimpleNamespace(images=[image]))
+        img_class=Mock()
+        img_class.from_pipe.return_value=img
+        scheduler=Mock()
+        torch=SimpleNamespace(Generator=Mock(return_value=Mock()),inference_mode=contextlib.nullcontext)
+        with patch.dict(ds.sys.modules, {"torch":torch,"PIL":PIL,
+              "diffusers":SimpleNamespace(LatentConsistencyModelImg2ImgPipeline=img_class,LCMScheduler=scheduler)}):
+            inference=ds.Inference(txt)
+            job=dict(prompt="Add more particles",width=432,height=768,steps=4,seed=17,reference="/project/image.webp")
+            self.assertIs(inference.render(job),image)
+            self.assertIs(inference.render(job),image)
+        img_class.from_pipe.assert_called_once()
+        self.assertIs(img_class.from_pipe.call_args.args[0],txt)
+        self.assertIs(img.call_args.kwargs["image"],source)
+        self.assertEqual(img.call_args.kwargs["strength"],ds.REFERENCE_STRENGTH)
+        self.assertNotIn("width",img.call_args.kwargs)
+        txt.assert_not_called()
+
+    def test_saved_draft_supports_references_and_continuity(self):
         draft=storyboard.normalize_draft(dict(source=[], model=ds.MODEL,refs=True,continuity=True),{})
-        self.assertFalse(draft["refs"])
-        self.assertFalse(draft["continuity"])
+        self.assertTrue(draft["refs"])
+        self.assertTrue(draft["continuity"])
         self.assertEqual(draft["model"],ds.MODEL)
