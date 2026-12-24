@@ -1,5 +1,8 @@
 # Release history
 
+## v0.2.77
+- Local Apple Silicon DreamShaper: remove the optional post-generation image classifier at the user’s request; save the generated image instead of rejecting benign artwork. Existing model weights and isolated runtime remain compatible and cached. New installations download only the required generation components (~4.3 GB). Cloud provider behaviour and Ubuntu deployments are unchanged. Add offline pipeline loading and image-return regressions.
+
 ## v0.2.76
 - Add DreamShaper 7 LCM as a zero-API-credit, text-to-image model for the local Apple Silicon macOS Studio. Generate caption storyboards, single caption images, new images at the playhead and split-clip variations; retain prompts, original assets, timing and undo. Use 4-step preview or 8-step higher resolution at the project aspect ratio.
 - The local service provisions a separate persistent PyTorch/MPS runtime and downloads only required pinned DreamShaper safetensors (~5.5 GB) in the background, reporting progress in the watcher. Validate runtime and checkpoint before enabling the selector; reuse cached dependencies and model across updates. No remote model code, pickle weights, API keys or prompt transmission during inference; safety checker retained. Keep the model warm between local images.

@@ -132,3 +132,4 @@ The timeline **FX** tool creates locally rendered video clips for a selected pic
 
 ### Local generative images (macOS)
 DreamShaper 7 LCM is an additional local text-to-image model for Apple Silicon macOS with MPS. The watcher-managed local service installs an isolated runtime and a pinned cached checkpoint once; no API charges or prompt transmission during inference. It is offered only after successful readiness checks, not on Ubuntu or public deployments. Supports caption storyboard generation, single caption images, playhead placement and split-clip variations with saved prompts, existing project aspect ratios and original media retention. The local checkpoint does not accept reference images.
+The local-only optional post-generation image classifier is disabled by request; hosted and cloud-provider behaviour is unchanged.

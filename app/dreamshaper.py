@@ -16,8 +16,7 @@ REVISION = "a85df6a8bd976cdd08b4fd8f3b73f229c9e54df5"
 BASE = Path(__file__).resolve().parent
 REQUIREMENTS = BASE / "requirements-dreamshaper.txt"
 FILES = (
-    "model_index.json", "feature_extractor/preprocessor_config.json",
-    "safety_checker/config.json", "safety_checker/model.safetensors",
+    "model_index.json",
     "scheduler/scheduler_config.json", "text_encoder/config.json", "text_encoder/model.safetensors",
     "tokenizer/merges.txt", "tokenizer/special_tokens_map.json", "tokenizer/tokenizer_config.json",
     "tokenizer/vocab.json", "unet/config.json", "unet/diffusion_pytorch_model.safetensors",
@@ -133,10 +132,10 @@ def install():
             progress(root, "installing", "Checking Apple MPS and model runtime")
             subprocess.run([str(python), str(__file__), "probe"], check=True)
             if not model_complete(root) or read_json(root / "model.json").get("revision") != REVISION:
-                # The initial checkpoint is ~5.5 GB; HF resumes incomplete downloads.
+                # The initial checkpoint is ~4.3 GB; HF resumes incomplete downloads.
                 if shutil.disk_usage(root).free < 7_000_000_000:
                     raise RuntimeError("Insufficient disk space for DreamShaper checkpoint (allow at least 7 GB free).")
-                progress(root, "downloading", "Downloading DreamShaper 7 LCM weights (~5.5 GB, one time)")
+                progress(root, "downloading", "Downloading DreamShaper 7 LCM weights (~4.3 GB, one time)")
                 subprocess.run([str(python), str(__file__), "download"], check=True)
                 if not model_complete(root):
                     raise RuntimeError("Model download incomplete.")
@@ -183,9 +182,8 @@ def load_pipeline():
     probe()
     pipe = LatentConsistencyModelPipeline.from_pretrained(
         str(root_path() / "model"), torch_dtype=torch.float16,
-        use_safetensors=True, local_files_only=True)
-    if pipe.safety_checker is None:
-        raise RuntimeError("Safety checker unavailable.")
+        use_safetensors=True, local_files_only=True,
+        safety_checker=None, feature_extractor=None, requires_safety_checker=False)
     pipe.to("mps")
     pipe.enable_attention_slicing()
     return pipe
@@ -227,9 +225,6 @@ def serve():
                 with torch.inference_mode():
                     result = pipe(prompt=job["prompt"], width=width, height=height,
                                   num_inference_steps=steps, guidance_scale=8.0, generator=generator)
-                if result.nsfw_content_detected is None or any(result.nsfw_content_detected):
-                    reply({"error": "DreamShaper safety check rejected the image; revise the prompt."})
-                    continue
                 result.images[0].save(job["output"], format="WEBP", quality=95)
                 reply({"ok": True})
             except Exception as exc:
