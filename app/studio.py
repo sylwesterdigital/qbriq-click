@@ -18,6 +18,7 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.middleware.proxy_fix import ProxyFix
 import media
 import storyboard
+import dreamshaper
 import artwork as artwork_repository
 import provider_checks
 from cryptography.fernet import InvalidToken
@@ -217,6 +218,7 @@ def create_app(root=None, public=None):
             "hasKey": bool(g.user["token"]),
             "hasXaiKey": xai_key,
             "hasOpenaiKey": openai_key,
+            "localImage": dreamshaper.status(public),
             **storage,
             "version": VERSION,
         }
@@ -1145,7 +1147,10 @@ def create_app(root=None, public=None):
                     price = storyboard.enqueue_task(kind, state, assets, dict(obj, project=pid))
                 uses_openai = kind == "storyboard" and state.get("storyboard",{}).get("model") in storyboard.openai_images.MODELS
                 uses_xai = kind == "storyboard" and state.get("storyboard",{}).get("model") in storyboard.xai.MODELS
-                if uses_openai:
+                uses_local = kind == "storyboard" and state.get("storyboard",{}).get("model") == dreamshaper.MODEL
+                if uses_local:
+                    check(dreamshaper.status(public)["available"], "Local image generation is unavailable on this system.", 503)
+                elif uses_openai:
                     check(store.provider_key(db,g.user["id"],"openai"),"Add your OpenAI API key in Settings.")
                     check(obj.get("confirmOpenai") is True,"Confirm variable OpenAI image charges before sending.")
                 elif uses_xai:

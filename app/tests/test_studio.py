@@ -563,6 +563,21 @@ class StudioTests(unittest.TestCase):
             self.assertEqual(rgb[2] > rgb[0], blue, (t, rgb))
         self.assertTrue((folder / item["file"]).is_file())
 
+    def test_local_model_capability_and_keyless_enqueue(self):
+        import dreamshaper
+        payload=dict(id=model.uid(),kind="storyboard",revision=self.project["revision"],
+                     model=dreamshaper.MODEL,quality="preview",imagePrompt="Local landscape",
+                     cents=0,playheadImage=dict(start=0,duration=1,timeline=self.state["shots"]))
+        with patch("dreamshaper.status",return_value={"supported":False,"available":False}):
+            self.assertFalse(self.c.get("/api/me").json["localImage"]["available"])
+            response=self.c.post(self.url+"/jobs",json=payload)
+            self.assertEqual(response.status_code,503,response.json)
+        with patch("dreamshaper.status",return_value={"supported":True,"available":True}):
+            self.assertTrue(self.c.get("/api/me").json["localImage"]["available"])
+            response=self.c.post(self.url+"/jobs",json=payload)
+            self.assertEqual(response.status_code,202,response.json)
+            self.assertEqual(self.job()["price"],0)
+
     def test_procedural_job_without_provider_key(self):
         payload = dict(id=model.uid(), kind="procedural", revision=self.project["revision"],
                        start=1, duration=1, timeline=self.state["shots"],

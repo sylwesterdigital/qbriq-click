@@ -3,16 +3,17 @@ const fs=require('fs'),vm=require('vm'),assert=require('assert/strict'),path=req
 const js=fs.readFileSync(path.join(__dirname,'../static/storyboard.js'),'utf8');
 const studio=fs.readFileSync(path.join(__dirname,'../static/studio.js'),'utf8');
 const nodes=new Map();
-function node(id){if(!nodes.has(id))nodes.set(id,{id,hidden:false,style:{},dataset:{},classList:{toggle(){}},querySelectorAll:()=>[],setAttribute(k,v){this[k]=v},getAttribute(k){return this[k]},removeAttribute(k){delete this[k]},value:'',innerHTML:'',textContent:'',pause(){},load(){}});return nodes.get(id)}
+function node(id){if(!nodes.has(id))nodes.set(id,{id,hidden:false,style:{},dataset:{},classList:{toggle(){}},querySelectorAll:()=>[],replaceChildren(){},setAttribute(k,v){this[k]=v},getAttribute(k){return this[k]},removeAttribute(k){delete this[k]},value:'',innerHTML:'',textContent:'',pause(){},load(){}});return nodes.get(id)}
 const panel=node('#imageDirector');
 Object.defineProperty(panel,'innerHTML',{set(v){this.markup=v;for(const id of ['#clipImagePrompt','#clipImageModel','#clipImageQuality','#headImageDuration','#clipImageGenerate'])nodes.delete(id);
 node('#clipImagePrompt').value=v.match(/id="clipImagePrompt"[^>]*>(.*?)<\/textarea>/s)[1];
 node('#clipImageModel').value=v.match(/<option value="([^"]+)" selected>/)[1];
+node('#clipImageQuality').options=[{},{}];
 node('#clipImageQuality').value=v.match(/<option value="(preview|hd)" selected>/)[1];
 const dur=v.match(/id="headImageDuration"[^>]*value="([^"]+)"/);
 if(dur)node('#headImageDuration').valueAsNumber=Number(dur[1]);
 },get(){return this.markup}});
-const startState={shots:[{id:'original',start:0,duration:8}],music:[{id:'song',start:0,duration:40}],refs:[],duration:8,storyboard:{model:'grok-imagine-image-2.0',quality:'preview',captions:[{start:20,end:23.4,text:'Behind the router'},{start:25,end:30,text:'Next line'}]}};
+const startState={ratio:'16:9',shots:[{id:'original',start:0,duration:8}],music:[{id:'song',start:0,duration:40}],refs:[],duration:8,storyboard:{model:'grok-imagine-image-2.0',quality:'preview',captions:[{start:20,end:23.4,text:'Behind the router'},{start:25,end:30,text:'Next line'}]}};
 const original={id:'original',kind:'image',name:'Original',imageGeneration:{prompt:'Old prompt',model:'grok-imagine-image-2.0',quality:'preview'}};
 const generated={id:'new',kind:'image',name:'New',imageGeneration:{prompt:'New prompt',model:'grok-imagine-image-2.0',quality:'preview'}};
 let submitted,gapCalls=0,modalCalls=0,result,jobList=[],toasts=[],undos=[];
@@ -29,6 +30,19 @@ vm.runInContext(studio.slice(studio.indexOf('async function poll()'),studio.inde
 c.storyboardQueue=(_kind,_button,extra)=>{submitted=structuredClone(extra)};
 (async()=>{
  c.sync(true);
+ assert.doesNotMatch(panel.innerHTML,/DreamShaper 7 LCM/);
+ c.me={localImage:{supported:true,available:true}};
+ vm.runInContext("imageDirectorKey=''",c); c.imageDirector();
+ assert.match(panel.innerHTML,/DreamShaper 7 LCM/);
+ node('#clipImageModel').value='local-dreamshaper-7-lcm';node('#clipImageModel').onchange();
+ assert.equal(node('#clipImageRefs').hidden,true);
+ assert.equal(node('#clipModelCheckRow').hidden,true);
+ assert.match(node('#clipImageCost').textContent,/no API charges/);
+ node('#clipImageGenerate').onclick();
+ assert.equal(submitted.model,'local-dreamshaper-7-lcm');assert.equal(submitted.cents,0);assert.deepEqual(submitted.imageRefs,[]);
+ c.me={localImage:{supported:false,available:false}};
+ vm.runInContext("imageDirectorKey=''",c); c.imageDirector();
+ assert.doesNotMatch(panel.innerHTML,/DreamShaper 7 LCM/);
  assert.equal(node('#clipImagePrompt').value,'Old prompt');
  assert.equal(c.still.src,'original');
  // Screenshot reproduction: stale selected image, playhead beyond the footage.

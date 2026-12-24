@@ -1,4 +1,4 @@
-"""Lyrics storyboard planning and provider integration. No local model installation."""
+"""Lyrics storyboard planning and provider integration. Includes optional local image generation."""
 
 import json
 import math
@@ -9,6 +9,7 @@ from pathlib import Path
 import media
 import xai
 import openai_images
+import dreamshaper
 from model import Problem, check, dumps, mapping, media_add, normalize, number, record, uid
 
 KINDS = ("caption", "align", "storyboard")
@@ -62,7 +63,7 @@ def normalize_draft(raw, assets):
     check(isinstance(style, str) and len(style.strip()) <= 2500, "Visual direction is limited to 2,500 characters.")
     check(isinstance(lyrics, str) and len(lyrics) <= 24000, "Lyrics are limited to 24,000 characters.")
     model = raw.get("model", "meta")
-    check(model in ("meta",) + xai.MODELS + openai_images.MODELS, "Unsupported storyboard model.")
+    check(model in ("meta",) + xai.MODELS + openai_images.MODELS + (dreamshaper.MODEL,), "Unsupported storyboard model.")
     return dict(**({"model": model} if model != "meta" else {}), source=source, captions=captions(raw.get("captions", []), duration), group=group,
                 quality=quality, style=style.strip(), lyrics=lyrics, refs=model in ("meta", xai.IMAGE) and raw.get("refs") is True,
                 continuity=model in ("meta", xai.IMAGE) and raw.get("continuity") is True)
@@ -100,6 +101,8 @@ def plan(draft):
 
 
 def batch_price(draft, shots):
+    if draft.get("model") == dreamshaper.MODEL:
+        return 0
     if draft.get("model") in openai_images.MODELS:
         return None  # variable token billing, never represent as free
     return xai.price(draft.get("model","meta"), draft["quality"], shots)
@@ -202,7 +205,7 @@ def enqueue_task(kind, state, assets, obj):
             duration = clip["duration"]
             target_data = dict(clipImage=dict(index=index, clip=clip.copy(), timeline=state["shots"], project=obj.get("project")))
         model = obj.get("model", "meta")
-        check(model in ("meta",) + xai.MODELS + openai_images.MODELS and not xai.video(model), "Choose an image model.")
+        check(model in ("meta",) + xai.MODELS + openai_images.MODELS + (dreamshaper.MODEL,) and not xai.video(model), "Choose an image model.")
         prompt = obj.get("imagePrompt")
         check(isinstance(prompt, str) and 0 < len(prompt.strip()) <= MAX_IMAGE_PROMPT, f"Enter an image prompt (up to {MAX_IMAGE_PROMPT} characters).")
         quality = obj.get("quality", "hd")
@@ -325,6 +328,8 @@ def align(client, state):
 
 
 def size_for(draft, ratio):
+    if draft.get("model") == dreamshaper.MODEL:
+        return dreamshaper.size_for(draft["quality"], ratio)
     if draft.get("model") in openai_images.MODELS:
         return openai_images.SIZES[ratio]
     w, h = PREVIEW_SIZES[ratio] if draft["quality"] == "preview" else media.SIZES[ratio]
@@ -411,7 +416,7 @@ def image_step(client, worker, job, state, assets, tmp):
     client.generate_image(prompt, size_for(draft, state["ratio"]), job["owner"], inputs, output)
     info = media.ingest(output, "image", worker.store.files, uid(), state["ratio"])
     info.update(imageGeneration=image_generation(draft, shots, index, user_images, ids[-1] if use_previous else None, prompt),
-                origin="storyboard", provider="openai" if draft.get("model") in openai_images.MODELS else "meta", model=draft.get("model", "meta"), name=f"Storyboard {index+1:03d} · " + shots[index]["text"].replace("\n", " ")[:56])
+                origin="storyboard", provider="local" if draft.get("model") == dreamshaper.MODEL else "openai" if draft.get("model") in openai_images.MODELS else "meta", model=draft.get("model", "meta"), name=f"Storyboard {index+1:03d} · " + shots[index]["text"].replace("\n", " ")[:56])
     try:
         with worker.store.db(True) as db:
             worker.store.require_space(db, job["owner"], info["size"])

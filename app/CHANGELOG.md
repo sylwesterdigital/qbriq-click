@@ -1,5 +1,10 @@
 # Release history
 
+## v0.2.76
+- Add DreamShaper 7 LCM as a zero-API-credit, text-to-image model for the local Apple Silicon macOS Studio. Generate caption storyboards, single caption images, new images at the playhead and split-clip variations; retain prompts, original assets, timing and undo. Use 4-step preview or 8-step higher resolution at the project aspect ratio.
+- The local service provisions a separate persistent PyTorch/MPS runtime and downloads only required pinned DreamShaper safetensors (~5.5 GB) in the background, reporting progress in the watcher. Validate runtime and checkpoint before enabling the selector; reuse cached dependencies and model across updates. No remote model code, pickle weights, API keys or prompt transmission during inference; safety checker retained. Keep the model warm between local images.
+- Hide the selectable model on Ubuntu, public deployments, unsupported Macs and incomplete installations; reject unavailable-model jobs on the server and worker. No automatic paid-provider fallback. Add platform, readiness, cache reuse, zero-credit worker, prompt and UI regression coverage.
+
 ## v0.2.75
 - Move the project aspect-ratio selector permanently into the Preview toolbar, including Image Director and empty playhead modes. Switch between 16:9, 9:16 and the other supported ratios without leaving the selected clip. Existing media and timing stay intact; Fill frame / Entire image continues to control framing, and generation/export use the saved ratio.
 - Verify the entered OpenAI project key during interactive Save; retain the prior key on HTTP 401, distinguish saved-but-unverified credentials, and reject organization Admin keys for inference. Add read-only exact OpenAI model checks to Storyboard, Image Director and failed results. Require model visibility before the first image of a new or resumed OpenAI job. No paid request is made when preflight fails.

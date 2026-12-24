@@ -20,6 +20,7 @@ import media
 import storyboard
 import xai
 import openai_images
+import dreamshaper
 from model import BASE, Store, ACTIVE, Problem, check, uid, dumps, record, mapping, media_add
 
 API = "https://api.meta.ai/v1"
@@ -184,6 +185,7 @@ class Worker:
         self.client = client
         self._last_progress = {}
         self._job_kind = None
+        self.local_images = None
 
     def event(self, ident, stage, detail="", *, periodic=False):
         """Safe, unbuffered operator progress; never print prompts, tokens or payloads."""
@@ -194,7 +196,7 @@ class Worker:
         self._last_progress[key] = now
         stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S%z")
         suffix = " · " + detail if detail else ""
-        tag = "FX" if self._job_kind == "procedural" else "EXPORT" if self._job_kind == "export" else "XAI" if self._job_kind == "xai" else "OPENAI" if self._job_kind == "openai" else "META"
+        tag = "FX" if self._job_kind == "procedural" else "EXPORT" if self._job_kind == "export" else "XAI" if self._job_kind == "xai" else "OPENAI" if self._job_kind == "openai" else "LOCAL" if self._job_kind == "local" else "META"
         print(f"{stamp}  [{tag:<6}] job {ident[:8]} · {stage}{suffix}", flush=True)
 
     def change(self, ident, **values):
@@ -220,7 +222,7 @@ class Worker:
         self._job_kind = job["kind"]
         state = json.loads(job["state"])
         if job["kind"] == "storyboard" and state.get("storyboard",{}).get("model","meta") != "meta":
-            self._job_kind = "openai" if state["storyboard"].get("model") in openai_images.MODELS else "xai"
+            self._job_kind = "local" if state["storyboard"].get("model") == dreamshaper.MODEL else "openai" if state["storyboard"].get("model") in openai_images.MODELS else "xai"
         secret = ""
         preserved = self.store.finished_export(ident) if job["kind"] == "export" else None
         try:
@@ -236,6 +238,14 @@ class Worker:
             with tempfile.TemporaryDirectory(dir=self.store.root) as folder:
                 tmp = Path(folder)
                 dest = tmp / "result.mp4"
+                if job["kind"] == "storyboard" and state["storyboard"].get("model") == dreamshaper.MODEL:
+                    check(dreamshaper.status(self.store.public)["available"], "Local DreamShaper model is unavailable.")
+                    check(job["status"] != "submitting", "Local image generation interrupted. Resume the job to retry without API charges.")
+                    if self.local_images is None:
+                        self.local_images = dreamshaper.Client()
+                    self.local_images.quality = state["storyboard"]["quality"]
+                    storyboard.image_step(self.local_images, self, job, state, assets, tmp)
+                    return True
                 if job["kind"] == "storyboard" and state["storyboard"].get("model") in openai_images.MODELS:
                     check(job["status"] != "submitting", "OpenAI request interrupted. Check provider activity before retrying.")
                     with self.store.db() as db:
@@ -479,9 +489,13 @@ def main():
 
     threading.Thread(target=heartbeat, daemon=True).start()
     worker = Worker(store)
-    while True:
-        if not worker.step():
-            time.sleep(1)
+    try:
+        while True:
+            if not worker.step():
+                time.sleep(1)
+    finally:
+        if worker.local_images is not None:
+            worker.local_images.close()
 
 
 if __name__ == "__main__":

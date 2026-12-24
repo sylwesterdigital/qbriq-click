@@ -13,6 +13,7 @@ import storyboard
 import worker
 import xai
 import openai_images
+import dreamshaper
 
 
 class ImageGenerationTests(unittest.TestCase):
@@ -125,6 +126,37 @@ class ImageGenerationTests(unittest.TestCase):
         state["shots"][0]["duration"] = 2
         with self.assertRaisesRegex(model.Problem, "picture track changed"):
             self.enqueue(state, assets, clipImage=target, imagePrompt=prompt, imageRefs=[original["id"]], model=xai.IMAGE)
+
+    def test_local_dreamshaper_keyless_worker_and_provenance(self):
+        state, assets = self.project()
+        target = dict(index=0,id=state["shots"][0]["id"],timeline=state["shots"])
+        with self.store.db(True) as db:
+            db.execute("UPDATE users SET token=NULL WHERE id=?", (self.owner,))
+            db.execute("DELETE FROM provider_keys WHERE owner=?", (self.owner,))
+        prompt = "A cinematic forest at night"
+        jid=self.enqueue(state,assets,clipImage=target,imagePrompt=prompt,model=dreamshaper.MODEL,quality="preview")
+        calls=[]
+        class Fake:
+            def generate_image(self, text, size, owner, refs, path):
+                calls.append((text,size,refs,self.quality))
+                path.write_bytes((model.BASE/"demo/0.jpg").read_bytes())
+        with patch("dreamshaper.status",return_value={"available":True}),patch("dreamshaper.Client",Fake):
+            self.assertTrue(worker.Worker(self.store).step())
+        result,assets=self.result(jid)
+        info=assets[result["storyboardResult"]["images"][0]]
+        self.assertEqual(info["provider"],"local")
+        self.assertEqual(info["imageGeneration"]["prompt"],prompt)
+        self.assertEqual(info["imageGeneration"]["model"],dreamshaper.MODEL)
+        self.assertEqual(calls[0][2:],([],"preview"))
+        state, assets=self.project()
+        jid=self.enqueue(state,assets,clipImage=target,imagePrompt=prompt,model=dreamshaper.MODEL,quality="hd")
+        with patch("dreamshaper.status",return_value={"available":False}),patch("dreamshaper.Client") as client:
+            self.assertTrue(worker.Worker(self.store).step())
+            client.assert_not_called()
+        with self.store.db() as db:
+            row=db.execute("SELECT status,price,message FROM jobs WHERE id=?",(jid,)).fetchone()
+            self.assertEqual((row["status"],row["price"]),("failed",0))
+            self.assertIn("unavailable",row["message"])
 
     def test_openai_prompt_metadata(self):
         state, assets = self.project()

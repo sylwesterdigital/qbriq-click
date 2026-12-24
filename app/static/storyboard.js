@@ -4,14 +4,31 @@ const storyModels = {
   'gpt-image-2.5-flare':'GPT Image 2.5 Flare · OpenAI',
   'gpt-image-2.5-sunburst':'GPT Image 2.5 Sunburst · OpenAI',
   meta:'Muse Image 2 · Meta',
+  'local-dreamshaper-7-lcm':'DreamShaper 7 LCM · Local',
   'grok-imagine-image-2.0':'Grok Imagine Image 2.0 · xAI',
   'grok-imagine-image':'Grok Imagine Image · xAI',
   'grok-imagine-video-1.5-lite':'Grok Imagine Video 1.5 Lite · xAI',
   'grok-imagine-video-1.5':'Grok Imagine Video 1.5 · xAI',
 };
+const storyLocal=model=>model==='local-dreamshaper-7-lcm';
+const localImageStatus=()=>typeof me==='undefined'?null:me?.localImage;
+const storyLocalAvailable=()=>localImageStatus()?.available===true;
+const storyModelAvailable=model=>!storyLocal(model)||storyLocalAvailable();
+const localSetupNote=()=>localImageStatus()?.supported&&!storyLocalAvailable()?localImageStatus().message:'';
+const localSizes={
+  '16:9':['768×432','1024×576'], '9:16':['432×768','576×1024'], '4:3':['640×480','768×576'],
+  '3:4':['480×640','576×768'], '1:1':['512×512','768×768'], '21:9':['896×384','1120×480'],
+};
+function storyOptions(selected, choices=Object.entries(storyModels)) {
+  const available=choices.filter(([value])=>storyModelAvailable(value));
+  const missing=!available.some(([value])=>value===selected);
+  return (missing?'<option value="" disabled selected>Choose available model</option>':'')+
+    available.map(([value,label])=>`<option value="${value}" ${selected===value?'selected':''}>${esc(label)}</option>`).join('');
+}
 const storyOpenai=model=>model?.startsWith('gpt-image-');
 const storyVideo=model=>model?.startsWith('grok-imagine-video-');
 function storyPrice(d,plan) {
+  if(storyLocal(d.model))return 0;
   if(storyOpenai(d.model))return null;
   if(d.model==='grok-imagine-image')return plan.length*2;
   if(d.model==='grok-imagine-image-2.0')return plan.length*(d.quality==='preview'?4:8);
@@ -126,11 +143,14 @@ function storyboardDraft() {
 }
 async function storyboardQueue(kind, button, extra={}) {
   if (button.disabled || activeJob()) return tell('Wait for the current job to finish.');
-  const useOpenai=kind==='storyboard'&&storyOpenai(extra.model||S.storyboard?.model);
-  const useXai=kind==='storyboard'&&!useOpenai&&(extra.model||S.storyboard?.model||'meta')!=='meta';
+  const chosenModel=extra.model??S.storyboard?.model??'meta';
+  if(kind==='storyboard'&&(!chosenModel||!storyModelAvailable(chosenModel)))return tell('Choose an available image model.');
+  const useLocal=kind==='storyboard'&&storyLocal(chosenModel);
+  const useOpenai=kind==='storyboard'&&storyOpenai(chosenModel);
+  const useXai=kind==='storyboard'&&!useLocal&&!useOpenai&&(extra.model||S.storyboard?.model||'meta')!=='meta';
   // Generation and resume buttons display the price or variable API billing before the user clicks.
   if(useOpenai){if(!me.hasOpenaiKey)return tell('Add your OpenAI API key in Workspace settings first.');extra.confirmOpenai=true;}
-  if (!useOpenai && (useXai ? !me.hasXaiKey : !me.hasKey)) return tell('Add your '+(useXai?'xAI':'Meta')+' API key in Workspace settings first.');
+  if (!useLocal && !useOpenai && (useXai ? !me.hasXaiKey : !me.hasKey)) return tell('Add your '+(useXai?'xAI':'Meta')+' API key in Workspace settings first.');
   const pid = project.id;
   button.disabled = true;
   const old = button.innerHTML;
@@ -159,6 +179,8 @@ async function storyboardPanel(jobId=null, captionsOnly=false) {
   const pid = project.id;
   await flush();
   if (project.id !== pid) return;
+  if(localImageStatus()?.supported&&!storyLocalAvailable()){try{me=await api('/api/me');}catch(e){/* Existing availability remains valid. */}}
+  if(project.id!==pid)return;
   let draft=storyboardDraft(), result=null;
   if (jobId) {
     result=await api(endpoint('/jobs/'+jobId+'/storyboard'));
@@ -204,7 +226,8 @@ async function storyboardPanel(jobId=null, captionsOnly=false) {
     </div>
     <div class="storySection" ${captionsOnly?'hidden':''}>
       <h3>3 · Generate storyboard sequence</h3><button id="findArtwork" class="outline">Find existing licensed artwork</button>
-      <label>Generation model<select id="storyModel">${Object.entries(storyModels).map(([value,label])=>`<option value="${value}" ${(draft.model||'meta')===value?'selected':''}>${label}</option>`).join('')}</select></label>
+      <label>Generation model<select id="storyModel">${storyOptions(draft.model||'meta')}</select></label>
+      ${localSetupNote()?'<small role="status">'+esc(localSetupNote())+' · Reopen Storyboard to refresh.</small>':''}
       <div class="row" id="storyModelCheckRow" hidden><button id="storyModelCheck" class="outline">Check model access</button><span class="small">Read-only · no charge</span></div>
       <div id="storyModelCheckResult" class="providerResult" hidden role="status" aria-live="polite"></div>
       <label>Visual direction<textarea id="storyStyle" rows="3" maxlength="2500" placeholder="Describe the shared visual style">${esc(draft.style)}</textarea></label>
@@ -227,7 +250,7 @@ async function storyboardPanel(jobId=null, captionsOnly=false) {
       text:el.querySelector('textarea').value.trim(),estimated:el.dataset.estimated==='true'};
   });
   function readDraft() {
-    const model=$('#storyModel').value;
+    const model=$('#storyModel').value||draft.model||'meta';
     return {...draft, model, captions:readRows(), group:$('#storyGroup').valueAsNumber,
       quality:$('#storyQuality').value, style:$('#storyStyle').value.trim(), lyrics:$('#storyLyrics').value,
       refs:(model==='meta'||model==='grok-imagine-image-2.0')&&$('#storyRefs').checked, continuity:(model==='meta'||model==='grok-imagine-image-2.0')&&$('#storyContinuity').checked};
@@ -249,15 +272,15 @@ async function storyboardPanel(jobId=null, captionsOnly=false) {
     const scopeOptions='<option value="all">All caption groups</option>'+d.captions.map((c,i)=>`<option value="${i}">${i+1} · ${esc(c.text.slice(0,100))}</option>`).join('');
     if(scope.dataset.options!==scopeOptions){scope.innerHTML=scopeOptions;scope.dataset.options=scopeOptions;scope.value=[...scope.options].some(o=>o.value===prior)?prior:'all';}
     const single=scope.value!=='all';
-    const video=storyVideo(d.model), x=d.model!=='meta';
+    const video=storyVideo(d.model), local=storyLocal(d.model), unavailable=!$('#storyModel').value, x=d.model!=='meta'&&!local;
     $('#storyGroupLabel').textContent=video?'Captions per scene':'Captions per image';
     $('#storyQualityLabel').textContent=video?'Video resolution':'Image resolution';
     const options=$('#storyQuality').options;
-    $('#storyModelCheckRow').hidden=!x;
-    options[0].textContent=storyOpenai(d.model)?'Low quality · draft':video?'480p · preview':d.model==='grok-imagine-image'?'1K':x?'1K · low':('Preview · '+storyboardSizes[S.ratio][0]);
-    options[1].textContent=storyOpenai(d.model)?'Medium quality':video?'720p · HD':d.model==='grok-imagine-image'?'2K':x?'2K · medium':('HD · '+storyboardSizes[S.ratio][1]);
-    $('#storyRefs').disabled=$('#storyContinuity').disabled=x&&d.model!=='grok-imagine-image-2.0';
-    $('#storyProviderNote').textContent=storyOpenai(d.model)?'OpenAI · model access checked before generation. Variable token billing; check API credits. Text-only generation at project aspect ratio. No fixed price estimate available.':x
+    $('#storyModelCheckRow').hidden=!x||!$('#storyModel').value;
+    options[0].textContent=unavailable?'Preview':local?'4 steps · '+localSizes[S.ratio][0]:storyOpenai(d.model)?'Low quality · draft':video?'480p · preview':d.model==='grok-imagine-image'?'1K':x?'1K · low':('Preview · '+storyboardSizes[S.ratio][0]);
+    options[1].textContent=unavailable?'HD':local?'8 steps · '+localSizes[S.ratio][1]:storyOpenai(d.model)?'Medium quality':video?'720p · HD':d.model==='grok-imagine-image'?'2K':x?'2K · medium':('HD · '+storyboardSizes[S.ratio][1]);
+    $('#storyRefs').disabled=$('#storyContinuity').disabled=local||(x&&d.model!=='grok-imagine-image-2.0');
+    $('#storyProviderNote').textContent=unavailable?'Choose an available model before generating.':local?'Local DreamShaper · text-to-image on this Mac. No API charges; no image references.':storyOpenai(d.model)?'OpenAI · model access checked before generation. Variable token billing; check API credits. Text-only generation at project aspect ratio. No fixed price estimate available.':x
       ? 'xAI · model access is checked before generation. Text-driven generation from caption groups. Imagine 2.0 supports up to five reference images including continuity. Video scenes over 15 seconds are split into shorter clips. Costs are estimates; check your xAI credits before generating.'
       : 'Muse Image 2 · $0.01 per image. Review the results and replace the picture track in one undoable edit. The soundtrack stays unchanged.';
     $('#storySourceWarning').hidden=storyboardSourceMatches(d.source);
@@ -267,6 +290,7 @@ async function storyboardPanel(jobId=null, captionsOnly=false) {
     $('#captionEmptyNote').hidden=!!d.captions.length;
     try {
       validate(d);
+      if(!$('#storyModel').value||!storyModelAvailable(d.model))throw Error('Choose an available model.');
       if (!storyboardSourceMatches(d.source)) throw Error('Review timing for the changed soundtrack.');
       if (d.refs&&refs>((d.model==='grok-imagine-image-2.0'?5:10)-(d.continuity?1:0))) throw Error('Too many references for this model.');
       if(single&&video)throw Error("Choose an image model for a single caption.");
@@ -406,15 +430,15 @@ function storyboardResults(job) {
   const remaining=storyPrice(job.draft||{model:'meta',quality:'hd'},plan.slice(images.length));
   show('Storyboard results',`<div class="stack">
     <div class="row"><h3>${images.length} of ${plan.length} ${noun}</h3><div class="spacer"></div><span class="${job.status==='failed'?'danger':'small'}">${esc(job.message||job.status)}</span></div>
-    ${job.status==='failed'&&model!=='meta'?`<div class="row"><button id="resultModelCheck" class="outline">Check model access</button><span class="small">Read-only · no charge</span></div><div id="resultModelCheckResult" class="providerResult" hidden role="status" aria-live="polite"></div>`:''}
+    ${job.status==='failed'&&model!=='meta'&&!storyLocal(model)?`<div class="row"><button id="resultModelCheck" class="outline">Check model access</button><span class="small">Read-only · no charge</span></div><div id="resultModelCheckResult" class="providerResult" hidden role="status" aria-live="polite"></div>`:''}
     ${!valid?'<div class="note">'+(direct?'The picture track changed. The generated image remains in Media.':'The soundtrack changed. These results remain in Media, but their original timing must match the soundtrack before applying.')+'</div>':''}
     <div class="storyResultGrid">${plan.map((p,i)=>`<article>${images[i]? `<button data-item="${images[i]}" title="Preview scene ${i+1}"><img loading="lazy" src="${file(images[i],true)}" alt=""></button>`:'<div class="storyPlaceholder">'+icon('Image')+'</div>'}
       <div class="small">${timecode(p.start)} – ${timecode(p.start+p.duration)}</div><p>${esc(p.text)}</p></article>`).join('')}</div>
-    <p>${complete ? playheadTarget?'Place the new image at the saved playhead range. Footage outside this range and the soundtrack stay unchanged.':target?'Replace only the selected image clip.':single?'Replace only this caption time range. Other footage and soundtrack remain unchanged.':'Replace the '+S.shots.length+' current picture clips with this timed sequence. Your soundtrack and media stay unchanged. Undo restores the previous cut.' : 'Completed results are saved in Media. Check the provider for interrupted requests before resuming. A known xAI request ID will be reused without resubmitting that scene.'}</p>
+    <p>${complete ? playheadTarget?'Place the new image at the saved playhead range. Footage outside this range and the soundtrack stay unchanged.':target?'Replace only the selected image clip.':single?'Replace only this caption time range. Other footage and soundtrack remain unchanged.':'Replace the '+S.shots.length+' current picture clips with this timed sequence. Your soundtrack and media stay unchanged. Undo restores the previous cut.' : storyLocal(model)?'Completed results are saved in Media. Resume the remaining local images without API charges.':'Completed results are saved in Media. Check the provider for interrupted requests before resuming. A known xAI request ID will be reused without resubmitting that scene.'}</p>
     <div class="actions"><button class="outline" data-act="storyboard">${job.status==='failed'&&model!=='meta'?'Change model / storyboard':'Back to captions'}</button><div class="spacer"></div>
-    ${single&&complete?`<button id="regenerateCaption" class="outline" ${running?'disabled':''}>Regenerate caption · ${money(storyPrice(job.draft,plan))}</button>`:''}
+    ${single&&complete&&storyModelAvailable(model)?`<button id="regenerateCaption" class="outline" ${running?'disabled':''}>Regenerate caption · ${money(storyPrice(job.draft,plan))}</button>`:''}
     ${complete?`<button id="applyStoryboard" class="primary" ${valid?'':'disabled'}>${icon('Film')}${playheadTarget?'Place at '+timecode(plan[0].start):target?'Replace selected section':`Place ${images.length} ${noun} on timeline`}</button>`:
-      job.status==='failed'&&valid?`<button id="resumeStoryboard" class="primary" ${running?'disabled':''}>Resume ${plan.length-images.length} ${noun} · ${money(remaining)}</button>`:''}</div>
+      job.status==='failed'&&valid&&storyModelAvailable(model)?`<button id="resumeStoryboard" class="primary" ${running?'disabled':''}>Resume ${plan.length-images.length} ${noun} · ${money(remaining)}</button>`:''}</div>
     </div>`,true);
   body.dataset.storyboard='results';cleanup=()=>delete body.dataset.storyboard;
   const apply=$('#applyStoryboard');
@@ -679,7 +703,7 @@ function updateImageDirectorJob(){
   const button=$('#clipImageGenerate'), note=$('#imageJobStatus');
   if(!button||!note)return;
   const job=activeJob();
-  button.disabled=!!job;
+  button.disabled=!!job||$('#clipImageModel')?.value==='';
   note.hidden=!job;
   note.textContent=job?[jobModelLabel(job),job.message||'Waiting for worker'].filter(Boolean).join(' · '):'';
 }
@@ -728,12 +752,13 @@ function imageDirector(){
   const prompt=generation?.prompt??lyric;
   const initialModel=atHead?(S.storyboard?.model||asset?.imageGeneration?.model||asset?.model||'meta'):(generation?.model||asset?.model||S.storyboard?.model||'meta');
   const choices=[['meta','Meta Muse Image 2'],['grok-imagine-image-2.0','Grok Imagine 2.0'],['grok-imagine-image','Grok Imagine'],['gpt-image-2.5-flare','OpenAI Flare'],['gpt-image-2.5-sunburst','OpenAI Sunburst']];
-  const preferred=choices.some(([m])=>m===initialModel)?initialModel:'meta';
+  if(storyLocalAvailable())choices.push(['local-dreamshaper-7-lcm','DreamShaper 7 LCM · Local']);
+  const preferred=storyLocal(initialModel)||choices.some(([m])=>m===initialModel)?initialModel:'meta';
   panel.innerHTML=`<div class="imageDirectorForm">
     ${atHead?`<div class="headImageTiming"><div><small>Playhead</small><strong id="headImageStart">${timecode(start)}</strong></div><label>Duration (s)<input id="headImageDuration" type="number" min=".1" max="${Math.max(0,1200-start)}" step=".001" value="${length}"></label><button class="icon outline" id="closeHeadImage" title="Switch to video director" aria-label="Switch to video director">${icon('Film')}</button></div><small id="headImageRange">${esc(clipLabel)}</small>`:`<div class="imageDirectorSelection"><img src="${file(clip.id,true)}" alt=""><div><strong title="${esc(asset.name)}">${esc(asset.name)}</strong><small id="clipImageTime">${esc(clipLabel)}</small></div><button class="icon outline" id="newHeadImage" title="New image at playhead" aria-label="New image at playhead">${icon('ImagePlus')}</button></div>`}
     <label>Prompt<textarea id="clipImagePrompt" rows="5" maxlength="10000" placeholder="${atHead?'Describe a new image':'Describe the replacement image'}">${esc(prompt)}</textarea></label>
     ${generation?'<small class="imagePromptHint">Original generation prompt · edit to create a variation.</small>':lyric?'<small class="imagePromptHint">Prompt suggested from the timed captions.</small>':''}
-    <div class="imageDirectorSettings"><label>Model<select id="clipImageModel">${choices.map(([m,n])=>`<option value="${m}" ${m===preferred?'selected':''}>${esc(n)}</option>`).join('')}</select></label>
+    <div class="imageDirectorSettings"><label>Model<select id="clipImageModel">${storyOptions(preferred,choices)}</select></label>
     <label>Quality<select id="clipImageQuality"><option value="preview" ${(generation?.quality||(atHead?S.storyboard?.quality:null))==='preview'?'selected':''}>Low / preview</option><option value="hd" ${(generation?.quality||(atHead?S.storyboard?.quality:null))!=='preview'?'selected':''}>Medium / HD</option></select></label></div>
     <div id="clipImageRefs">
       <div class="row imageReferenceHeading"><strong>References</strong><div class="spacer"></div><small id="clipRefCount"></small></div>
@@ -742,6 +767,7 @@ function imageDirector(){
       <details id="clipRefPicker" class="imageRefPicker"><summary>${atHead?'Choose reference images':'Add other images'}</summary><input id="clipRefSearch" type="search" placeholder="Search project images" aria-label="Search reference images"><div id="clipOtherRefs" class="imageRefGrid"></div></details>
     </div>
     <small id="clipTextOnly" hidden>This model generates from text only. Select Grok Imagine 2.0 or Meta to use image references.</small>
+    ${localSetupNote()?'<small role="status">'+esc(localSetupNote())+' · Reload Studio to refresh.</small>':''}
     <small id="clipImageCost" role="status"></small>
     <div id="clipModelCheckRow" class="row" hidden><button id="clipModelCheck" class="subtle compact" type="button">Check model access</button></div>
     <div id="clipModelCheckResult" class="providerResult" hidden role="status" aria-live="polite"></div>
@@ -790,15 +816,17 @@ function imageDirector(){
     renderChosen();renderPicker();
   }
   function update(){
-    $('#clipModelCheckRow').hidden=model.value==='meta';
+    $('#clipModelCheckRow').hidden=!model.value||model.value==='meta'||storyLocal(model.value);
+    quality.options[0].textContent=storyLocal(model.value)?'4 steps · '+localSizes[S.ratio][0]:'Low / preview';
+    quality.options[1].textContent=storyLocal(model.value)?'8 steps · '+localSizes[S.ratio][1]:'Medium / HD';
     $('#clipImageRefs').hidden=!supportsRefs();
     $('#clipTextOnly').hidden=supportsRefs();
     const price=storyPrice({model:model.value,quality:quality.value},[{}]);
-    $('#clipImageCost').textContent=price===null?'OpenAI · variable API cost (image and prompt tokens)':money(price)+' estimated per generation';
+    $('#clipImageCost').textContent=storyLocal(model.value)?'Local · no API charges':!model.value?'Choose an available model':price===null?'OpenAI · variable API cost (image and prompt tokens)':money(price)+' estimated per generation';
     refreshRefs();
   }
   model.onchange=()=>{
-    const target=$('#clipModelCheckResult');target.hidden=true;target.replaceChildren();update();
+    const target=$('#clipModelCheckResult');target.hidden=true;target.replaceChildren();update();updateImageDirectorJob();
   };
   quality.onchange=update;
   $('#clipModelCheck').onclick=()=>checkStoryModel($('#clipModelCheck'),$('#clipModelCheckResult'),model.value);
@@ -813,6 +841,7 @@ function imageDirector(){
   $('#clipImageJobs').onclick=()=>jobPanel();
   button.onclick=()=>{
     if(activeJob())return tell('Wait for the current job.');
+    if(!model.value||!storyModelAvailable(model.value))return tell('Choose an available model.');
     stop();
     if(button!==$('#clipImageGenerate'))return;
     const prompt=$('#clipImagePrompt').value.trim();
