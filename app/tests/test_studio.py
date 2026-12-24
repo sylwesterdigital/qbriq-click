@@ -105,6 +105,31 @@ class StudioTests(unittest.TestCase):
         self.assertIn("https://commons.wikimedia.org",csp)
         self.assertIn("/static/artwork-browser.js",self.c.get("/").get_data(as_text=True))
 
+    def test_artwork_preview_is_authenticated_and_scoped(self):
+        item=dict(title="Art",creator="Artist",license="CC0",source="https://www.artic.edu/artworks/1",
+                  image="https://www.artic.edu/a.jpg",repository="Art Institute of Chicago")
+        with patch("artwork.search",return_value=([item.copy()],[])):
+            token=self.c.post(self.url+"/artwork/search",json={"query":"art"}).json["items"][0]["token"]
+        preview=self.url+"/artwork/preview"
+        jpeg=b"\xff\xd8\xffpreview"
+        with patch("artwork.thumbnail",return_value=(jpeg,"image/jpeg")) as fetch:
+            r=self.c.post(preview,json={"token":token})
+            self.assertEqual(r.status_code,200)
+            self.assertEqual(r.mimetype,"image/jpeg")
+            self.assertEqual(r.data,jpeg)
+            self.assertEqual(r.headers["Cache-Control"],"private, no-store")
+            self.assertEqual(self.c.post(preview,json={"token":"invalid"}).status_code,400)
+            fetch.assert_called_once()
+        # Browser-issued tickets cannot be used as Studio server proxy requests.
+        from itsdangerous import URLSafeTimedSerializer
+        signer=URLSafeTimedSerializer(self.store.cookie,salt="artwork-v1")
+        owner,pid,record=signer.loads(token)
+        browser=signer.dumps([owner,pid,dict(record,transport="browser")])
+        with patch("artwork.thumbnail",side_effect=AssertionError("server fetch")):
+            self.assertEqual(self.c.post(preview,json={"token":browser}).status_code,400)
+            foreign=signer.dumps([owner,"other-project",record])
+            self.assertEqual(self.c.post(preview,json={"token":foreign}).status_code,403)
+
     def test_artwork_reuses_existing_asset(self):
         item = dict(title="Art", creator="Artist", license="CC0", source="https://www.artic.edu/artworks/1", image="https://www.artic.edu/a.jpg", repository="Art Institute of Chicago")
         with patch("artwork.search", return_value=([item.copy()], [])):

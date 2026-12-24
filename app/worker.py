@@ -220,7 +220,7 @@ class Worker:
         self._job_kind = job["kind"]
         state = json.loads(job["state"])
         if job["kind"] == "storyboard" and state.get("storyboard",{}).get("model","meta") != "meta":
-            self._job_kind = "xai"
+            self._job_kind = "openai" if state["storyboard"].get("model") in openai_images.MODELS else "xai"
         secret = ""
         preserved = self.store.finished_export(ident) if job["kind"] == "export" else None
         try:
@@ -244,7 +244,14 @@ class Worker:
                     secret = self.store.vault.decrypt(credential).decode()
                     self._job_kind = "openai"
                     draft = state["storyboard"]
-                    storyboard.image_step(openai_images.Client(secret,draft["model"],draft["quality"],state["ratio"]), self, job, state, assets, tmp)
+                    client = openai_images.Client(secret,draft["model"],draft["quality"],state["ratio"])
+                    if not state["storyboardTask"].get("openaiReady"):
+                        self.change(ident,status="preparing",message="Checking OpenAI model access · no image submitted")
+                        self.event(ident,"Checking OpenAI model access",draft["model"])
+                        client.verify_access()
+                        state["storyboardTask"]["openaiReady"] = True
+                        self.event(ident,"OpenAI model verified",draft["model"])
+                    storyboard.image_step(client, self, job, state, assets, tmp)
                     return True
                 if job["kind"] == "storyboard" and state["storyboard"].get("model","meta") != "meta":
                     with self.store.db() as db:

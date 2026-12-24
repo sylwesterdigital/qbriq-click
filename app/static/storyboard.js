@@ -100,18 +100,19 @@ function storyboardSrt(rows) {
   setTimeout(()=>URL.revokeObjectURL(url),2000);
 }
 async function checkStoryModel(button, target, model) {
-  if(!me.hasXaiKey)return tell('Add your xAI API key in Workspace settings first.');
+  const openai=storyOpenai(model);
+  if(openai?!me.hasOpenaiKey:!me.hasXaiKey)return tell('Add your '+(openai?'OpenAI':'xAI')+' API key in Workspace settings first.');
   const start=performance.now(), old=button.innerHTML;
   button.disabled=true;
   button.textContent='Checking…';
   target.hidden=false;
   target.textContent='Checking model access (no generation)…';
   try {
-    const r=await api('/api/keys/xai/generation-test','POST',{model});
-    if(target.isConnected && (!$('#storyModel') || $('#storyModel').value===model))
+    const r=await api('/api/keys/'+(openai?'openai':'xai')+'/generation-test','POST',{model});
+    if(target.isConnected && (!$('#storyModel') || $('#storyModel').value===model) && (!$('#clipImageModel') || target.id!=='clipModelCheckResult' || $('#clipImageModel').value===model))
       providerResult(target,r,(performance.now()-start)/1000);
   } catch(e) {
-    if(target.isConnected && (!$('#storyModel') || $('#storyModel').value===model))
+    if(target.isConnected && (!$('#storyModel') || $('#storyModel').value===model) && (!$('#clipImageModel') || target.id!=='clipModelCheckResult' || $('#clipImageModel').value===model))
       target.innerHTML='<strong class="danger">'+esc(e.message||'Model check failed.')+'</strong>';
   } finally {
     button.innerHTML=old;
@@ -252,11 +253,11 @@ async function storyboardPanel(jobId=null, captionsOnly=false) {
     $('#storyGroupLabel').textContent=video?'Captions per scene':'Captions per image';
     $('#storyQualityLabel').textContent=video?'Video resolution':'Image resolution';
     const options=$('#storyQuality').options;
-    $('#storyModelCheckRow').hidden=!x||storyOpenai(d.model);
+    $('#storyModelCheckRow').hidden=!x;
     options[0].textContent=storyOpenai(d.model)?'Low quality · draft':video?'480p · preview':d.model==='grok-imagine-image'?'1K':x?'1K · low':('Preview · '+storyboardSizes[S.ratio][0]);
     options[1].textContent=storyOpenai(d.model)?'Medium quality':video?'720p · HD':d.model==='grok-imagine-image'?'2K':x?'2K · medium':('HD · '+storyboardSizes[S.ratio][1]);
     $('#storyRefs').disabled=$('#storyContinuity').disabled=x&&d.model!=='grok-imagine-image-2.0';
-    $('#storyProviderNote').textContent=storyOpenai(d.model)?'OpenAI · variable token billing; check API credits. Text-only generation at project aspect ratio. No fixed price estimate available.':x
+    $('#storyProviderNote').textContent=storyOpenai(d.model)?'OpenAI · model access checked before generation. Variable token billing; check API credits. Text-only generation at project aspect ratio. No fixed price estimate available.':x
       ? 'xAI · model access is checked before generation. Text-driven generation from caption groups. Imagine 2.0 supports up to five reference images including continuity. Video scenes over 15 seconds are split into shorter clips. Costs are estimates; check your xAI credits before generating.'
       : 'Muse Image 2 · $0.01 per image. Review the results and replace the picture track in one undoable edit. The soundtrack stays unchanged.';
     $('#storySourceWarning').hidden=storyboardSourceMatches(d.source);
@@ -405,7 +406,7 @@ function storyboardResults(job) {
   const remaining=storyPrice(job.draft||{model:'meta',quality:'hd'},plan.slice(images.length));
   show('Storyboard results',`<div class="stack">
     <div class="row"><h3>${images.length} of ${plan.length} ${noun}</h3><div class="spacer"></div><span class="${job.status==='failed'?'danger':'small'}">${esc(job.message||job.status)}</span></div>
-    ${job.status==='failed'&&model!=='meta'&&!storyOpenai(model)?`<div class="row"><button id="resultModelCheck" class="outline">Check model access</button><span class="small">No generation submitted</span></div><div id="resultModelCheckResult" class="providerResult" hidden role="status" aria-live="polite"></div>`:''}
+    ${job.status==='failed'&&model!=='meta'?`<div class="row"><button id="resultModelCheck" class="outline">Check model access</button><span class="small">Read-only · no charge</span></div><div id="resultModelCheckResult" class="providerResult" hidden role="status" aria-live="polite"></div>`:''}
     ${!valid?'<div class="note">'+(direct?'The picture track changed. The generated image remains in Media.':'The soundtrack changed. These results remain in Media, but their original timing must match the soundtrack before applying.')+'</div>':''}
     <div class="storyResultGrid">${plan.map((p,i)=>`<article>${images[i]? `<button data-item="${images[i]}" title="Preview scene ${i+1}"><img loading="lazy" src="${file(images[i],true)}" alt=""></button>`:'<div class="storyPlaceholder">'+icon('Image')+'</div>'}
       <div class="small">${timecode(p.start)} – ${timecode(p.start+p.duration)}</div><p>${esc(p.text)}</p></article>`).join('')}</div>
@@ -523,6 +524,8 @@ function artworkPanel(d) {
   connection.onchange();
   const identity=item=>[item.image,item.source,item.original_url,item.download_url,item.record_id&&item.repository+':'+item.record_id].filter(Boolean);
   const trace=message=>{diagnostics.hidden=false;const line=document.createElement('div');line.textContent=message;log.append(line);while(log.children.length>200)log.firstElementChild.remove();};
+  const previews=artworkPreviewGrid(pid,results,(item,message)=>trace('Preview · '+item.title+' · '+message));
+  cleanup=()=>previews.dispose();
   const resetTrace=()=>{log.replaceChildren();alternatives.replaceChildren();diagnostics.hidden=true;};
   const searchRequest=async(key,i=-1,test=false)=>{
     const plan=await api('/api/projects/'+pid+'/artwork/search','POST',{query:key,llm:false,source:source.value,transport:connection.value,
@@ -559,7 +562,7 @@ function artworkPanel(d) {
       for(const st of states)trace(st.error||st.id+': responded');
       if(r.proxyConfigured)trace('An outbound proxy is configured on the Studio host. Its response may differ from your browser.');
       const ready=states.filter(st=>!st.error).length;
-      status.textContent=ready+' / '+states.length+' repositories responded · '+(r.candidateCount||0)+' licensed candidates for “forest”. '+(ready===0?'Selected connection cannot access the repositories; not a caption problem.':'Check details for individual source failures.');
+      status.textContent=ready+' / '+states.length+' repositories responded · '+(r.candidateCount||0)+' licensed candidates for “forest”. '+(ready===0?'Selected connection cannot access the repositories; not a caption problem.':'Check details for individual source failures.')+' Existing search results are unchanged.';
       diagnostics.open=true;
     }catch(e){status.textContent=e.message;trace(e.message);diagnostics.open=true;}
     finally{probe.disabled=false;search.disabled=false;auto.disabled=!groups.length;source.disabled=false;connection.disabled=false;}
@@ -615,7 +618,7 @@ function artworkPanel(d) {
     }
   };
   search.onclick=async()=>{
-    search.disabled=true;auto.disabled=true;probe.disabled=true;connection.disabled=true;source.disabled=true;scene.disabled=true;resetTrace();results.replaceChildren();status.textContent='Searching selected repositories…';
+    search.disabled=true;auto.disabled=true;probe.disabled=true;connection.disabled=true;source.disabled=true;scene.disabled=true;resetTrace();previews.clear();results.replaceChildren();status.textContent='Searching selected repositories…';
     try{
       const sceneIndex=+scene.value;
       const r=await searchRequest(query.value,sceneIndex);
@@ -626,7 +629,9 @@ function artworkPanel(d) {
       if((r.errors||[]).length)diagnostics.open=true;
       for(const item of r.items){
         const card=document.createElement('article'), img=document.createElement('img'), text=document.createElement('p'), link=document.createElement('a'), button=document.createElement('button');
-        img.src=item.image;img.loading='lazy';img.referrerPolicy='no-referrer';img.alt=item.title;
+        img.loading='lazy';img.referrerPolicy='no-referrer';img.alt=item.title;
+        const previewLabel=document.createElement('div');previewLabel.className='artPreviewMessage';previewLabel.textContent='Loading preview…';
+        const previewBox=document.createElement('div');previewBox.className='artPreviewBox';previewBox.append(img,previewLabel);
         text.textContent=[item.title,item.creator,item.license,item.repository,item.collection].filter(Boolean).join(' · ');
         link.href=item.source;link.target='_blank';link.rel='noopener noreferrer';link.textContent='Source / licence';
         button.textContent=sceneIndex>=0?'Use for scene '+(sceneIndex+1):'Import to media';button.className='outline';
@@ -635,7 +640,7 @@ function artworkPanel(d) {
           try{
             const asset=await importCandidate(item);
             if(project.id!==pid)return;
-            rememberAsset(asset);img.src=file(asset.id,true);
+            rememberAsset(asset);previews.local(img,previewLabel,file(asset.id,true));
             button.textContent=asset.attribution?.importedFrom?.previewFallback?'Imported · preview sized':'Imported';
             if(sceneIndex>=0){
               chosen.set(sceneIndex,asset.id);selectedImages.set(sceneIndex,item.image);updateApply();
@@ -647,7 +652,8 @@ function artworkPanel(d) {
           }catch(e){button.disabled=false;button.textContent='Retry import';status.textContent=e.message;trace(e.message);}
           finally{auto.disabled=!groups.length;search.disabled=false;probe.disabled=false;updateApply();}
         };
-        card.append(img,text,link,button);results.append(card);
+        card.append(previewBox,text,link,button);results.append(card);
+        previews.add(img,previewLabel,item);
       }
     }catch(e){status.textContent=e.message;trace(e.message);diagnostics.open=true;}finally{search.disabled=false;auto.disabled=!groups.length;probe.disabled=false;connection.disabled=false;source.disabled=false;scene.disabled=false;}
   };
@@ -737,6 +743,8 @@ function imageDirector(){
     </div>
     <small id="clipTextOnly" hidden>This model generates from text only. Select Grok Imagine 2.0 or Meta to use image references.</small>
     <small id="clipImageCost" role="status"></small>
+    <div id="clipModelCheckRow" class="row" hidden><button id="clipModelCheck" class="subtle compact" type="button">Check model access</button></div>
+    <div id="clipModelCheckResult" class="providerResult" hidden role="status" aria-live="polite"></div>
     <div class="imageDirectorActions"><button class="primary" id="clipImageGenerate">${atHead?'Generate image':'Generate variation'}</button><button class="icon outline" id="clipImageJobs" title="Results and jobs" aria-label="Results and jobs">${icon('Clock')}</button></div>
     <small id="imageJobStatus" role="status" aria-live="polite" hidden></small>
     <small>${atHead?'Places automatically at this range. Undo restores the previous cut.':'Replaces only this section. Undo restores the original.'}</small>
@@ -782,13 +790,18 @@ function imageDirector(){
     renderChosen();renderPicker();
   }
   function update(){
+    $('#clipModelCheckRow').hidden=model.value==='meta';
     $('#clipImageRefs').hidden=!supportsRefs();
     $('#clipTextOnly').hidden=supportsRefs();
     const price=storyPrice({model:model.value,quality:quality.value},[{}]);
     $('#clipImageCost').textContent=price===null?'OpenAI · variable API cost (image and prompt tokens)':money(price)+' estimated per generation';
     refreshRefs();
   }
-  model.onchange=quality.onchange=update;
+  model.onchange=()=>{
+    const target=$('#clipModelCheckResult');target.hidden=true;target.replaceChildren();update();
+  };
+  quality.onchange=update;
+  $('#clipModelCheck').onclick=()=>checkStoryModel($('#clipModelCheck'),$('#clipModelCheckResult'),model.value);
   picker.ontoggle=renderPicker;
   $('#clipRefSearch').oninput=renderPicker;
   if(!atHead)$('#clipSelfRef').onclick=()=>{

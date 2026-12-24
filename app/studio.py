@@ -12,7 +12,7 @@ import tempfile
 import threading
 import time
 
-from flask import Flask, request, session, g, send_file, send_from_directory
+from flask import Flask, request, session, g, send_file, send_from_directory, Response
 from werkzeug.exceptions import HTTPException
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.middleware.proxy_fix import ProxyFix
@@ -72,6 +72,7 @@ def create_app(root=None, public=None):
     busy = threading.BoundedSemaphore(2)
     diagnostic_busy = threading.BoundedSemaphore(2)
     artwork_busy = threading.BoundedSemaphore(2)
+    preview_busy = threading.BoundedSemaphore(2)
     limits = defaultdict(deque)
     mutex = threading.Lock()
 
@@ -312,9 +313,24 @@ def create_app(root=None, public=None):
 
     @app.put("/api/openai-key")
     def openai_key():
-        token=data().get("token")
-        check(isinstance(token,str) and (not token or re.fullmatch(r"[!-~]{8,4096}",token)),
-              "Enter your OpenAI API key without spaces.")
+        obj=data()
+        token=obj.get("token")
+        check(isinstance(token,str),"Enter your OpenAI project API key.")
+        token=token.strip()
+        check(not token or re.fullmatch(r"[!-~]{8,4096}",token),
+              "Enter your OpenAI API key without spaces or a Bearer prefix.")
+        check(not token.startswith("sk-admin-"),"Use a project API key for image generation, not an organization Admin key.")
+        validation=None
+        if token and obj.get("validate") is True:
+            rate("key-diagnostics",12,60)
+            check(diagnostic_busy.acquire(blocking=False),"Connection tests are busy. Try again shortly.",429)
+            try:
+                validation=provider_checks.test("openai",token)
+            finally:
+                diagnostic_busy.release()
+            # Preserve the previously saved credential if OpenAI rejected authentication.
+            check(not any(c.get("http")==401 for c in validation["checks"]),
+                  validation["message"]+" Previous saved key was not replaced.",400)
         with store.db(True) as db:
             check(not db.execute(f"""SELECT 1 FROM jobs j JOIN projects p ON j.project=p.id
                    WHERE p.owner=? AND j.kind='storyboard' AND j.status IN {ACTIVE}
@@ -325,7 +341,7 @@ def create_app(root=None, public=None):
                            (g.user["id"],"openai",store.vault.encrypt(token.encode())))
             else:
                 db.execute("DELETE FROM provider_keys WHERE owner=? AND provider=?", (g.user["id"],"openai"))
-        return {"hasOpenaiKey":bool(token)}
+        return {"hasOpenaiKey":bool(token),"validation":validation}
 
     def diagnostic_key(provider, obj):
         supplied = obj.get("token", "")
@@ -364,6 +380,19 @@ def create_app(root=None, public=None):
         check(diagnostic_busy.acquire(blocking=False), "Connection tests are busy. Try again shortly.", 429)
         try:
             return dict(provider_checks.openai_usage(admin), source="entered")
+        finally:
+            diagnostic_busy.release()
+
+    @app.post("/api/keys/openai/generation-test")
+    def openai_generation_test():
+        rate("key-diagnostics",12,60)
+        obj=data()
+        model_id=obj.get("model")
+        check(model_id in storyboard.openai_images.MODELS,"Choose a supported OpenAI image model.")
+        token,source=diagnostic_key("openai",obj)
+        check(diagnostic_busy.acquire(blocking=False),"Connection tests are busy. Try again shortly.",429)
+        try:
+            return dict(provider_checks.openai_generation_access(token,model_id),source=source)
         finally:
             diagnostic_busy.release()
 
@@ -682,6 +711,25 @@ def create_app(root=None, public=None):
         for item in results:
             item["token"]=signer.dumps([g.user["id"],pid,dict(item)])
         return {"items":results}
+
+    @app.post("/api/projects/<pid>/artwork/preview")
+    def artwork_preview(pid):
+        from itsdangerous import URLSafeTimedSerializer, BadData
+        rate("artwork-preview",180,600)
+        with store.db() as db:
+            project(db,pid)
+        try:
+            owner,target,item=URLSafeTimedSerializer(store.cookie,salt="artwork-v1").loads(data().get("token",""),max_age=3600)
+        except (BadData,TypeError,ValueError):
+            raise Problem("Search result expired. Search again.")
+        check(owner==g.user["id"] and target==pid,"Artwork unavailable.",403)
+        check(item.get("transport")!="browser","Preview uses the selected search connection.",400)
+        check(preview_busy.acquire(blocking=False),"Preview service busy. Try again shortly.",429)
+        try:
+            content,mime=artwork_repository.thumbnail(item)
+            return Response(content,mimetype=mime)
+        finally:
+            preview_busy.release()
 
     @app.post("/api/projects/<pid>/artwork/import")
     def artwork_import(pid):
@@ -1073,6 +1121,7 @@ def create_app(root=None, public=None):
                     # A resume is an explicit new request. Reuse completed images, not a previously
                     # interrupted provider call, and never charge again for already saved images.
                     state = old
+                    state["storyboardTask"].pop("openaiReady",None)
                     price = storyboard.batch_price(state["storyboard"],plan[len(results):])
                     if state["storyboard"].get("model","meta") in storyboard.xai.MODELS:
                         resume_remote = prior["remote"]

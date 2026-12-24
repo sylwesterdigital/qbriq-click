@@ -325,6 +325,8 @@ def align(client, state):
 
 
 def size_for(draft, ratio):
+    if draft.get("model") in openai_images.MODELS:
+        return openai_images.SIZES[ratio]
     w, h = PREVIEW_SIZES[ratio] if draft["quality"] == "preview" else media.SIZES[ratio]
     return f"{w}x{h}"
 

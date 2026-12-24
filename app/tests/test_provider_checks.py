@@ -81,6 +81,25 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(result["state"], "ok")
         self.expect_get(0, "https://api.openai.com/v1/models", "openai-test-key")
 
+    def test_openai_interactive_save_rejects_401_without_replacing_key(self):
+        old="openai-test-key"
+        self.assertEqual(self.c.put("/api/openai-key",json={"token":old}).status_code,200)
+        self.http.return_value=Reply({"error":{"code":"invalid_api_key","message":"new-secret-key"}},401,
+                                     {"x-request-id":"req_test_auth"})
+        rejected=self.c.put("/api/openai-key",json={"token":"new-secret-key","validate":True})
+        self.assertEqual(rejected.status_code,400)
+        self.assertIn("invalid_api_key",rejected.json["error"])
+        self.assertNotIn("new-secret-key",rejected.json["error"])
+        self.http.return_value=Reply({"id":"gpt-image-2.5-flare"})
+        result=self.call("openai/generation-test",{"model":"gpt-image-2.5-flare"})
+        self.assertEqual(result["state"],"ok")
+        self.expect_get(1,"https://api.openai.com/v1/models/gpt-image-2.5-flare",old)
+        self.http.return_value=Reply({"data":[{"id":"gpt-image-2.5-flare"}]})
+        saved=self.c.put("/api/openai-key",json={"token":"new-valid-key","validate":True})
+        self.assertEqual(saved.status_code,200)
+        self.assertEqual(saved.json["validation"]["state"],"ok")
+        self.expect_get(2,"https://api.openai.com/v1/models","new-valid-key")
+
     def test_candidate_does_not_replace_saved(self):
         self.http.return_value = Reply(CATALOG)
         self.assertEqual(self.call("meta/test", {"token": "new-candidate-key"})["source"], "entered")

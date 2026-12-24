@@ -19,9 +19,12 @@ function artworkBrowserRetry(response){
   const seconds=Number(raw);
   return Number.isFinite(seconds)?Math.max(0,seconds):Math.max(0,(Date.parse(raw)-Date.now())/1000)||0;
 }
-async function artworkBrowserRead(url,limit,image=false){
+async function artworkBrowserRead(url,limit,image=false,signal=null){
   if(!artworkBrowserURL(url,image))throw Error('Unapproved repository destination.');
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),image?25000:14000);
+  const abort=()=>controller.abort();
+  if(signal?.aborted)abort();
+  signal?.addEventListener('abort',abort,{once:true});
   try{
     let response;
     try{
@@ -55,7 +58,7 @@ async function artworkBrowserRead(url,limit,image=false){
     const blob=new Blob(parts,{type:mime});
     if(image)return blob;
     try{return JSON.parse(await blob.text());}catch(_){throw Error('Invalid repository JSON.');}
-  }finally{clearTimeout(timer);}
+  }finally{clearTimeout(timer);signal?.removeEventListener('abort',abort);}
 }
 function artworkBrowserDuration(e){
   if(e.status===429)return Math.min(3600,Math.max(15,e.retryAfter||60));
@@ -126,4 +129,109 @@ async function artworkImportCandidate(pid,item,onProgress=()=>{}){
     return api(endpoint,'POST',form);
   }
   throw Error('Image could not be transferred · '+(failures.join('; ')||'no approved image URL'));
+}
+
+// Loading remote URLs directly in <img> uses no-CORS mode and may trigger
+// Cross-Origin-Resource-Policy blocks. Only attach verified CORS bytes (blob)
+// or same-origin project media. Never fall back to an opaque response.
+const artworkPreviewLimit=6*1024**2, artworkPreviewCooldown=new Map();
+async function artworkPreviewFetch(pid,item,signal){
+  if(item.transport!=='browser'){
+    const response=await fetch('/api/projects/'+pid+'/artwork/preview',{
+      method:'POST',headers:{'Content-Type':'application/json','X-Qbriq':'studio'},
+      body:JSON.stringify({token:item.token}),signal,credentials:'same-origin'
+    });
+    if(!response.ok){
+      const detail=await response.json().catch(()=>null);
+      throw Error(detail?.error||'Preview unavailable · HTTP '+response.status);
+    }
+    const type=(response.headers.get('Content-Type')||'').split(';')[0];
+    if(!artworkBrowserMimes.has(type)||Number(response.headers.get('Content-Length'))>artworkPreviewLimit)
+      throw Error('Invalid Studio preview response.');
+    const blob=await response.blob();
+    if(!blob.size||blob.size>artworkPreviewLimit)throw Error('Invalid Studio preview size.');
+    return blob;
+  }
+  const urls=[...new Set([item.preview_url,item.image].filter(u=>artworkBrowserURL(u,true)))];
+  const failures=[];
+  for(const url of urls){
+    if(signal?.aborted)throw Error('Preview cancelled.');
+    const host=new URL(url).hostname,now=Date.now();
+    const prior=[artworkPreviewCooldown.get(host),artworkBrowserImageCooldown.get(host),
+      host==='api.openverse.org'?artworkBrowserCooldown.get('openverse'):null].find(p=>p&&p.until>now);
+    if(prior){failures.push(prior.error);continue;}
+    try{return await artworkBrowserRead(url,artworkPreviewLimit,true,signal);}
+    catch(e){
+      if(signal?.aborted)throw e;
+      failures.push(e.message);
+      if([401,403,429].includes(e.status)){
+        const cooldown={error:e.message,until:Date.now()+artworkBrowserDuration(e)*1000};
+        artworkPreviewCooldown.set(host,cooldown);artworkBrowserImageCooldown.set(host,cooldown);
+      }else if(!e.status&&/CORS refused/.test(e.message)){
+        artworkPreviewCooldown.set(host,{error:e.message,until:Date.now()+15000});
+      }
+    }
+  }
+  throw Error(failures.join(' · ')||'No approved preview URL.');
+}
+function artworkPreviewGrid(pid,root,onError=()=>{}){
+  const entries=new Map(),queue=[];
+  let running=0;
+  const observer=typeof IntersectionObserver==='undefined'?null:new IntersectionObserver(events=>{
+    for(const event of events)if(event.isIntersecting){const entry=entries.get(event.target);if(entry)enqueue(entry);}
+  },{root,rootMargin:'100px'});
+  function release(entry){
+    observer?.unobserve(entry.img);
+    entry.controller.abort();
+    if(entry.url)URL.revokeObjectURL(entry.url);
+    entry.img.onerror=null;
+    entries.delete(entry.img);
+  }
+  function clear(){
+    for(const entry of entries.values())release(entry);
+    queue.length=0;
+  }
+  function fail(entry,message){
+    if(entries.get(entry.img)!==entry)return;
+    entry.img.hidden=true;
+    entry.label.hidden=false;
+    entry.label.textContent='Preview unavailable';
+    entry.label.title=message;
+    onError(entry.item,message);
+  }
+  async function pump(){
+    while(running<2&&queue.length){
+      const entry=queue.shift();
+      if(entries.get(entry.img)!==entry||!entry.img.isConnected)continue;
+      running++;
+      (async()=>{
+        try{
+          const blob=await artworkPreviewFetch(pid,entry.item,entry.controller.signal);
+          if(entries.get(entry.img)!==entry||entry.controller.signal.aborted||!entry.img.isConnected)return;
+          entry.url=URL.createObjectURL(blob);
+          entry.img.onerror=()=>fail(entry,'Repository returned an unreadable image.');
+          entry.img.onload=()=>{if(entries.get(entry.img)===entry)entry.label.hidden=true;};
+          entry.img.src=entry.url;
+        }catch(e){if(!entry.controller.signal.aborted)fail(entry,e.message);}
+        finally{running--;pump();}
+      })();
+    }
+  }
+  function enqueue(entry){
+    if(entry.queued)return;
+    entry.queued=true;observer?.unobserve(entry.img);queue.push(entry);pump();
+  }
+  return {
+    add(img,label,item){
+      const entry={img,label,item,controller:new AbortController(),queued:false,url:null};
+      entries.set(img,entry);
+      if(observer)observer.observe(img);else enqueue(entry);
+    },
+    local(img,label,src){
+      const entry=entries.get(img);if(entry)release(entry);
+      img.onload=null;img.hidden=false;label.hidden=true;img.src=src;
+    },
+    clear,
+    dispose(){clear();observer?.disconnect();}
+  };
 }

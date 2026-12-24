@@ -40,12 +40,25 @@ def get(url, token, label):
     """Only call fixed, documented HTTPS URLs. Never forward authorization on redirects."""
     result = {"label": label, "ok": False, "http": None}
     try:
+        openai = url.startswith("https://api.openai.com/v1/")
+        if openai:
+            from openai_images import BearerAuth, error_detail
+        auth = {"auth": BearerAuth(token)} if openai else {}
         with requests.request("GET", url, headers={
             "Authorization": "Bearer " + token, "Accept": "application/json",
-        }, timeout=(5, 12), allow_redirects=False, stream=True) as response:
+        }, timeout=(5, 12), allow_redirects=False, stream=True, **auth) as response:
             result["http"] = response.status_code
             if response.status_code != 200:
                 result["message"] = failure(response.status_code)
+                if openai:
+                    # Bound error payload inspection; never expose raw error.message.
+                    body = bytearray()
+                    for block in response.iter_content(8192):
+                        if len(body)+len(block)>65536:break
+                        body.extend(block)
+                    try:payload=json.loads(body)
+                    except (ValueError,UnicodeError):payload=None
+                    result["message"] = error_detail(response.status_code,payload,response.headers,token)
                 return result, None, {}
             body = bytearray()
             for block in response.iter_content(64 * 1024):
@@ -210,6 +223,22 @@ def generation_access(token, model, prefer=None):
         message = missing + ". " + summary + "."
     return dict(state="error", checks=checks, models=sorted(available)[:500],
                 modelCount=min(len(available), 500), message=message)
+
+
+
+def openai_generation_access(token, model):
+    """Read-only exact model retrieval; does not generate or bill for an image."""
+    from openai_images import MODELS, API
+    if model not in MODELS:
+        return dict(state="error",message="Unsupported OpenAI image model.",checks=[],models=[],modelCount=0)
+    status,payload,headers=get(API+"/models/"+model,token,"Selected OpenAI model")
+    available=status["ok"] and isinstance(payload,dict) and payload.get("id")==model
+    if not available and status["ok"]:
+        not_expected(status,"OpenAI did not return the exact selected model.")
+    return dict(state="ok" if available else "error",checks=[status],models=[model] if available else [],
+                modelCount=int(available),rateLimits=headers,
+                message=(model+" is visible to this key. Generation permission and credits still depend on the project."
+                         if available else status["message"]))
 
 
 def openai_usage(admin):

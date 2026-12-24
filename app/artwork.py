@@ -1,5 +1,6 @@
 """Free, licensed artwork discovery. Network destinations are explicitly allowlisted."""
 import html
+import io
 import logging
 import math
 import re
@@ -211,10 +212,14 @@ def parse_openverse(obj):
         if str(p.get("filetype") or "").lower() not in ("","jpg","jpeg","png","webp","tif","tiff"):continue
         proxy=f"https://api.openverse.org/v1/images/{ident}/thumb/"
         original=p.get("url")
+        # Prefer a real provider thumbnail when supplied; otherwise use an
+        # approved original, avoiding an unnecessary aggregator thumbnail hop.
+        thumbnail=p.get("thumbnail")
+        preview=next((u for u in (thumbnail,original) if allowed(u) and urlparse(u).hostname!="api.openverse.org"),proxy)
         source=public_link(p.get("foreign_landing_url"),f"https://openverse.org/image/{ident}")
         provider=clean(p.get("provider") or p.get("source") or "Openverse")
         yield dict(title=title,creator=creator,description=tags,tags=tags,license=lic[0],license_url=lic[1],
-                   source=source,image=proxy,original_url=public_link(original),repository="Openverse",
+                   source=source,image=proxy,preview_url=preview,original_url=public_link(original),repository="Openverse",
                    collection=provider,record_id=ident,
                    download_url=original if allowed(original) else proxy+"?full_size=true&compressed=false",
                    fallback_url=proxy+"?full_size=true&compressed=false")
@@ -513,3 +518,47 @@ def download(item,path):
     path.unlink(missing_ok=True)
     LOGGER.warning("Artwork download failed · %s · %s",item.get("repository"),"; ".join(failures))
     raise Problem("Repository download failed: "+("; ".join(dict.fromkeys(failures)) or "image unavailable"),502)
+
+# Preview requests are separate from full media downloads. Never persist these
+# bytes as project media and never retry a refused/rate-limited host.
+PREVIEW_LIMIT=6*1024**2
+_preview_cooldown={}
+def preview_urls(item):
+    return list(dict.fromkeys(u for u in (item.get("preview_url"),item.get("image")) if allowed(u)))
+
+def thumbnail(item):
+    urls=preview_urls(item)
+    if not urls:raise Problem("No approved artwork preview is available.",422)
+    failures=[]
+    for url in urls:
+        host=urlparse(url).hostname
+        with _lock:
+            prior=_preview_cooldown.get(host)
+            # A refused Openverse search also applies to its thumbnail host.
+            search_prior=_cooldown.get("openverse") if host=="api.openverse.org" else None
+            blocked=next((v for v in (prior,search_prior) if v and v[0]>time.monotonic()),None)
+        if blocked:
+            failures.append(blocked[1]);continue
+        try:
+            with request(url,stream=True,image=True) as r:
+                r.raise_for_status()
+                mime=response_kind(r)
+                if mime not in MIMES:raise RepositoryResponseError("preview is not JPEG, PNG or WebP")
+                length=r.headers.get("Content-Length","")
+                if length.isdigit() and int(length)>PREVIEW_LIMIT:raise RepositoryResponseError("preview exceeds 6 MiB")
+                out=io.BytesIO()
+                for chunk in r.iter_content(65536):
+                    if out.tell()+len(chunk)>PREVIEW_LIMIT:raise RepositoryResponseError("preview exceeds 6 MiB")
+                    out.write(chunk)
+                content=out.getvalue()
+                valid=(mime=="image/jpeg" and content.startswith(b"\xff\xd8\xff") or
+                       mime=="image/png" and content.startswith(b"\x89PNG\r\n\x1a\n") or
+                       mime=="image/webp" and content[:4]==b"RIFF" and content[8:12]==b"WEBP")
+                if not valid:raise RepositoryResponseError("invalid preview image")
+                return content,mime
+        except (requests.RequestException,ValueError) as e:
+            msg=reason(e);failures.append(msg)
+            status=getattr(getattr(e,"response",None),"status_code",None)
+            if status in (401,403,429):
+                with _lock:_preview_cooldown[host]=(time.monotonic()+cooldown_duration(e),msg)
+    raise Problem("Preview unavailable: "+("; ".join(dict.fromkeys(failures)) or "no preview image"),502)

@@ -83,6 +83,7 @@
             <button class="icon" id="captionToggle" data-act="captions" aria-pressed="false" aria-label="Toggle captions" title="Toggle captions"><span class="ccGlyph">CC</span></button>
             <button class="icon captionGear" data-act="captionSettings" aria-label="Caption appearance" title="Caption appearance"><i data-i="Settings"></i></button>
           </div>
+          <label id="projectRatioControl" title="Project aspect ratio · preview, generation and export"><select id="ratio" aria-label="Project aspect ratio"><option>16:9</option><option>9:16</option><option>4:3</option><option>3:4</option><option>1:1</option><option>21:9</option></select></label>
           <label id="clipFramingControl" hidden title="Framing of the clip under the playhead"><select id="clipFraming" aria-label="Clip framing"><option value="cover">Fill frame</option><option value="contain">Entire image</option></select></label>
           <button class="subtle compact" data-act="fit" id="fit">Fit <i data-i="ChevronDown"></i></button
           ><button class="icon" data-act="full" title="Full screen"><i data-i="Maximize"></i></button>
@@ -186,16 +187,6 @@
           </section>
           <div class="row settingsRow">
             <label>Duration<select id="duration"></select></label>
-            <label
-              >Ratio<select id="ratio">
-                <option>16:9</option>
-                <option>9:16</option>
-                <option>4:3</option>
-                <option>3:4</option>
-                <option>1:1</option>
-                <option>21:9</option>
-              </select></label
-            >
             <label title="Muse Video 2 supports 720p"
               ><span>Resolution</span><span class="fixed">720p <i data-i="LockKeyhole"></i></span
             ></label>

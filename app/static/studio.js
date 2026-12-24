@@ -924,7 +924,12 @@ async function updateProviderKey(provider, token, form) {
   form.dataset.saving = '1';
   save.disabled = remove.disabled = input.disabled = true;
   try {
-    me[field] = (await api(path, 'PUT', {token}))[field];
+    const started=performance.now();
+    if(provider==='openai'&&token){
+      const result=$('#openaiTestResult');result.hidden=false;result.textContent='Verifying OpenAI key (no generation)…';
+    }
+    const response=await api(path, 'PUT', {token,...(provider==='openai'&&token?{validate:true}:{})});
+    me[field] = response[field];
     if (!form.isConnected || !modal.open) return;
     const saved = providerSaved(provider);
     const status = form.closest('.providerCard').querySelector('summary span');
@@ -934,7 +939,17 @@ async function updateProviderKey(provider, token, form) {
     input.placeholder = saved ? 'Replace saved key' : 'Paste API key';
     remove.hidden = !saved;
     input.dispatchEvent(new Event('input'));
-    tell(token ? 'Key saved.' : 'Key removed.');
+    if(response.validation){
+      providerResult($('#openaiTestResult'),{...response.validation,source:'saved'},(performance.now()-started)/1000);
+      status.textContent=response.validation.state==='ok'?'Key verified':'Key saved · unverified';
+    }
+    tell(token ? (response.validation?.state==='ok'?'Key saved and verified.':response.validation?'Key saved; model access not verified.':'Key saved.') : 'Key removed.');
+  } catch(e) {
+    if(provider==='openai'&&form.isConnected&&modal.open){
+      const result=$('#openaiTestResult');result.hidden=false;result.textContent=e.message;
+      return;
+    }
+    throw e;
   } finally {
     delete form.dataset.saving;
     save.disabled = remove.disabled = input.disabled = false;

@@ -265,3 +265,44 @@ class BrowserArtworkTests(unittest.TestCase):
         raw={"query":{"pages":[{"title":"File:Forest.jpg","imageinfo":[{"mime":"image/jpeg","url":"https://private.example/a.jpg",
             "extmetadata":{"LicenseShortName":{"value":"CC0"}}}]}]}}
         self.assertEqual(artwork.browser_results("commons",raw,"forest",["forest"]),[])
+
+class ArtworkPreviewTests(unittest.TestCase):
+    def setUp(self):
+        for cache in ("_preview_cooldown","_cooldown"):
+            p=patch.dict(getattr(artwork,cache),{},clear=True);p.start();self.addCleanup(p.stop)
+
+    @staticmethod
+    def reply(status,content=b"",mime="image/jpeg",headers=None):
+        import requests
+        r=requests.Response();r.status_code=status;r._content=content;r._content_consumed=True
+        r.headers.update({"Content-Type":mime,**(headers or {})})
+        return r
+
+    def test_signed_candidate_preview_original_preference(self):
+        item=OpenverseArtworkTests.record(url="https://live.staticflickr.com/forest.jpg")
+        parsed=next(artwork.parse_openverse({"results":[item]}))
+        self.assertEqual(parsed["preview_url"],item["url"])
+        jpeg=b"\xff\xd8\xff"+"image".encode()
+        with patch("artwork.request",return_value=self.reply(200,jpeg)) as fetch:
+            self.assertEqual(artwork.thumbnail(parsed),(jpeg,"image/jpeg"))
+            fetch.assert_called_once_with(item["url"],stream=True,image=True)
+
+    def test_preview_refusal_and_invalid_content(self):
+        url="https://api.openverse.org/v1/images/12345678-1234-1234-1234-123456789abc/thumb/"
+        item={"image":url}
+        with patch("artwork.request",return_value=self.reply(429,headers={"Retry-After":"60"})) as fetch:
+            for _ in range(2):
+                with self.assertRaisesRegex(artwork.Problem,"HTTP 429"):artwork.thumbnail(item)
+            fetch.assert_called_once()
+        with patch("artwork.request",return_value=self.reply(200,b"<html>")):
+            with self.assertRaisesRegex(artwork.Problem,"invalid preview image"):
+                artwork.thumbnail({"image":"https://www.artic.edu/a.jpg"})
+        with patch("artwork.request",side_effect=AssertionError("unapproved URL")):
+            with self.assertRaises(artwork.Problem):artwork.thumbnail({"image":"https://evil.invalid/preview.jpg"})
+
+    def test_preview_browser_ui(self):
+        import shutil,subprocess
+        from pathlib import Path
+        if not shutil.which("node"):self.skipTest("Optional Node.js unavailable")
+        proc=subprocess.run(["node",str(Path(__file__).with_name("test_artwork_preview_ui.js"))],capture_output=True,text=True,timeout=15)
+        self.assertEqual(proc.returncode,0,proc.stdout+proc.stderr)

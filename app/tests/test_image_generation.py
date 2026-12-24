@@ -133,6 +133,7 @@ class ImageGenerationTests(unittest.TestCase):
         jid = self.enqueue(state, assets, clipImage=target, imagePrompt=prompt, model=openai_images.MODELS[0], quality="preview")
         class Fake:
             def __init__(self, *args): pass
+            def verify_access(self): pass
             def generate_image(self, text, size, owner, refs, path):
                 if refs: raise AssertionError("Unexpected OpenAI references")
                 path.write_bytes((model.BASE/"demo/2.jpg").read_bytes())
@@ -144,6 +145,26 @@ class ImageGenerationTests(unittest.TestCase):
         self.assertEqual(gen["model"], openai_images.MODELS[0])
         self.assertEqual(gen["quality"], "preview")
         self.assertEqual(gen["references"], [])
+
+    def test_openai_auth_failure_blocks_generation(self):
+        state,assets=self.project()
+        target=dict(index=0,id=state["shots"][0]["id"],timeline=state["shots"])
+        jid=self.enqueue(state,assets,clipImage=target,imagePrompt="One frame",model=openai_images.MODELS[0],quality="preview")
+        from unittest.mock import Mock
+        response=Mock(status_code=401,headers={"x-request-id":"req_auth_fail"})
+        response.__enter__=Mock(return_value=response)
+        response.__exit__=Mock(return_value=False)
+        response.iter_content.return_value=[b'{"error":{"code":"invalid_api_key","message":"offline secret"}}']
+        with patch("provider_checks.requests.request",return_value=response) as get, patch("openai_images.requests.post") as post:
+            self.assertTrue(worker.Worker(self.store).step())
+            post.assert_not_called()
+            self.assertEqual(get.call_args.args,("GET",openai_images.API+"/models/"+openai_images.MODELS[0]))
+        with self.store.db() as db:
+            row=db.execute("SELECT status,message FROM jobs WHERE id=?",(jid,)).fetchone()
+            self.assertEqual(row["status"],"failed")
+            self.assertIn("HTTP 401 (invalid_api_key)",row["message"])
+            self.assertIn("No image request submitted",row["message"])
+            self.assertNotIn("offline",row["message"])
 
     def test_playhead_new_image_without_soundtrack(self):
         state, assets = self.project()
