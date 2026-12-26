@@ -42,6 +42,18 @@ def extra(s):
     v = dict(defaults, **s)
     return [v['htSize'],v['htAngle'],v['htRotation'],v['htContrast'],v['htThreshold'],v['htSoftness'],v['htMotion'],v['htAudio'],v['htOpacity'],v['htExposure'],v['htSaturation'],v['htHue'],v['htLow'],v['htHigh'],v['htPixel'],v['htSharp'],('source', 'custom', 'mono').index(v['htInk']),('normal', 'multiply', 'screen').index(v['htBlend']),('no', 'yes').index(v['htInvert']), *[int(v[k][i:i+2],16)/255 for k in ('htForeground','htBackground') for i in (1,3,5)],v.get("distortionStrength",100), GEOMETRIES.index(v.get("geometry","off")), DEPTHS.index(v.get("geoDepthSource","luminance")), *[v.get(k,d) for k,d in (("geoGrid",64),("geoDepth",100),("geoSize",80),("geoX",25),("geoY",-25),("geoZ",0),("geoOrbit",15),("geoZoom",100),("geoAudio",50))], int(v.get("geoInvert","no")=="yes"), *[int(v.get("background","#101115")[i:i+2],16)/255 for i in (1,3,5)]]
 
+def post_enabled(style):
+    return bool(style and any(style.get(k, 0) for k in POST_KEYS))
+
+
+def export_command(style, w, h, count, features):
+    settings = dict(shader="source", mode="distort", speed=100, scale=100,
+                    turbulence=100, opacity=100, sensitivity=0, reaction="bands",
+                    halftone="off", halftonePitch=12, halftoneGrid="straight")
+    settings.update({k: style.get(k, 0) for k in POST_KEYS})
+    return command(settings, w, h, count, features)
+
+
 def command(s,w,h,count,features):
     result=executable()
     if result is None:

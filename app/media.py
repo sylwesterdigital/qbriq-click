@@ -593,6 +593,10 @@ def render(state, assets, folder, dest, progress, window=None, burn_captions=Fal
     from caption_overlay import current_rows, normalize_style, write_ass, volume_sampler
     import creative
     finish_style = creative.normalize(creative_style) if creative_style else None
+    import metal_fx
+    metal_post = metal_fx.post_enabled(finish_style)
+    if metal_post and not metal_fx.available():
+        raise MediaError("Metal export effects require a local macOS Metal renderer.")
     continuous = creative.continuous(finish_style)
     mosh = bool(finish_style and finish_style["preset"] == "datamosh")
     visual = creative.visual(finish_style) and not continuous
@@ -750,10 +754,24 @@ def render(state, assets, folder, dest, progress, window=None, burn_captions=Fal
             import continuum
             final_ass = bool(rows and write_ass(tmp / "continuum.ass", rows, style, *dimensions, start, end, caption_volume))
             continuous_video = continuum.render(index, music, tmp, dimensions, frames, finish_style, phase, final_ass, [count for _, count in parts])
+        video_input = (["-i", continuous_video] if continuous else ["-i", mosh_video] if mosh else ["-f", "concat", "-safe", "1", "-i", index])
+        if metal_post:
+            import procedural
+            if phase: phase("Metal post-processing · entire selected range")
+            w, h = dimensions
+            feature_file = tmp / "metal-export-features.txt"
+            feature_file.write_text("0 0 0 0 0\n" * frames, encoding="ascii")
+            base = ["ffmpeg", "-nostdin", "-y", "-hide_banner", "-loglevel", "error", "-filter_threads", "2", "-threads", "2"]
+            decode = [*base, *video_input, "-map", "0:v:0", "-an", "-frames:v", frames, "-c:v", "rawvideo", "-threads:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]
+            processed = tmp / "metal-export.mp4"
+            encode = [*base, "-f", "rawvideo", "-pixel_format", "rgb24", "-video_size", f"{w}x{h}", "-framerate", "24", "-i", "pipe:0", "-an", "-vf", "format=yuv420p", *CODEC, "-frames:v", frames, processed]
+            procedural.pipeline(decode, metal_fx.export_command(finish_style,w,h,frames,feature_file), encode, tmp, frames, phase or (lambda _: None), "Metal export")
+            validate_video_parts(tmp, [(processed.name, frames)])
+            video_input = ["-i", processed]
         if phase:
             phase("Muxing video and soundtrack")
         ff(
-            *(["-i", continuous_video] if continuous else ["-i", mosh_video] if mosh else ["-f", "concat", "-safe", "1", "-i", index]),
+            *video_input,
             "-i",
             music,
             "-map",

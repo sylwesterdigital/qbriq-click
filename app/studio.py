@@ -1300,6 +1300,9 @@ def create_app(root=None, public=None):
                 # Export settings are snapshotted. Existing clients and timeline
                 # references continue to use the original clean renderer.
                 state["exportStyle"] = normalize_export_style(obj.get("creative", {}))
+                import metal_fx
+                if metal_fx.post_enabled(state["exportStyle"]):
+                    check(not public and metal_fx.available(), "Metal export effects require local macOS Metal support.", 503)
                 cut = obj.get("exportRange")
                 if cut is not None:
                     check(isinstance(cut, dict) and type(cut.get("start")) is int

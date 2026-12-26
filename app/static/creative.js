@@ -41,6 +41,7 @@ Object.assign(finishDescriptions,{
   continuum_loom:'Moving folds weave earlier and current frames together across cuts, with a continuously evolving temporal map.',
   continuum_trace:'Luminous contours and texture trails move across the entire cut. Original source colours remain visible.'
 });
+const exportMetalNames=['Chromatic aberration','Lens distortion','Prismatic refraction','Bloom and halation','Colorama','Emboss','Solarisation','Liquid chrome','Contour mapping','Posterisation','Slit scan','Recursive feedback','Pixel sorting','Temporal echo'];
 let finishDraft=null;
 function creativeExportUI(draft=null) {
   const saved=draft||S.exportStyle||{...finishPresets.clean,preset:'clean',seed:42};
@@ -78,6 +79,7 @@ function creativeExportUI(draft=null) {
           <label>Transitions<select id="fin_transition"><option value="none">Hard cuts</option><option value="fade">Crossfade</option><option value="random">Seeded mix</option><option value="wipe">Wipes</option><option value="slide">Slides</option></select></label>
           <label>Transition (s)<input id="finishSeconds" type="number" min=".15" max="1.5" step=".05"></label>
         </div>
+        <details id="finishMetal"><summary>Metal post-processing FX</summary><p class="small" id="finishMetalStatus">Checking local Metal support…</p><div class="finishGrid">${exportMetalNames.map((name,i)=>`<label>${name} (%)<input id="fin_post${i}" type="number" min="0" max="100" step="1" value="0" disabled></label>`).join('')}</div></details>
         <h4>Audio finishing <span class="small">Optional</span></h4>
         <div class="finishChecks">
           ${[['bassBoost','Bass boost'],['compress','Dynamic compression'],['echo','Short echo']].map(([k,n])=>`<label class="captionCheck"><input type="checkbox" id="fin_${k}">${n}</label>`).join('')}
@@ -89,6 +91,12 @@ function creativeExportUI(draft=null) {
 function initCreativeExport() {
   const preset=$('#exportPreset');
   if(!preset)return;
+  const metalPanel=$('#finishMetal');
+  if(metalPanel && typeof api==='function') Promise.resolve().then(()=>api('/api/procedural-capabilities')).then(c=>{
+    if(!metalPanel.isConnected)return;
+    metalPanel.querySelector('#finishMetalStatus').textContent=c.metal?'Applied across the complete selected range, including cuts.':'Metal is unavailable on this host.';
+    metalPanel.querySelectorAll('input').forEach(el=>el.disabled=!c.metal);
+  }).catch(()=>{if(metalPanel.isConnected)metalPanel.querySelector('#finishMetalStatus').textContent='Metal availability could not be verified.';});
   function display() {
     const s=finishDraft,custom=s.preset==='custom';
     preset.value=s.preset;
@@ -111,6 +119,7 @@ function initCreativeExport() {
     for(const f of finishFlags)$('#fin_'+f).checked=s[f];
     for(const f of ['drift','shake'])$('#fin_'+f).disabled=!!s.pulse;
     for(const f of ['grade','scan','transition','engine'])$('#fin_'+f).value=s[f];
+    exportMetalNames.forEach((_,i)=>{const el=$('#fin_post'+i);if(el)el.value=s['post'+i]??0;});
     refreshExportDialog();
   }
   function read() {
@@ -128,6 +137,7 @@ function initCreativeExport() {
       s.transitionSeconds=$('#finishSeconds').valueAsNumber;
       s.scanDepth=$('#fin_scanDepth').valueAsNumber;
       s.scanRate=$('#fin_scanRate').valueAsNumber;
+      exportMetalNames.forEach((_,i)=>{const el=$('#fin_post'+i);if(el)s['post'+i]=el.valueAsNumber;});
     }
     $('#finishStrengthValue').textContent=s.strength+'%';
     refreshExportDialog();
@@ -153,6 +163,7 @@ function readCreativeExport() {
     }
     if(!Number.isFinite(style.transitionSeconds)||style.transitionSeconds<.15||style.transitionSeconds>1.5)throw Error('Transition duration must be 0.15–1.5 seconds.');
   }
+  if(style.preset==='custom')exportMetalNames.forEach((_,i)=>{const v=style['post'+i]??0;if(!Number.isInteger(v)||v<0||v>100)throw Error('Metal effect intensity must be 0–100%.');});
   return structuredClone(style);
 }
 

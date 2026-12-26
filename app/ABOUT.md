@@ -1,6 +1,6 @@
 # ABOUT — qbriq.click
 
-**v0.2.99:** Restore independent halftone controls with 3D geometry and apply the original halftone kernel to the geometry composite before post-processing. Preserve all mark shapes and settings. Native Metal validation pending.
+**v0.2.100:** Add all 14 Metal post-processing intensity controls to Custom music video export. Apply one continuous GPU pass across the selected composition after existing treatments and captions, before soundtrack muxing. Local Metal capability required; preserve timeline and default clean export. Native GPU validation pending.
 
 ## Executive overview
 

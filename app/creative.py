@@ -102,6 +102,12 @@ def normalize(raw):
                   and (key not in ("fidelity","reactivity") or type(value) is int),
                   "Continuous composition setting is out of range.")
             result[key] = value
+    if name == "custom":
+        from metal_fx import POST_KEYS
+        for key in POST_KEYS:
+            value = raw.get(key, 0)
+            check(type(value) is int and 0 <= value <= 100, "Metal effect intensity must be 0–100.")
+            result[key] = value
     if result["pulse"]:
         result.update(drift=False, shake=False)
     return result

@@ -14,6 +14,20 @@ import model
 
 
 class CreativeExportTests(unittest.TestCase):
+    def test_metal_export_settings(self):
+        import metal_fx
+        from unittest.mock import patch
+        style = creative.normalize(dict(preset="custom", post0=50, post13=75))
+        self.assertTrue(metal_fx.post_enabled(style))
+        self.assertEqual(creative.normalize(style), style)
+        self.assertFalse(metal_fx.post_enabled(creative.normalize(dict(preset="clean", post0=50))))
+        with self.assertRaises(model.Problem):
+            creative.normalize(dict(preset="custom", post0=101))
+        with patch.object(metal_fx, "executable", return_value=(None, "renderer")):
+            args = metal_fx.export_command(style, 64, 64, 2, "features.txt")
+        self.assertEqual(args[-14:], ["50"] + ["0"]*12 + ["75"])
+        self.assertTrue(all(isinstance(x,str) for x in args))
+
     def test_presets_validation_and_seed(self):
         self.assertEqual(set(creative.PRESETS), {"clean", "drift", "pulse", "kinetic", "spectral", "redline", "datamosh", "art_bitplane", "art_echo", "art_lag", "art_jet", "art_pseudo", "art_difference", "art_xor", "art_rainbow", "art_color", "continuum_flow", "continuum_loom", "continuum_trace"})
         for name in creative.PRESETS:
