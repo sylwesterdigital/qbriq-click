@@ -1,5 +1,10 @@
 # Release history
 
+## v0.2.88
+- Add native Metal compute shaders from the supplied effects script to Procedural FX: Fluid, Swirl, Waves, Fractal, Tunnel, Kaleidoscope, Plasma, Vortex, Fire and continuous six-second hue/chroma transitions.
+- Probe actual Metal compilation and frame rendering on local macOS before exposing the engine. Generate, overlay or distort existing footage, with speed, scale, turbulence and soundtrack modulation. Reuse existing timeline placement, encoding and storage guards; Ubuntu retains Graphics. No new packages.
+- Metal uses the original shader palettes; caption glyphs remain in Graphics. Native Metal execution requires macOS validation.
+
 ## v0.2.87
 - Report Ubuntu capacity in read-only deployment preflight, including low-space cleanup candidates. Reclaim storage automatically on a low deployment volume before package provisioning, only from verified obsolete QBRIQ software releases and unreferenced installer-created Python runtimes. Remeasure capacity after every removal and stop as soon as the update reserve is restored.
 - Preserve active and previous releases, selected destination, all referenced Python runtime owners and other deployment dependencies. Skip unknown directories, symlinks, unexpected contents, and mounted trees. Never remove project data, credentials, media, database backups, model caches or other applications.

@@ -1,0 +1,329 @@
+
+#include <metal_stdlib>
+using namespace metal;
+struct VertexOut { float4 position [[position]]; float2 uv; };
+struct Params { float time, speed, turbulence, scale, aspect; int mode; float mouseX, mouseY, mouseDown, mouseActive; int nextMode; float blend; float fadeSeconds, fadeRed, fadeGreen, fadeBlue; float exposure,saturation,hue,contrast,threshold,sharpness,pixelation,halftoneSize,halftoneShape,halftoneGrid,colorLow,colorHigh,audioReactive,audioVolume,audioBass,audioMid,audioTreble,pointerEnabled; };
+vertex VertexOut vertexMain(uint id [[vertex_id]]) {
+    float2 pos[3] = {float2(-1,-1),float2(3,-1),float2(-1,3)};
+    VertexOut o; o.position=float4(pos[id],0,1); o.uv=pos[id]*0.5+0.5; return o;
+}
+float hash2(float2 p) { return fract(sin(dot(p,float2(127.1,311.7)))*43758.5453); }
+float noise2(float2 p) {
+    float2 i=floor(p), f=fract(p); f=f*f*(3-2*f);
+    return mix(mix(hash2(i),hash2(i+float2(1,0)),f.x),mix(hash2(i+float2(0,1)),hash2(i+1),f.x),f.y);
+}
+float fbm(float2 p) {
+    float v=0, a=0.5;
+    for(int i=0;i<6;i++) {v+=a*noise2(p); p=float2(p.x*1.6-p.y*1.2,p.x*1.2+p.y*1.6)+13.7; a*=0.5;}
+    return v;
+}
+float2 rot(float2 p,float a) {float c=cos(a),s=sin(a);return float2(c*p.x-s*p.y,s*p.x+c*p.y);}
+float3 palette(float v) {return 0.5+0.5*cos(6.2831853*(v+float3(0,0.33,0.67)));}
+float field(float2 p,float t,float turb) {
+    float2 w=float2(fbm(p*1.3+float2(t*0.13,-t*0.2)),fbm(p*1.3+float2(17.3+t*0.1,8.7)));
+    p+=(w-0.5)*2*turb; return fbm(p*2+float2(t*0.15,-t*0.22));
+}
+float julia(float2 z,float t) {
+    float2 c=float2(-0.745+0.08*cos(t*0.13),0.186+0.08*sin(t*0.17));
+    float iterations=0;
+    for(int i=0;i<160;i++) {z=float2(z.x*z.x-z.y*z.y,2*z.x*z.y)+c;if(dot(z,z)>256)break;iterations+=1;}
+    float r=max(length(z),1.0001);
+    return iterations+1-log2(max(log2(r),0.0001));
+}
+float flameHash21(float2 p) {
+    p = fract(p * float2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+}
+
+float flameNoise2(float2 p) {
+    float2 i = floor(p);
+    float2 f = fract(p);
+    float2 u = f*f*(3.0-2.0*f);
+
+    return mix(
+        mix(flameHash21(i), flameHash21(i+float2(1,0)), u.x),
+        mix(flameHash21(i+float2(0,1)),
+            flameHash21(i+float2(1,1)), u.x),
+        u.y
+    );
+}
+
+float flameFbm(float2 p) {
+    float v = 0.0;
+    float a = 0.5;
+
+    float2x2 rot = float2x2(
+        float2(0.8, -0.6),
+        float2(0.6, 0.8)
+    );
+
+    for (int i=0; i<6; i++) {
+        v += a * flameNoise2(p);
+        p = rot * p * 2.03 + 17.13;
+        a *= 0.5;
+    }
+
+    return v;
+}
+
+
+float3 effectColor(float2 p, float t, float s, float turb, int mode, float aspect) {
+    float v=0;
+    float3 col=float3(0);
+    switch(mode) {
+    case 0: {
+        float2 q=p*s;
+        for(int i=0;i<4;i++) {float2 w=float2(fbm(q+float2(t*0.12,4.1)),fbm(q+float2(9.2,-t*0.14)));q+=(w-0.5)*turb*0.65;q=rot(q,0.17);}
+        v=fbm(q*2-float2(0,t*0.2));col=palette(v*0.85+t*0.025);break;
+    }
+    case 1: {
+        float2 q=p*s;float r=length(q);float a=atan2(q.y,q.x);
+        a+=t*0.3+turb*3/(0.25+r)*sin(r*2-t*0.3);
+        q=float2(cos(a),sin(a))*r;v=field(q*2,t,turb);col=palette(v+t*0.035);break;
+    }
+    case 2: {
+        float2 q=p*s;
+        float a=sin(q.x*7+sin(q.y*3+t)*turb-t);
+        float b=sin(q.y*9+sin(q.x*4-t*0.7)*turb+t*0.8);
+        float c=sin(length(q)*13-t*1.5+a*b*turb);
+        v=0.5+(a+b+c)/6;col=palette(v+t*0.02);break;
+    }
+    case 3: {
+        float zoom=exp(-t*0.055);float2 q=rot(p*1.4*zoom/s,t*0.025);
+        float it=julia(q,t);v=it*0.035;col=it>=159?float3(0):palette(v+t*0.015);break;
+    }
+    case 4: {
+        float r=max(length(p),0.001),a=atan2(p.y,p.x);
+        float2 q=float2(a*2,2/r-t*0.7)*s;
+        v=field(q,t*0.2,turb)+0.15*sin(q.y*4);
+        col=palette(v+t*0.02)*smoothstep(0,0.15,r);break;
+    }
+    case 5: {
+        float r=length(p),a=atan2(p.y,p.x)+t*0.12;
+        float sector=6.2831853/8;
+        a=abs(fmod(a+sector*20,sector)-sector*0.5);
+        float2 q=float2(cos(a),sin(a))*r*s;
+        v=field(q*3,t,turb);col=palette(v+t*0.04);break;
+    }
+    case 6: {
+        float2 q=p*s;v=field(q*2,t,turb)+0.2*sin(q.x*5+t+sin(q.y*4-t));
+        col=palette(v+t*0.03);break;
+    }
+    case 7: {
+        float2 q=p*s;float r=length(q),a=atan2(q.y,q.x);
+        a+=t*0.25+turb*4/(r+0.3);
+        float2 warped=float2(cos(a),sin(a))*r;
+        v=field(warped*2,t,turb)+0.15*sin(a*7-r*9+t);
+        col=palette(v+t*0.025);break;
+    }
+    case 8: {
+    float2 uv = float2(p.x / aspect, p.y) * 0.5 + 0.5;
+
+    float2 flameP = uv;
+    // Metal fragment UV increases upwards; the original compute kernel flips top-down Y.
+    float sc = s;
+
+    float2 flow = float2(
+        flameP.x * aspect * 3.0,
+        flameP.y * 3.0 - t * 0.48
+    );
+
+    float2 warp = float2(
+        flameFbm(flow * 1.4 + float2(0.0, t*0.11)),
+        flameFbm(flow * 1.4 + float2(19.3, -t*0.14))
+    );
+
+    flow += (warp - 0.5) * 1.6 * turb;
+
+    float2 warp2 = float2(
+        flameFbm(flow * 2.2 + float2(31.2, t*0.17)),
+        flameFbm(flow * 2.2 + float2(7.4, -t*0.19))
+    );
+
+    flow += (warp2 - 0.5) * 0.65 * turb;
+
+    float n = flameFbm(flow * 2.0 * sc);
+
+    float fine = flameFbm(
+        flow * 5.5 * sc +
+        float2(t*0.08, -t*0.15)
+    );
+
+    float base = flameFbm(float2(
+        flameP.x * aspect * 3.5 * sc,
+        -t * 0.17
+    ));
+
+    float height = 0.42 + base * 0.85;
+    height += (n - 0.5) * 0.65 * turb;
+
+    float body = smoothstep(
+        0.02, 0.25,
+        height - flameP.y
+    );
+
+    float density = n * 0.72 + fine * 0.28;
+
+    float tongues = smoothstep(
+        0.37, 0.72,
+        density + (height-flameP.y)*0.65
+    );
+
+    float fire = body * tongues;
+
+    float heat = fire *
+        (1.0 - smoothstep(0.12, 1.05, flameP.y));
+
+    float3 black = float3(0.006, 0.001, 0.001);
+    float3 darkRed = float3(0.30, 0.008, 0.002);
+    float3 red = float3(0.92, 0.055, 0.004);
+    float3 orange = float3(1.0, 0.32, 0.015);
+    float3 yellow = float3(1.0, 0.77, 0.16);
+
+    float3 color = mix(
+        black, darkRed,
+        smoothstep(0.02, 0.22, fire)
+    );
+
+    color = mix(
+        color, red,
+        smoothstep(0.18, 0.48, fire)
+    );
+
+    color = mix(
+        color, orange,
+        smoothstep(0.35, 0.78, heat)
+    );
+
+    color = mix(
+        color, yellow,
+        smoothstep(0.68, 0.98, heat)
+    );
+
+    float detail = smoothstep(
+        0.65, 0.88, fine
+    ) * heat * 0.25;
+
+    color += float3(1.0, 0.3, 0.02) * detail;
+
+        col = clamp(color, 0.0, 1.0);
+        break;
+    }    }
+    return clamp(col,0.0,1.0);
+}
+// Field-level morph: deform a single coordinate domain, interpolate the
+// procedural field itself, then shade ONCE. Never blend two RGB images.
+// Fire retains its original independent flame implementation at rest.
+float2 morphDomain(float2 p, float t, float s, float turb, int mode) {
+    float2 q = p*s;
+    float r = max(length(q),0.001);
+    float angle = atan2(q.y,q.x);
+    if (mode == 0) {
+        float2 w = float2(fbm(q+float2(t*0.12,4.1)),
+                          fbm(q+float2(9.2,-t*0.14)));
+        return rot(q+(w-0.5)*turb*0.65,0.17);
+    }
+    if (mode == 1) {
+        angle += t*0.3+turb*3.0/(0.25+r)*sin(r*2.0-t*0.3);
+        return float2(cos(angle),sin(angle))*r;
+    }
+    if (mode == 2) {
+        return q+float2(sin(q.y*3.0+t),sin(q.x*4.0-t*0.7))*turb*0.24;
+    }
+    if (mode == 4) return float2(angle*2.0,2.0/r-t*0.7)*s;
+    if (mode == 5) {
+        float sector=6.2831853/8.0;
+        angle=abs(fmod(angle+sector*20.0,sector)-sector*0.5);
+        return float2(cos(angle),sin(angle))*r;
+    }
+    if (mode == 7) {
+        angle += t*0.25+turb*4.0/(r+0.3);
+        return float2(cos(angle),sin(angle))*r;
+    }
+    if (mode == 3) return rot(q*1.4*exp(-t*0.055),t*0.025);
+    if (mode == 8) {
+        return q+float2(fbm(q*1.4+float2(0,t*0.11)),fbm(q*1.4+float2(19.3,-t*0.14)))*turb*0.4;
+    }
+    return q;
+}
+float morphField(float2 q, float t, float turb, int mode) {
+    if (mode == 3) return clamp(julia(q,t)/64.0,0.0,1.0);
+    if (mode == 8) {
+        float2 flow=q*1.5+float2(0,-t*0.48);
+        float2 warp=float2(flameFbm(flow*1.4+float2(0,t*0.11)),flameFbm(flow*1.4+float2(19.3,-t*0.14)));
+        flow+=(warp-0.5)*1.6*turb;
+        float n=flameFbm(flow*2.0);
+        float fine=flameFbm(flow*5.5+float2(t*0.08,-t*0.15));
+        return clamp(n*0.72+fine*0.28,0.0,1.0);
+    }
+    if (mode == 2) {
+        float a=sin(q.x*7.0+sin(q.y*3.0+t)*turb-t);
+        float b=sin(q.y*9.0+sin(q.x*4.0-t*0.7)*turb+t*0.8);
+        float c=sin(length(q)*13.0-t*1.5+a*b*turb);
+        return 0.5+(a+b+c)/6.0;
+    }
+    if (mode == 0) return fbm(q*2.0-float2(0,t*0.2));
+    if (mode == 6) return field(q*2.0,t,turb)+0.2*sin(q.x*5.0+t+sin(q.y*4.0-t));
+    if (mode == 4) return field(q,t*0.2,turb)+0.15*sin(q.y*4.0);
+    if (mode == 7) return field(q*2.0,t,turb)+0.15*sin(atan2(q.y,q.x)*7.0-length(q)*9.0+t);
+    return field(q*2.0,t,turb);
+}
+// Continuous endpoint-exact morph. Original effect renderers are evaluated
+// at every progress value; no endpoint-only opacity correction is applied.
+// The interpolation is in a cylindrical hue/chroma/luminance space rather
+// than alpha compositing of two RGBA layers.
+float3 toHCL(float3 c) {
+    float mx=max(c.r,max(c.g,c.b));
+    float mn=min(c.r,min(c.g,c.b));
+    float d=mx-mn;
+    float h=0.0;
+    if (d>0.000001) {
+        if (mx==c.r) h=(c.g-c.b)/d;
+        else if (mx==c.g) h=2.0+(c.b-c.r)/d;
+        else h=4.0+(c.r-c.g)/d;
+        h=fract(h/6.0+1.0);
+    }
+    return float3(h,d,mn);
+}
+float3 fromHCL(float3 c) {
+    float h=fract(c.x)*6.0;
+    float chroma=max(0.0,c.y);
+    float x=chroma*(1.0-abs(fmod(h,2.0)-1.0));
+    float3 rgb;
+    if (h<1.0) rgb=float3(chroma,x,0.0);
+    else if (h<2.0) rgb=float3(x,chroma,0.0);
+    else if (h<3.0) rgb=float3(0.0,chroma,x);
+    else if (h<4.0) rgb=float3(0.0,x,chroma);
+    else if (h<5.0) rgb=float3(x,0.0,chroma);
+    else rgb=float3(chroma,0.0,x);
+    return rgb+c.z;
+}
+float3 organicTransition(float2 p, float2 fireP, float t, float scale,
+                         float turb, int fromMode, int toMode,
+                         float aspect, float progress) {
+    float u=clamp(progress,0.0,1.0);
+    if (fromMode==toMode || u<=0.0)
+        return effectColor(fromMode==8?fireP:p,t,scale,turb,fromMode,aspect);
+    if (u>=1.0)
+        return effectColor(toMode==8?fireP:p,t,scale,turb,toMode,aspect);
+    float k=u*u*(3.0-2.0*u);
+    float3 src=effectColor(fromMode==8?fireP:p,t,scale,turb,fromMode,aspect);
+    float3 dst=effectColor(toMode==8?fireP:p,t,scale,turb,toMode,aspect);
+    float3 a=toHCL(src), b=toHCL(dst);
+    // At grayscale pixels hue is undefined; use the chromatic endpoint hue.
+    if (a.y<0.000001) a.x=b.x;
+    if (b.y<0.000001) b.x=a.x;
+    float delta=fract(b.x-a.x+1.5)-0.5;
+    float3 hcl=float3(fract(a.x+delta*k),mix(a.y,b.y,k),mix(a.z,b.z,k));
+    return clamp(fromHCL(hcl),0.0,1.0);
+}
+
+kernel void qbriq(device const uchar *src [[buffer(0)]], device uchar *dst [[buffer(1)]], constant float *a [[buffer(2)]], uint2 xy [[thread_position_in_grid]]) {
+ uint w=uint(a[0]), h=uint(a[1]); if(xy.x>=w || xy.y>=h)return;
+ float aspect=float(w)/float(h); float2 p=(float2((float(xy.x)+0.5)/w,1.0-(float(xy.y)+0.5)/h)-0.5)*2; p.x*=aspect;
+ float3 c=organicTransition(p,p,a[2],a[3],a[4],int(a[5]),int(a[6]),aspect,a[7]);
+ uint i=(xy.y*w+xy.x)*3; float3 old=float3(src[i],src[i+1],src[i+2])/255.0;
+ if(a[9]>0.5){float2 q=float2(xy)+ (c.rg-0.5)*float(h)*0.12; uint2 k=uint2(clamp(q,float2(0),float2(w-1,h-1))); uint j=(k.y*w+k.x)*3; c=float3(src[j],src[j+1],src[j+2])/255.0;}
+ c=clamp(mix(old,c,a[8]),0.0,1.0); dst[i]=uchar(c.r*255+0.5);dst[i+1]=uchar(c.g*255+0.5);dst[i+2]=uchar(c.b*255+0.5);
+}

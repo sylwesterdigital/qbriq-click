@@ -206,6 +206,12 @@ def create_app(root=None, public=None):
         return {"version": VERSION, "about": (BASE / "ABOUT.md").read_text(encoding="utf-8"),
                 "changelog": (BASE / "CHANGELOG.md").read_text(encoding="utf-8")}
 
+    @app.get("/api/procedural-capabilities")
+    def procedural_capabilities():
+        check(g.user is not None, "Sign in required.", 401)
+        import metal_fx
+        return {"metal": not public and metal_fx.available()}
+
     @app.get("/api/me")
     def me():
         if g.user is None:
@@ -1198,6 +1204,7 @@ def create_app(root=None, public=None):
                 burst.require_space(store,db,g.user["id"],task)
             elif kind == "procedural":
                 import procedural
+                check(not public or not isinstance(obj.get("settings"), dict) or obj["settings"].get("engine") != "metal", "Metal is local only.", 503)
                 task = procedural.enqueue(state, assets, obj, pid)
                 procedural.require_space(store, db, g.user["id"], task)
             elif kind != "export":

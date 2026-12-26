@@ -10,6 +10,7 @@ from pathlib import Path
 
 import creative
 import media
+import metal_fx
 from caption_overlay import current_rows
 from model import check, number, normalize as normalize_state
 from storyboard import playhead_placement
@@ -17,7 +18,7 @@ from storyboard import playhead_placement
 SHAPES = ("dot", "line", "square", "cross", "triangle", "diamond", "ascii", "mixed")
 PATTERNS = ("spectrum", "ripple", "wave", "scatter")
 REACTIONS = ("bands", "volume", "bass", "mid", "top", "accent")
-DEFAULT = dict(mode="generate", shape="dot", pattern="spectrum", reaction="bands", columns=24,
+DEFAULT = dict(engine="graphics", shader="fluid", speed=100, scale=100, turbulence=100, mode="generate", shape="dot", pattern="spectrum", reaction="bands", columns=24,
                size=70, sensitivity=100, opacity=85, foreground="#d7ff85", accent="#ff466f",
                background="#101115", resolution="720p", seed=42, captions=True, alphabet="QB RIQ 0123456789 +-*")
 MAX_SECONDS = 120
@@ -27,12 +28,12 @@ SOURCE = Path(__file__).with_name("procedural_core.txt")
 def normalize(raw):
     check(isinstance(raw, dict), "Invalid procedural graphics settings.")
     out = dict(DEFAULT)
-    for key, options in (("mode", ("generate", "overlay")), ("shape", SHAPES),
+    for key, options in (("engine", ("graphics", "metal")), ("shader", metal_fx.SHADERS), ("mode", ("generate", "overlay", "distort")), ("shape", SHAPES),
                          ("pattern", PATTERNS), ("reaction", REACTIONS), ("resolution", ("720p", "1080p"))):
         v = raw.get(key, out[key])
         check(isinstance(v, str) and v in options, "Choose a valid procedural graphics option.")
         out[key] = v
-    for key, lo, hi in (("columns", 4, 64), ("size", 10, 100), ("sensitivity", 0, 200),
+    for key, lo, hi in (("speed", 0, 400), ("scale", 10, 400), ("turbulence", 0, 400), ("columns", 4, 64), ("size", 10, 100), ("sensitivity", 0, 200),
                         ("opacity", 10, 100), ("seed", 0, 4294967295)):
         v = raw.get(key, out[key])
         check(type(v) is int and lo <= v <= hi, f"Procedural {key} is out of range.")
@@ -47,6 +48,9 @@ def normalize(raw):
     v = raw.get("alphabet", out["alphabet"])
     check(isinstance(v, str) and 1 <= len(v) <= 120 and bool(v.strip()), "Enter 1–120 ASCII characters.")
     out["alphabet"] = ascii_text(v) or DEFAULT["alphabet"]
+    check(out["mode"] != "distort" or out["engine"] == "metal", "Distortion requires Metal.")
+    if out["engine"] == "metal":
+        out["captions"] = False
     return out
 
 
@@ -57,12 +61,13 @@ def ascii_text(text):
 
 def enqueue(state, assets, obj, pid):
     settings = normalize(obj.get("settings", {}))
+    check(settings["engine"] != "metal" or metal_fx.available(), "Metal renderer unavailable on this host.", 503)
     start = number(obj.get("start"), 0, 1200)
     duration = number(obj.get("duration"), .1, MAX_SECONDS)
     check(start + duration <= 1200.00001, "The procedural range exceeds the 20-minute timeline.")
     check(normalize_state(dict(shots=obj.get("timeline")), assets)["shots"] == state["shots"],
           "Picture track changed. Open Procedural FX again.", 409)
-    if settings["mode"] == "overlay":
+    if settings["mode"] != "generate":
         check(start + duration <= round(sum(c["duration"] for c in state["shots"]), 3) + .00001,
               "Overlay requires picture footage across the entire range. Choose Generate for empty footage.")
     placement, index = playhead_placement(state["shots"], assets, start, duration)
@@ -166,7 +171,7 @@ def _pipeline(decode, effect, encode, folder, count, progress, label="Procedural
 @media.consistent_video
 def render(state, assets, folder, dest, progress):
     task = state["proceduralTask"]
-    s = task["settings"]
+    s = normalize(task["settings"])
     start, length = task["start"], task["duration"]
     count = max(3, math.ceil(length * 24 - 1e-7))
     w,h = creative.dimensions(s, state["ratio"])
@@ -184,9 +189,12 @@ def render(state, assets, folder, dest, progress):
             values = [features[key][n] for key in ("level","bass","mid","top","accent")]
             out.write(" ".join(f"{v:.5f}" for v in values) + f" {word} {glyphs.encode('ascii').hex()}\n")
     progress("Preparing local graphics renderer")
-    binary = compile_core(tmp)
+    is_metal = s["engine"] == "metal"
+    if is_metal and not metal_fx.available():
+        raise media.MediaError("Metal renderer unavailable on this host.")
+    binary = None if is_metal else compile_core(tmp)
     base = ["ffmpeg","-nostdin","-y","-hide_banner","-loglevel","error","-filter_threads","2","-threads","2"]
-    if s["mode"] == "overlay":
+    if s["mode"] != "generate":
         progress("Preparing source pictures in the selected range")
         source = tmp / "procedural-source.mp4"
         a = round(start*24)
@@ -202,6 +210,8 @@ def render(state, assets, folder, dest, progress):
     decode = [*base,*source_args,"-map","0:v:0","-an","-frames:v",count,"-c:v","rawvideo","-threads:v","1","-pix_fmt","rgb24","-f","rawvideo","pipe:1"]
     args = [binary,w,h,count,s["shape"],s["pattern"],s["reaction"],s["columns"],s["size"],s["sensitivity"],
             100 if s["mode"]=="generate" else s["opacity"],s["foreground"][1:],s["accent"][1:],s["seed"],inputs]
+    if is_metal:
+        args = metal_fx.command(s,w,h,count,inputs)
     # A score stays independently editable. If there is no score, preserve the source clip audio mix.
     retain_audio = not score and any(assets[c["id"]]["sound"] for c in state["shots"])
     encode = [*base,"-f","rawvideo","-pixel_format","rgb24","-video_size",f"{w}x{h}","-framerate","24","-i","pipe:0",
@@ -211,6 +221,6 @@ def render(state, assets, folder, dest, progress):
               "-color_primaries","bt709","-color_trc","bt709","-colorspace","bt709","-color_range","tv",
               "-video_track_timescale","24000","-movflags","+faststart",dest]
     progress("Rendering procedural graphics · 0%")
-    pipeline(decode,args,encode,tmp,count,progress)
+    pipeline(decode,args,encode,tmp,count,progress, "Metal shaders" if is_metal else "Procedural graphics")
     progress("Validating generated clip")
     media.validate_video_parts(dest.parent, [(dest.name, count)])

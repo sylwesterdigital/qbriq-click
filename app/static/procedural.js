@@ -1,6 +1,6 @@
 'use strict';
 // Local clip generator, not a creative export preset. The generated video remains a normal media asset.
-const proceduralDefaults={mode:'generate',shape:'dot',pattern:'spectrum',reaction:'bands',columns:24,size:70,
+const proceduralDefaults={engine:'graphics',shader:'fluid',speed:100,scale:100,turbulence:100,mode:'generate',shape:'dot',pattern:'spectrum',reaction:'bands',columns:24,size:70,
   sensitivity:100,opacity:85,foreground:'#d7ff85',accent:'#ff466f',background:'#101115',resolution:'720p',
   seed:42,captions:true,alphabet:'QB RIQ 0123456789 +-*'};
 const proceduralChoices={
@@ -12,9 +12,12 @@ const proceduralChoices={
 };
 let lastProcedural=null;
 const fxOptions=(key,value)=>proceduralChoices[key].map(([v,n])=>`<option value="${v}" ${v===value?'selected':''}>${esc(n)}</option>`).join('');
-function proceduralPanel(){
+async function proceduralPanel(){
   stop();
   if(activeJob())return jobPanel();
+  const pidBefore=project.id;
+  let metal=false; try{metal=(await api("/api/procedural-capabilities")).metal===true;}catch(e){}
+  if(project.id!==pidBefore)return;
   const pid=project.id, snapshot=structuredClone(S.shots), idx=pictureIndexAtHead(), clip=S.shots[idx], item=clip&&A[clip.id];
   const test=readExportRange(), head=roundTime(pos), selected=clip?{start:roundTime(clipStart(idx,'video')),duration:clip.duration}:null;
   const scopes={head:{start:head,duration:roundTime(Math.min(120,1200-head,S.duration||8))}};
@@ -23,24 +26,30 @@ function proceduralPanel(){
   const scope=test?'range':selected?'clip':'head';
   const saved=item?.proceduralGeneration||(lastProcedural?.project===pid?lastProcedural.settings:null);
   const defaults={...proceduralDefaults,...saved};
+  if(!metal){defaults.engine="graphics";if(defaults.mode==="distort")defaults.mode="overlay";}
   if(!saved)defaults.mode=clip||test?'overlay':'generate';
   show('Procedural FX',`<form id="proceduralForm" class="stack proceduralForm">
     <div class="finishGrid">
       <label>Target<select id="fxScope">${Object.keys(scopes).map(k=>`<option value="${k}" ${k===scope?'selected':''}>${({head:'From playhead',clip:'Current clip',range:'Timeline IN / OUT'})[k]}</option>`).join('')}</select></label>
-      <label>Output<select id="fx_mode">${fxOptions('mode',defaults.mode)}</select></label>
+      <label ${metal?'':'hidden'}>Engine<select id="fx_engine"><option value="graphics">Graphics</option>${metal?`<option value="metal" ${defaults.engine==='metal'?'selected':''}>Metal shaders · GPU</option>`:''}</select></label>
+      <label>Output<select id="fx_mode">${fxOptions('mode',defaults.mode)}${metal?`<option value="distort" ${defaults.mode==='distort'?'selected':''}>Distort existing pictures</option>`:''}</select></label>
       <label>Start (s)<input type="number" id="fxStart" min="0" max="1199.9" step=".001"></label>
       <label>Duration (s)<input type="number" id="fxDuration" min=".1" max="120" step=".001"></label>
     </div>
+    <div id="fxMetalControls" class="finishGrid">
+      <label>Shader<select id="fx_shader">${['fluid','swirl','waves','fractal','tunnel','kaleidoscope','plasma','vortex','fire','cycle'].map(v=>`<option value="${v}" ${v===defaults.shader?'selected':''}>${v==='cycle'?'Continuous transitions':v[0].toUpperCase()+v.slice(1)}</option>`).join('')}</select></label>
+      ${[['speed','Speed (%)',0],['scale','Scale (%)',10],['turbulence','Turbulence (%)',0]].map(([id,label,min])=>`<label>${label}<input type="number" id="fx_${id}" min="${min}" max="400" step="1" value="${defaults[id]}"></label>`).join('')}
+    </div>
     <div class="finishGrid">
-      <label>Shape<select id="fx_shape">${fxOptions('shape',defaults.shape)}</select></label>
-      <label>Pattern<select id="fx_pattern">${fxOptions('pattern',defaults.pattern)}</select></label>
+      <label id="fxShapeWrap">Shape<select id="fx_shape">${fxOptions('shape',defaults.shape)}</select></label>
+      <label id="fxPatternWrap">Pattern<select id="fx_pattern">${fxOptions('pattern',defaults.pattern)}</select></label>
       <label>Audio reaction<select id="fx_reaction">${fxOptions('reaction',defaults.reaction)}</select></label>
       <label>Resolution<select id="fx_resolution">${fxOptions('resolution',defaults.resolution)}</select></label>
       ${[['columns','Grid columns',4,64],['size','Shape size (%)',10,100],['sensitivity','Sensitivity (%)',0,200],['opacity','Overlay opacity (%)',10,100],['seed','Seed',0,4294967295]].map(([id,label,min,max])=>`<label id="fxWrap_${id}">${label}<input type="number" id="fx_${id}" min="${min}" max="${max}" step="1" value="${defaults[id]}"></label>`).join('')}
     </div>
-    <div class="fxColours">${[['foreground','Foreground'],['accent','Accent'],['background','Background']].map(([id,label])=>`<label id="fxWrap_${id}">${label}<input type="color" id="fx_${id}" value="${esc(defaults[id])}"></label>`).join('')}</div>
+    <div class="fxColours" id="fxColours">${[['foreground','Foreground'],['accent','Accent'],['background','Background']].map(([id,label])=>`<label id="fxWrap_${id}">${label}<input type="color" id="fx_${id}" value="${esc(defaults[id])}"></label>`).join('')}</div>
     <label id="fxAlphabetLabel">ASCII character set<input id="fx_alphabet" maxlength="120" value="${esc(defaults.alphabet)}"></label>
-    <label class="captionCheck"><input type="checkbox" id="fx_captions" ${defaults.captions?'checked':''}>React to timed caption words</label>
+    <label class="captionCheck" id="fxCaptionWrap"><input type="checkbox" id="fx_captions" ${defaults.captions?'checked':''}>React to timed caption words</label>
     <small id="fxCaptionStatus"></small>
     <div id="fxNotice" role="status" class="small"></div>
     <div class="actions"><button type="button" class="subtle" data-act="close">Cancel</button><button id="fxRender" type="submit" class="primary">${icon('Sparkles')}Render local clip</button></div>
@@ -62,15 +71,21 @@ function proceduralPanel(){
     return settings;
   }
   function refresh(){
+    const isMetal=$('#fx_engine').value==='metal';
+    const distort=mode.querySelector('option[value="distort"]');if(distort)distort.hidden=distort.disabled=!isMetal;
+    if(!isMetal&&mode.value==='distort')mode.value='overlay';
     const a=roundTime(start.valueAsNumber),d=roundTime(duration.valueAsNumber),s=readSettings();
-    $('#fxWrap_opacity').hidden=s.mode!=='overlay';$('#fxWrap_background').hidden=s.mode==='overlay';
-    $('#fxAlphabetLabel').hidden=!['ascii','mixed'].includes(s.shape);
+    $('#fxMetalControls').hidden=!isMetal;
+    for(const id of ['fxShapeWrap','fxPatternWrap','fxWrap_columns','fxWrap_size','fxWrap_seed','fxCaptionWrap'])$('#'+id).hidden=isMetal;
+    $('#fxWrap_foreground').hidden=$('#fxWrap_accent').hidden=isMetal;
+    $('#fxWrap_opacity').hidden=s.mode==='generate';$('#fxWrap_background').hidden=s.mode!=='generate'||isMetal;
+    $('#fxAlphabetLabel').hidden=isMetal||!['ascii','mixed'].includes(s.shape);
     const captions=usableCaptions();
-    $('#fxCaptionStatus').textContent=s.captions?(captions.length?'Words follow saved caption intervals; word timing is distributed inside each caption.':'No aligned captions; audio reaction still works.'):'Caption reaction off.';
+    $('#fxCaptionStatus').textContent=isMetal?'Metal uses audio modulation; caption glyphs are available in Graphics.':s.captions?(captions.length?'Words follow saved caption intervals; word timing is distributed inside each caption.':'No aligned captions; audio reaction still works.'):'Caption reaction off.';
     let note=timecode(a)+' – '+timecode(a+d)+' · '+d.toFixed(3)+' s · 24 fps · local render, no API charges';
     let valid=Number.isFinite(a)&&Number.isFinite(d)&&a>=0&&d>=.1&&d<=120&&a+d<=1200.00001;
     if(!valid)note='Choose a 0.1–120 second range inside the 20-minute timeline.';
-    if(s.mode==='overlay'&&a+d>total()+.00001){valid=false;note='Overlay needs existing picture footage across this range. Choose Generate instead.';}
+    if(s.mode!=='generate'&&a+d>total()+.00001){valid=false;note='Overlay needs existing picture footage across this range. Choose Generate instead.';}
     if(valid)try{artworkSequence(snapshot,[{start:a,end:a+d}],new Map([[0,'generated']]),null);}catch(e){valid=false;note=e.message;}
     button.disabled=!valid||!!activeJob();
     $('#fxNotice').textContent=note;
