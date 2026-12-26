@@ -63,6 +63,8 @@ class StoryboardTests(unittest.TestCase):
         result=self.result(r.json["id"])
         self.assertEqual(result["status"],"completed")
         self.assertEqual(result["result"]["captions"][0]["text"],"Dzień dobry")
+        job=next(j for j in self.c.get(self.url+"/jobs").json["items"] if j["id"]==r.json["id"])
+        self.assertEqual((job["engine"],job["captionParts"],job["captionTotal"],job["captionCount"]),("whisper",1,1,1))
 
     def test_single_caption_plan_and_price(self):
         self.save_draft([dict(start=2,end=4,text="First"),dict(start=8,end=11,text="Second")],group=2)

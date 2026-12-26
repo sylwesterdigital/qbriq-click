@@ -547,6 +547,10 @@ def create_app(root=None, public=None):
         items = [dict(row) for row in db.execute(
             """SELECT id,kind,status,output,message,price,created,updated,remote,
             json_extract(state,'$.prompt') AS prompt, json_extract(state,'$.storyboard.model') AS model,
+            CASE WHEN kind='caption' THEN COALESCE(json_extract(state,'$.storyboardTask.engine'),'meta') END AS engine,
+            CASE WHEN kind='caption' THEN COALESCE(json_extract(state,'$.storyboardResult.parts'),0) END AS captionParts,
+            CASE WHEN kind='caption' THEN json_array_length(state,'$.storyboardResult.captions') END AS captionCount,
+            CASE WHEN kind='caption' THEN json_extract(state,'$.storyboardResult.totalParts') END AS captionTotal,
             cancel_requested, json_extract(state,'$.burstResult.generated') AS burstGenerated,
             json_extract(state,'$.burstResult.published') AS burstPublished,
             json_extract(state,'$.burstTask.count') AS burstCount

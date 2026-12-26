@@ -1257,23 +1257,31 @@ function jobModelLabel(job) {
   if (job.kind === 'burst') return 'DreamShaper 7 LCM · Local burst';
   if (job.kind === 'procedural') return 'Procedural FX · local';
   if (job.kind === 'align') return 'Muse Spark · Meta';
-  if (job.kind === 'caption') return 'Muse Voice · Meta';
+  if (job.kind === 'caption') return job.engine === 'whisper' ? 'Local Whisper' : job.engine === 'meta' ? 'Muse Voice · Meta' : 'Caption engine unknown';
   return '';
+}
+function jobStatusLabel(job) {
+  if (job.kind === 'caption' && job.captionTotal > 0) {
+    return `${job.captionParts || 0}/${job.captionTotal} · ${job.captionCount || 0} captions${job.status === 'failed' ? ' · Failed' : job.status === 'completed' ? ' · Ready' : ''}`;
+  }
+  return job.status === 'completed' ? 'Results' : job.status === 'failed' ? 'Job failed' : (job.message || 'Processing');
 }
 function jobsUI() {
   const running = activeJob(),
-    latest = project.jobs[0];
+    latest = running || project.jobs[0];
   $('#progress').hidden = !running;
   if (running)
     $('#progress').innerHTML =
       icon('LoaderCircle', 'spin') + esc([jobModelLabel(running), running.message || 'Waiting for worker'].filter(Boolean).join(' · '));
   $('#jobLink').hidden = !latest;
-  if (latest)
+  if (latest) {
+    $('#jobLink').title = [jobModelLabel(latest), latest.message || latest.status].filter(Boolean).join(' · ');
     $('#jobLink').innerHTML =
       icon(
         running ? 'LoaderCircle' : latest.status === 'completed' ? 'Check' : 'TriangleAlert',
         running ? 'spin' : '',
-      ) + esc([jobModelLabel(latest), running ? 'Processing' : latest.status === 'completed' ? 'Results' : 'Job failed'].filter(Boolean).join(' · '));
+      ) + '<span>' + esc([jobModelLabel(latest), jobStatusLabel(latest)].filter(Boolean).join(' · ')) + '</span>';
+  }
   $('#make').disabled = !!running;
   updateImageDirectorJob();
   if(typeof burstJobUI==='function')burstJobUI();

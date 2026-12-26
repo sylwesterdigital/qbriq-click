@@ -1,5 +1,8 @@
 # Release history
 
+## v0.2.106
+- Display actual caption engine in job status and history, expose completed chunks and caption count, and constrain timeline status and placement controls to prevent wrapping.
+
 ## v0.2.105
 - Add private-installation local Whisper caption engine, default in the caption UI, with multilingual base model, automatic or explicit language, 180-second checkpointed chunks, on-demand runtime provisioning and no Meta fallback. Retain explicit paid Meta option and legacy API defaults. Existing captions remain until reviewed and saved.
 

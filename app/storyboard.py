@@ -348,12 +348,13 @@ def transcribe_step(client, worker, job, state, assets, tmp):
     media.write_audio(source, assets, worker.store.files, mixed, start, seconds)
     media.ff("-i", mixed, "-ac", 1, "-ar", 16000, "-c:a", "pcm_s16le", "-map_metadata", "-1", wav)
     worker.event(job["id"], "Transcribing with local Whisper" if local else "Transcribing with Muse Voice", f"part {n+1}/{steps}")
-    worker.change(job["id"], status="preparing" if local else "submitting", message=f"Transcribing vocals · part {n+1}/{steps}")
+    worker.change(job["id"], status="preparing" if local else "submitting", message=f"Transcribing with {'Local Whisper' if local else 'Muse Voice'} · part {n+1}/{steps}")
     response = {"turns": whisper_transcribe(wav, tmp, state["storyboardTask"]["language"])} if local else client.transcribe(wav)
     rows = result["captions"] + turn_captions(response.get("turns"), start, seconds)
     check(len(rows) <= MAX_CAPTIONS, "More than 600 captions detected. Use a shorter soundtrack.")
     result["captions"] = captions(rows, duration)
     result["parts"] = n+1
+    result["totalParts"] = steps
     done = n+1 == steps
     check(not done or rows, "No timestamped vocals detected. Import SRT/VTT or enter captions manually.")
     worker.change(job["id"], state=dumps(state), status="completed" if done else "waiting",

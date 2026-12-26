@@ -94,7 +94,7 @@ const storyboardSourceMatches = (clips) => storyboardSourceKey(clips || []) === 
 const storyboardLength = (clips) => Math.round(clips.reduce((n, c) => n + c.duration, 0)*1000)/1000;
 const storyboardTime = (n) => String(Math.round(n*1000)/1000);
 const storyboardJobName = (j) => ({
-  caption: 'Vocal transcription · ' + money(j.price),
+  caption: (j.engine==='whisper'?'Local Whisper':j.engine==='meta'?'Muse Voice · Meta':'Vocal transcription') + ' · ' + money(j.price),
   align: 'Lyrics correction · Muse Spark',
   storyboard: (storyModels[j.model]||'Storyboard') + ' · ' + money(j.price),
   export: 'MP4 export',

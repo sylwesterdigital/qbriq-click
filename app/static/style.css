@@ -2658,3 +2658,11 @@ dialog.fxDialog {width:min(1080px,96vw);max-height:94dvh;}
 #fxDock .fxParameter {min-width:0;min-height:24px;}
 
 #frame #fxFrames video{position:absolute;inset:0;}
+
+/* Keep job status on one line; full status is available in its tooltip and Jobs. */
+#jobLink { white-space: nowrap; text-overflow: ellipsis; min-width: 0; max-width: 220px; flex-shrink: 1; }
+#jobLink svg { flex-shrink: 0; }
+
+#timeline #jobLink { flex: 0 1 260px; min-width: 100px; max-width: 260px; height: 28px; }
+#jobLink span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#timeline #assetPlacement, #timeline #assetPlacementLength { width: auto; max-width: 150px; min-width: 0; flex: 0 1 auto; }

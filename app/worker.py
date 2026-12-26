@@ -223,6 +223,8 @@ class Worker:
         state = json.loads(job["state"])
         if job["kind"] == "storyboard" and state.get("storyboard",{}).get("model","meta") != "meta":
             self._job_kind = "local" if state["storyboard"].get("model") == dreamshaper.MODEL else "openai" if state["storyboard"].get("model") in openai_images.MODELS else "xai"
+        if job["kind"] == "caption" and state.get("storyboardTask", {}).get("engine") == "whisper":
+            self._job_kind = "local"
         secret = ""
         preserved = self.store.finished_export(ident) if job["kind"] == "export" else None
         try:
