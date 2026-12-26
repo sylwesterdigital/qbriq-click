@@ -157,3 +157,7 @@ Distort mode uses shader-specific inverse coordinate maps with bilinear sampling
  v0.2.97 serializes all native renderer command arguments before subprocess execution.
 
 Metal source-footage rendering supports depth-tested points, instanced voxels and columns, triangulated mesh, ribbons and shaded sphere sprites. Depth is derived from luminance, RGB channels, procedural noise or audio, not inferred scene depth. Camera orientation, orbit, zoom, grid density, object size and audio depth are adjustable in the existing inspector. Geometry replaces the flat shader/halftone pass; overlay preserves source pixels outside geometry. Native Metal execution requires platform validation.
+
+
+### v0.2.98 — Post-processing
+Add 14 stackable Metal post-processing passes with independent intensity, fixed processing order and previous-frame history. Pixel sorting is a directional brightness streak approximation; slit scan uses one previous frame. Native Metal validation pending.

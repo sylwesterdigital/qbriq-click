@@ -1,5 +1,8 @@
 # Release history
 
+## v0.2.98
+- Add 14 stackable Metal post-processing passes with independent intensity, fixed processing order and previous-frame history. Pixel sorting is a directional brightness streak approximation; slit scan uses one previous frame. Native Metal validation pending.
+
 ## v0.2.97
 - Serialize native Metal command arguments to strings at the command boundary, fixing the macOS geometry regression test subprocess TypeError.
 - Update argument layout tests and assert subprocess-compatible argument types on all hosts.

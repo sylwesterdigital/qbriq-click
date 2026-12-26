@@ -48,8 +48,12 @@ def normalize(raw):
     v = raw.get("alphabet", out["alphabet"])
     check(isinstance(v, str) and 1 <= len(v) <= 120 and bool(v.strip()), "Enter 1–120 ASCII characters.")
     out["alphabet"] = ascii_text(v) or DEFAULT["alphabet"]
+    for key in metal_fx.POST_KEYS:
+        v = raw.get(key, 0)
+        check(type(v) is int and 0 <= v <= 100, "Invalid post effect strength.")
+        out[key] = v if out["engine"] == "metal" else 0
     check(out["htLow"] < out["htHigh"], "Colour range low must be below high.")
-    check(out["shader"] != "source" or (out["engine"] == "metal" and out["mode"] != "generate" and (out["halftone"] != "off" or out["geometry"] != "off")), "Source halftone needs footage and a mark shape.")
+    check(out["shader"] != "source" or (out["engine"] == "metal" and out["mode"] != "generate" and (out["halftone"] != "off" or out["geometry"] != "off" or any(out[k] for k in metal_fx.POST_KEYS))), "Source halftone needs footage and a mark shape.")
     check(out["mode"] != "distort" or out["engine"] == "metal", "Distortion requires Metal.")
     check(out["geometry"] == "off" or (out["engine"] == "metal" and out["mode"] != "generate"), "3D geometry requires Metal and source footage.")
     if out["engine"] == "metal":

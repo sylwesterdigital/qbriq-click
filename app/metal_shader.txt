@@ -430,3 +430,24 @@ fragment float4 geoPoint(GeoOut in [[stage_in]],float2 uv [[point_coord]],consta
  if(int(a[40])==5)shade=.35+.65*max(0.0,dot(float3(q.x,-q.y,sqrt(max(0.0,1-r))),normalize(float3(-.4,.6,1))));
  return float4(in.color*shade,1);
 }
+
+kernel void postFX(device const uchar *src [[buffer(0)]],device uchar *dst [[buffer(1)]],device const uchar *history [[buffer(2)]],constant float *a [[buffer(3)]],uint2 xy [[thread_position_in_grid]]){
+ uint w=uint(a[0]),h=uint(a[1]);if(xy.x>=w||xy.y>=h)return;
+ float2 p=float2(xy),sz=float2(w,h),q=(p-sz*.5)/float(h);float k=a[3],t=a[4];int mode=int(a[2]);
+ float3 c=sampleRGB(src,w,h,p),v=c;float l=dot(c,float3(.2126,.7152,.0722));
+ if(mode==0){float2 d=q*float(h)*.12*k;v=float3(sampleRGB(src,w,h,p+d).r,c.g,sampleRGB(src,w,h,p-d).b);}
+ if(mode==1){v=sampleRGB(src,w,h,p+q*dot(q,q)*float(h)*k*2);}
+ if(mode==2){float2 cell=floor(p/max(4.0,60*k));float2 d=float2(hash2(cell),hash2(cell+float2(17.0)))-.5;v=sampleRGB(src,w,h,p+d*float(h)*.18*k);}
+ if(mode==3){float3 glow=float3(0);for(int j=0;j<8;j++){float ang=float(j)*.785398;float3 s=sampleRGB(src,w,h,p+float2(cos(ang),sin(ang))*float(h)*.025*k);glow+=max(s-.55,float3(0));}v=c+glow*.35*k*float3(1.2,.8,.65);}
+ if(mode==4)v=mix(c,.5+.5*cos(6.283185*(l*2+t*.2+float3(0,.33,.67))),k);
+ if(mode==5){float3 d=sampleRGB(src,w,h,p+float2(2,2))-sampleRGB(src,w,h,p-float2(2,2));v=mix(c,clamp(.5+d*3,float3(0),float3(1)),k);}
+ if(mode==6)v=mix(c,select(c,1-c,c>.5),k);
+ if(mode==7)v=mix(c,.5+.5*cos(l*25+float3(0,.5,1.0)+t),k);
+ if(mode==8)v=mix(c,float3(smoothstep(.08,.22,abs(fract(l*12)-.5))),k);
+ if(mode==9){float levels=max(2.0,round(24-22*k));v=round(c*(levels-1))/(levels-1);}
+ if(mode==10)v=mix(c,sampleRGB(history,w,h,p),k*step(fract(t*.6+p.y/float(h)),.55));
+ if(mode==11)v=mix(c,sampleRGB(history,w,h,sz*.5+(p-sz*.5)*.97),k*.92);
+ if(mode==12){float3 best=c;for(int j=1;j<=16;j++){float3 s=sampleRGB(src,w,h,p-float2(float(j)*k*3,0));if(dot(s,float3(.2126,.7152,.0722))>dot(best,float3(.2126,.7152,.0722)))best=s;}v=mix(c,best,k);}
+ if(mode==13)v=mix(c,sampleRGB(history,w,h,p),k*.9);
+ uint i=(xy.y*w+xy.x)*3;v=clamp(v,float3(0),float3(1));dst[i]=uchar(v.r*255+.5);dst[i+1]=uchar(v.g*255+.5);dst[i+2]=uchar(v.b*255+.5);
+}

@@ -34,7 +34,7 @@ class MetalTests(unittest.TestCase):
             s=procedural.normalize(dict(engine='metal',shader='swirl',mode='distort',distortionStrength=strength,opacity=10))
             with patch('metal_fx.executable',return_value=(None,Path('/renderer'))):
                 args=metal_fx.command(s,720,720,24,Path('/features'))
-                self.assertEqual(len(args),58)
+                self.assertEqual(len(args),72)
                 self.assertTrue(all(isinstance(arg,str) for arg in args))
                 self.assertEqual(args[42],str(strength))
                 self.assertEqual(args[9],"1")
@@ -62,3 +62,10 @@ class MetalTests(unittest.TestCase):
                 self.assertEqual(len(result.stdout),len(source))
                 self.assertNotEqual(result.stdout,source)
                 self.assertGreater(len(set(result.stdout)),10)
+
+    def test_post_argument_layout(self):
+        s=procedural.normalize(dict(engine='metal',mode='distort',shader='source',post0=75,post13=40))
+        with patch('metal_fx.executable',return_value=(None,Path('/renderer'))):
+            args=metal_fx.command(s,64,64,2,Path('/features'))
+            self.assertEqual(args[58:],['75']+['0']*12+['40'])
+        with self.assertRaises(model.Problem): procedural.normalize({'post0':101})

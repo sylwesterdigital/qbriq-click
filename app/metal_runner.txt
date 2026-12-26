@@ -3,8 +3,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
+#include <string.h>
 int main(int argc,const char **argv){ @autoreleasepool {
- if(argc!=58)return 2;
+ if(argc!=72)return 2;
  int w=atoi(argv[2]),h=atoi(argv[3]),count=atoi(argv[4]),mode=atoi(argv[5]);
  if(w<1||h<1||w>4096||h>4096||count<1||mode<0||mode>10)return 2;
  NSError *err=nil; id<MTLDevice> dev=MTLCreateSystemDefaultDevice(); if(!dev)return 3;
@@ -23,6 +24,9 @@ int main(int argc,const char **argv){ @autoreleasepool {
  id<MTLCommandQueue> queue=[dev newCommandQueue]; size_t bytes=(size_t)w*h*3;
  id<MTLBuffer> input=[dev newBufferWithLength:bytes options:MTLResourceStorageModeShared], output=[dev newBufferWithLength:bytes options:MTLResourceStorageModeShared];
  if(!pipe||!queue||!input||!output)return 3;
+ id<MTLComputePipelineState> post=[dev newComputePipelineStateWithFunction:[lib newFunctionWithName:@"postFX"] error:&err];
+ id<MTLBuffer> scratch=[dev newBufferWithLength:bytes options:MTLResourceStorageModeShared], history=[dev newBufferWithLength:bytes options:MTLResourceStorageModeShared];
+ if(!post||!scratch||!history)return 3;
  FILE *features=fopen(argv[12],"r"); if(!features)return 4;
  float clock=0; char line[1024];
  for(int n=0;n<count;n++){ @autoreleasepool {
@@ -44,6 +48,16 @@ int main(int argc,const char **argv){ @autoreleasepool {
  NSUInteger x=pipe.threadExecutionWidth,y=MAX(1,MIN(8,pipe.maxTotalThreadsPerThreadgroup/x));
  [enc dispatchThreads:MTLSizeMake(w,h,1) threadsPerThreadgroup:MTLSizeMake(x,y,1)]; [enc endEncoding]; [cmd commit]; [cmd waitUntilCompleted]; if(cmd.status!=MTLCommandBufferStatusCompleted)return 3;
  }
+ if(n==0)memcpy(history.contents,output.contents,bytes);
+ for(int effect=0;effect<14;effect++){
+ float amount=atof(argv[58+effect])/100.0f;if(amount<=0)continue;
+ float p[]={w,h,effect,amount,clock,strength};
+ id<MTLCommandBuffer> pc=[queue commandBuffer];id<MTLComputeCommandEncoder> pe=[pc computeCommandEncoder];
+ [pe setComputePipelineState:post];[pe setBuffer:output offset:0 atIndex:0];[pe setBuffer:scratch offset:0 atIndex:1];[pe setBuffer:history offset:0 atIndex:2];[pe setBytes:p length:sizeof(p) atIndex:3];
+ NSUInteger px=post.threadExecutionWidth,py=MAX(1,MIN(8,post.maxTotalThreadsPerThreadgroup/px));[pe dispatchThreads:MTLSizeMake(w,h,1) threadsPerThreadgroup:MTLSizeMake(px,py,1)];[pe endEncoding];[pc commit];[pc waitUntilCompleted];if(pc.status!=MTLCommandBufferStatusCompleted)return 3;
+ id<MTLBuffer> swap=output;output=scratch;scratch=swap;
+ }
+ memcpy(history.contents,output.contents,bytes);
  if(fwrite(output.contents,1,bytes,stdout)!=bytes)return 4; clock+=atof(argv[6])*(1+0.3f*strength)/24; fprintf(stderr,"FRAME %d\n",n+1);
  }} fclose(features); return fflush(stdout)==0?0:4;
 }}
