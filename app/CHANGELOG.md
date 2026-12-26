@@ -1,5 +1,8 @@
 # Release history
 
+## v0.2.104
+- Rebuild re-encoded audio timestamps from decoded samples to avoid AAC timing drift. Report input estimate and converted duration with release identifier on duration rejection. Existing 20-minute limit retained.
+
 ## v0.2.103
 - Validate audio duration after bounded conversion instead of rejecting raw AAC bitrate-based estimates. Preserve valid recordings and reject decoded audio exceeding the existing 20-minute limit; remove partial output on failure. Audio conversion timeout increased to 420 seconds.
 

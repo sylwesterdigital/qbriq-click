@@ -11,6 +11,7 @@ class AudioDurationTests(unittest.TestCase):
             with patch.object(media,'probe',side_effect=[({},True,1250),({},True,1190)]), patch.object(media,'ff',side_effect=lambda *args,**kw: Path(args[-1]).touch()) as convert, patch.object(media,'waveform',return_value=[]):
                 result=media.ingest(folder/'source.aac','audio',folder,'valid','16:9')
                 self.assertEqual(result['duration'],1190)
+                self.assertIn('asetpts=N/SR/TB',convert.call_args.args)
                 self.assertEqual(convert.call_args.args[convert.call_args.args.index('-t')+1],'1201')
     def test_over_limit_rejected_and_cleaned(self):
         with tempfile.TemporaryDirectory() as tmp:

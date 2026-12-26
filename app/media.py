@@ -361,13 +361,17 @@ def ingest(path, kind, folder, ident, ratio, native=False, progress=lambda stage
                 audio = ["-c:a", "copy"]
             else:
                 audio = ["-c:a", "libmp3lame", "-b:a", "256k", "-ar", "48000", "-ac", "2"]
-            ff(*source(path), *CLEAN, "-vn", "-map", "0:a:0", "-t", "1201", *audio, dest, timeout=420)
+            # Rebuild timestamps from decoded samples for re-encoded audio. Raw AAC
+            # demuxer timestamps can drift with bitrate or malformed timing metadata.
+            timing = [] if "copy" in audio else ["-af", "asetpts=N/SR/TB"]
+            ff(*source(path), *CLEAN, "-vn", "-map", "0:a:0", *timing,
+               "-t", "1201", *audio, dest, timeout=420)
         progress("Validating converted media")
         video, sound, duration = probe(dest)
         # Raw AAC duration estimates can be wrong for variable bitrate audio.
         # Validate the converted stream, with a bounded one-second overflow sentinel.
         if kind == "audio" and duration > 1200.1:
-            raise MediaError("Audio uploads can be up to 20 minutes (decoded duration exceeds 20:00).")
+            raise MediaError(f"Audio uploads can be up to 20 minutes (v0.2.104: converted duration {duration:.3f}s; input estimate {d:.3f}s).")
         if kind != "image" and duration < 0.08:
             raise MediaError("This recording is empty.")
         if kind != "audio":
