@@ -171,7 +171,7 @@ async function storyboardQueue(kind, button, extra={}) {
   if (button.disabled || activeJob()) return tell('Wait for the current job to finish.');
   const chosenModel=extra.model??S.storyboard?.model??'meta';
   if(kind==='storyboard'&&(!chosenModel||!storyModelAvailable(chosenModel)))return tell('Choose an available image model.');
-  const useLocal=kind==='storyboard'&&storyLocal(chosenModel);
+  const useLocal=(kind==='storyboard'&&storyLocal(chosenModel))||(kind==='caption'&&extra.engine==='whisper');
   const useOpenai=kind==='storyboard'&&storyOpenai(chosenModel);
   const useXai=kind==='storyboard'&&!useLocal&&!useOpenai&&(extra.model||S.storyboard?.model||'meta')!=='meta';
   // Generation and resume buttons display the price or variable API billing before the user clicks.
@@ -234,8 +234,8 @@ async function storyboardPanel(jobId=null, captionsOnly=false) {
   show(captionsOnly?'Captions':'Lyrics storyboard', `<div id="storyboardEditor" class="stack">
     <div class="captionGenerateBox stack">
       <div class="row"><div><strong>Edited soundtrack</strong><div class="small">${timecode(duration)} · ${S.music.length} audio ${S.music.length===1?'clip':'clips'}</div></div></div>
-      <div class="row captionActionRow"><button id="transcribeSong" class="primary" ${running||duration<.1||!me.hasKey?'disabled':''}>${icon('AudioLines')}Generate captions · ${money(Math.ceil(duration/200))}</button>${!me.hasKey?action('settings','Add Meta API key','Settings'):''}</div>
-      <p class="small">Muse Voice Transcribe · estimated charge · sends the edited audio to Meta for automatic timestamped transcription. Singing and estimated phrase boundaries need review. No images or video are generated.</p>
+      <div class="row captionActionRow"><label>Caption engine<select id="captionEngine">${me.local?'<option value="whisper">Local Whisper · no API fees</option>':''}<option value="meta">Meta Muse Voice</option></select></label><label>Language<select id="captionLanguage"><option value="auto">Auto detect</option><option value="pl">Polish</option><option value="en">English</option><option value="de">German</option><option value="fr">French</option><option value="es">Spanish</option></select></label><button id="transcribeSong" class="primary" ${running||duration<.1||(!me.local&&!me.hasKey)?'disabled':''}>${icon('AudioLines')}Generate captions · ${me.local?'Local':money(Math.ceil(duration/200))}</button></div>
+      <p class="small">Local Whisper runs on the private server; first use may download the runtime and model. No automatic paid fallback. Review singing and phrase boundaries. Meta is optional.</p>
       ${draft.captions.length?'<p class="small">Existing timeline captions remain unchanged until you review and save new ones.</p>':''}
     </div>
     ${running ? `<div class="note">${esc(running.message||running.status)} · open Results for live progress</div>` : ''}
@@ -401,7 +401,14 @@ async function storyboardPanel(jobId=null, captionsOnly=false) {
     const button=e.currentTarget;button.disabled=true;
     try{await saveDraft();if(captionsOnly&&button.isConnected)hide();tell('Captions saved to timeline.');}catch(ex){report(ex);}finally{button.disabled=false;}
   };
-  $('#transcribeSong').onclick=()=>storyboardQueue('caption',$('#transcribeSong'),{cents:Math.ceil(duration/200)});
+  $('#captionEngine').onchange=()=>{
+    const local=$('#captionEngine').value==='whisper';
+    $('#captionLanguage').disabled=!local;
+    $('#transcribeSong').innerHTML=icon('AudioLines')+'Generate captions · '+(local?'Local':money(Math.ceil(duration/200)));
+    $('#transcribeSong').disabled=!!running||duration<.1||(!local&&!me.hasKey);
+  };
+  $('#captionEngine').onchange();
+  $('#transcribeSong').onclick=()=>{const engine=$('#captionEngine').value;storyboardQueue('caption',$('#transcribeSong'),{engine,language:$('#captionLanguage').value,cents:engine==='whisper'?0:Math.ceil(duration/200)});};
   $('#alignLyrics').onclick=async(e)=>{
     const button=e.currentTarget, lyrics=$('#storyLyrics').value.trim();
     button.disabled=true;

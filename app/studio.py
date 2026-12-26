@@ -1274,7 +1274,9 @@ def create_app(root=None, public=None):
                 uses_openai = kind == "storyboard" and state.get("storyboard",{}).get("model") in storyboard.openai_images.MODELS
                 uses_xai = kind == "storyboard" and state.get("storyboard",{}).get("model") in storyboard.xai.MODELS
                 uses_local = kind == "storyboard" and state.get("storyboard",{}).get("model") == dreamshaper.MODEL
-                if uses_local:
+                if kind == "caption" and state.get("storyboardTask", {}).get("engine") == "whisper":
+                    check(not public, "Local captions are available on private installations only.", 403)
+                elif uses_local:
                     check(dreamshaper.status(public)["available"], "Local image generation is unavailable on this system.", 503)
                 elif uses_openai:
                     check(store.provider_key(db,g.user["id"],"openai"),"Add your OpenAI API key in Settings.")

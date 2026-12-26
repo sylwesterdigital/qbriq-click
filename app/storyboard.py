@@ -4,6 +4,8 @@ import json
 import math
 import time
 import tempfile
+import subprocess
+import sys
 from pathlib import Path
 
 import media
@@ -231,8 +233,12 @@ def enqueue_task(kind, state, assets, obj):
         return batch_price(draft, shots)
     check(length(source) >= 0.1, "Add a soundtrack to the timeline first.")
     if kind == "caption":
-        state["storyboardTask"] = {}
-        return price_for_caption(source)
+        engine = obj.get("engine", "meta")
+        check(engine in ("meta", "whisper"), "Choose a caption engine.")
+        language = obj.get("language", "auto")
+        check(language in ("auto", "pl", "en", "de", "fr", "es"), "Choose a caption language.")
+        state["storyboardTask"] = dict(engine=engine, language=language)
+        return 0 if engine == "whisper" else price_for_caption(source)
     draft = state.get("storyboard")
     check(draft and draft["captions"], "Review and save some captions first.")
     check(draft["source"] == source, "The soundtrack changed. Transcribe again or review caption timing.")
@@ -262,7 +268,7 @@ def enqueue_task(kind, state, assets, obj):
 
 def turn_captions(turns, offset, duration):
     """Retain detected turn timestamps. Split long turns into estimated phrase timings."""
-    check(isinstance(turns, list), "Meta returned no timestamped transcription.")
+    check(isinstance(turns, list), "Caption engine returned no timestamped transcription.")
     items = []
     for turn in turns:
         if not isinstance(turn, dict):
@@ -298,24 +304,52 @@ def turn_captions(turns, offset, duration):
     return rows
 
 
+def whisper_transcribe(wav, tmp, language):
+    from motion_stage.personas.speech import executable
+    cli = executable()
+    if not cli:
+        # Provision in the managed Python environment only when explicitly requested.
+        try:
+            subprocess.run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
+                            "openai-whisper==20250625"], check=True, timeout=900)
+        except (subprocess.SubprocessError, OSError) as exc:
+            raise Problem("Local Whisper provisioning failed. Check runtime logs; no Meta request sent.") from exc
+        cli = executable()
+    check(cli, "Local Whisper runtime unavailable; no Meta request sent.")
+    cmd = [cli, str(wav), "--model", "base", "--device", "cpu", "--fp16", "False",
+           "--task", "transcribe", "--output_format", "json", "--output_dir", str(tmp),
+           "--verbose", "False", "--condition_on_previous_text", "False"]
+    if language != "auto":
+        cmd += ["--language", language]
+    try:
+        subprocess.run(cmd, check=True, timeout=1800)
+        data = json.loads((tmp / (wav.stem + ".json")).read_text())
+        return [{"startMs": r["start"]*1000, "endMs": r["end"]*1000, "transcript": r["text"]}
+                for r in data["segments"]]
+    except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError) as exc:
+        raise Problem("Local Whisper transcription failed. Check runtime logs; no Meta request sent.") from exc
+
+
 def transcribe_step(client, worker, job, state, assets, tmp):
     source = music(state, assets)
     duration = length(source)
     # 540s at 16kHz mono PCM is below the 32 MB and 10 minute API limits.
     result = state.setdefault("storyboardResult", {"captions": [], "parts": 0})
     n = result["parts"]
-    steps = math.ceil(duration / 540)
+    local = state.get("storyboardTask", {}).get("engine") == "whisper"
+    chunk = 180 if local else 540
+    steps = math.ceil(duration / chunk)
     check(n < steps, "Transcription has already completed.")
-    start = n*540
-    seconds = min(540, duration-start)
+    start = n*chunk
+    seconds = min(chunk, duration-start)
     worker.event(job["id"], "Preparing soundtrack", f"part {n+1}/{steps}")
     worker.change(job["id"], status="preparing", message=f"Mixing soundtrack · part {n+1}/{steps}")
     mixed, wav = tmp / "mix.wav", tmp / "speech.wav"
     media.write_audio(source, assets, worker.store.files, mixed, start, seconds)
     media.ff("-i", mixed, "-ac", 1, "-ar", 16000, "-c:a", "pcm_s16le", "-map_metadata", "-1", wav)
-    worker.event(job["id"], "Transcribing with Muse Voice", f"part {n+1}/{steps}")
-    worker.change(job["id"], status="submitting", message=f"Transcribing vocals · part {n+1}/{steps}")
-    response = client.transcribe(wav)
+    worker.event(job["id"], "Transcribing with local Whisper" if local else "Transcribing with Muse Voice", f"part {n+1}/{steps}")
+    worker.change(job["id"], status="preparing" if local else "submitting", message=f"Transcribing vocals · part {n+1}/{steps}")
+    response = {"turns": whisper_transcribe(wav, tmp, state["storyboardTask"]["language"])} if local else client.transcribe(wav)
     rows = result["captions"] + turn_captions(response.get("turns"), start, seconds)
     check(len(rows) <= MAX_CAPTIONS, "More than 600 captions detected. Use a shorter soundtrack.")
     result["captions"] = captions(rows, duration)

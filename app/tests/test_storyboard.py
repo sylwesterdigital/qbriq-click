@@ -51,6 +51,19 @@ class StoryboardTests(unittest.TestCase):
         self.assertEqual(r.status_code,200,r.json)
         return self.project()["state"]
 
+    def test_local_caption_no_meta(self):
+        with self.store.db(True) as db:
+            db.execute("UPDATE users SET token=NULL")
+        r=self.queue("caption",0,engine="whisper",language="pl")
+        self.assertEqual(r.status_code,202,r.json)
+        with patch("storyboard.whisper_transcribe",return_value=[dict(startMs=1000,endMs=2000,transcript="Dzień dobry")]) as transcribe:
+            w=worker.Worker(self.store,lambda token: self.fail("Meta client invoked"))
+            self.assertTrue(w.step())
+            self.assertEqual(transcribe.call_args.args[2],"pl")
+        result=self.result(r.json["id"])
+        self.assertEqual(result["status"],"completed")
+        self.assertEqual(result["result"]["captions"][0]["text"],"Dzień dobry")
+
     def test_single_caption_plan_and_price(self):
         self.save_draft([dict(start=2,end=4,text="First"),dict(start=8,end=11,text="Second")],group=2)
         r=self.queue("storyboard",1,captionIndex=1)

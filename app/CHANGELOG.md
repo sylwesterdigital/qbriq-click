@@ -1,5 +1,8 @@
 # Release history
 
+## v0.2.105
+- Add private-installation local Whisper caption engine, default in the caption UI, with multilingual base model, automatic or explicit language, 180-second checkpointed chunks, on-demand runtime provisioning and no Meta fallback. Retain explicit paid Meta option and legacy API defaults. Existing captions remain until reviewed and saved.
+
 ## v0.2.104
 - Rebuild re-encoded audio timestamps from decoded samples to avoid AAC timing drift. Report input estimate and converted duration with release identifier on duration rejection. Existing 20-minute limit retained.
 

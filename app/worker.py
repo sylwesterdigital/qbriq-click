@@ -277,6 +277,10 @@ class Worker:
                     secret = self.store.vault.decrypt(credential).decode()
                     storyboard.xai_step(xai.Client(secret), self, job, state, assets, tmp)
                     return True
+                if job["kind"] == "caption" and state.get("storyboardTask", {}).get("engine") == "whisper":
+                    self._job_kind = "local"
+                    storyboard.transcribe_step(None, self, job, state, assets, tmp)
+                    return True
                 if job["kind"] in storyboard.KINDS:
                     secret = self.store.vault.decrypt(job["token"]).decode()
                     storyboard.run(self.client(secret), self, job, state, assets, tmp)
