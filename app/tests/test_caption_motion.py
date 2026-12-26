@@ -39,6 +39,17 @@ class CaptionMotionTests(unittest.TestCase):
         self.assertGreater(v(.9),v(.05))
         self.assertLess(v(1.5),.01)
 
+    def test_fixed_left_reserves_full_caption(self):
+        row=dict(start=0,end=3,text="One two\nthree")
+        style=cc.normalize_style(dict(mode="build_left",x=8))
+        for frame in (0,24,48):
+            data=cc.caption_frame(row,frame,style)
+            self.assertEqual("".join(s for s,_ in data["segments"])+data["suffix"],row["text"])
+            box,text=cc.frame_payload(data,style,720,720)
+            self.assertIn(r"\an1\pos(57.6,676.8)",text)
+            self.assertIn(r"One two\Nthree",box)
+            if frame<48:self.assertIn(r"\alpha&HFF&",text)
+
     @unittest.skipUnless(shutil.which("node"),"Optional Node unavailable")
     def test_browser_matches_export_at_absolute_frames(self):
         script=Path(__file__).with_name("test_caption_motion.js")
@@ -62,6 +73,7 @@ class CaptionMotionTests(unittest.TestCase):
             py=cc.caption_frame(row,f,case["style"],volume)
             self.assertAlmostEqual(js["volume"],volume,places=10)
             self.assertEqual(js["frame"]["segments"],[list(x) for x in py["segments"]])
+            self.assertEqual(js["frame"]["suffix"],py["suffix"])
             for key in ("word","x","y","scale","rotation","opacity"):
                 self.assertAlmostEqual(js["frame"][key],py[key],places=9,msg=key)
 

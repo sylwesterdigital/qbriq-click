@@ -9,7 +9,7 @@ DEFAULTS = dict(visible=True, burnIn=False, size=4.5, color="#ffffff",
                 mode="line", accentColor="#baff66", entrance="none", entranceMs=240,
                 x=50, y=94, pulse=0, wander=0, rotation=0, scaleJitter=0, seed=42)
 FAMILIES = {"sans": "sans-serif", "serif": "serif", "mono": "monospace"}
-MODES = ("line", "word", "karaoke", "build")
+MODES = ("line", "word", "karaoke", "build", "build_left")
 ENTRANCES = ("none", "fade", "pop", "rise", "slide", "spin")
 RANGES = (("size", 2, 12), ("outline", 0, 6), ("backgroundOpacity", 0, 100),
           ("entranceMs", 80, 800), ("x", 8, 92), ("y", 12, 96),
@@ -99,7 +99,7 @@ def volume_sampler(clips, assets):
 
 
 def styled_position(style):
-    return (style["x"] != 50 or style["y"] != 94 or style["entrance"] != "none"
+    return (style["mode"] == "build_left" or style["x"] != 50 or style["y"] != 94 or style["entrance"] != "none"
             or any(style[k] for k in MOTION_KEYS))
 
 
@@ -127,12 +127,13 @@ def caption_frame(row, frame, style, volume=0.):
                 if mode == "word" and index == word:
                     segments = [(token, False)]
                     break
-                if mode == "build" and index > word:
+                if mode in ("build", "build_left") and index > word:
                     break
                 if mode != "word":
                     segments.append((token, index == word))
-            elif mode != "word" and not (mode == "build" and index >= word):
+            elif mode != "word" and not (mode in ("build", "build_left") and index >= word):
                 segments.append((token, False))
+    suffix = row["text"][len("".join(s for s,_ in segments)):] if mode == "build_left" else ""
     # Random targets change at word boundaries, but are eased rather than flickering per frame.
     row_ms = math.floor(row["start"]*1000+.5)
     interpolation = ease(word_progress/.48)
@@ -147,7 +148,7 @@ def caption_frame(row, frame, style, volume=0.):
     rotation = style["rotation"]*energy*target(2)
     scale = (1+style["pulse"]/100*.9*v)*(1+style["scaleJitter"]/100*.55*energy*target(3))
     opacity = 1.
-    onset = row["start"] if mode in ("line","karaoke") else row["start"]+(row["end"]-row["start"])*word/n
+    onset = row["start"] if mode in ("line","karaoke","build_left") else row["start"]+(row["end"]-row["start"])*word/n
     # Short words get a shorter entrance, so every visible word can become fully opaque.
     duration = (row["end"]-row["start"])/(n if mode in ("word","build") else 1)
     p = clamp((t-onset+1/24)/min(style["entranceMs"]/1000,max(1/24,duration*.7)))
@@ -168,7 +169,7 @@ def caption_frame(row, frame, style, volume=0.):
         rotation += 55*(1-eased)
         scale *= .65+.35*eased
         opacity = min(1,p*2)
-    return dict(segments=segments, word=word, x=clamp(x,5,95), y=clamp(y,8,97),
+    return dict(segments=segments, suffix=suffix, word=word, x=clamp(x,5,95), y=clamp(y,8,97),
                 scale=clamp(scale,.35,2.65), rotation=rotation, opacity=opacity)
 
 
@@ -195,7 +196,9 @@ def frame_payload(data, style, w, h):
     if styled_position(style):
         scale = round(data["scale"]*100)
         # CSS positive angles are clockwise; ASS uses counter-clockwise.
-        tags = (r"{\an2\pos(" + f'{data["x"]*w/100:.1f},{data["y"]*h/100:.1f})'
+        fixed = style["mode"] == "build_left"
+        x = data["x"]
+        tags = ((r"{\an1\pos(" if fixed else r"{\an2\pos(") + f'{x*w/100:.1f},{data["y"]*h/100:.1f})'
                 + rf'\fscx{scale}\fscy{scale}\frz{-data["rotation"]:.1f}' + "}")
     opacity = data["opacity"]
     alpha = round((1-opacity)*255)
@@ -212,6 +215,10 @@ def frame_payload(data, style, w, h):
                             +r"{\1c"+base[:2]+base[4:]+"}")
         else:
             coloured.append(ass_text(s))
+    if data.get("suffix"):
+        suffix = ass_text(data["suffix"])
+        plain += suffix
+        coloured.append(r"{\alpha&HFF&}"+suffix)
     return tags+bg_alpha+plain, tags+caption_alpha+"".join(coloured)
 
 

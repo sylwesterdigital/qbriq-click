@@ -14,7 +14,7 @@ const captionOptions = () => ({...captionDefaults,...S?.captionStyle});
 const usableCaptions = () => S?.storyboard?.captions?.length && storyboardSourceMatches(S.storyboard.source)
   ? S.storyboard.captions : [];
 const captionMotionKeys=['pulse','wander','rotation','scaleJitter'];
-const captionModes=[['line','Full caption'],['word','One word at a time'],['karaoke','Highlight current word'],['build','Reveal word by word']];
+const captionModes=[['line','Full caption'],['word','One word at a time'],['karaoke','Highlight current word'],['build','Reveal word by word'],['build_left','Reveal word by word · fixed left']];
 const captionEntrances=[['none','None'],['fade','Fade in'],['pop','Pop / overshoot'],['rise','Rise'],['slide','Slide in'],['spin','Spin in']];
 const ccClip=(x,a=0,b=1)=>Math.max(a,Math.min(x,b));
 const ccEase=x=>{const t=ccClip(x);return t*t*(3-2*t);};
@@ -43,12 +43,13 @@ function captionVolume(clips,assets,t){
   return [.4,.25,.16,.1,.06,.03].reduce((v,w,i)=>v+w*peak(t-i/24),0);
 }
 function captionStyledPosition(style){
-  return style.x!==50||style.y!==94||style.entrance!=='none'||captionMotionKeys.some(k=>style[k]);
+  return style.mode==='build_left'||style.x!==50||style.y!==94||style.entrance!=='none'||captionMotionKeys.some(k=>style[k]);
 }
 function captionFrame(row,frame,style,volume=0){
   const t=frame/24,tokens=row.text.match(/\S+|\s+/gu)||[],n=tokens.filter(w=>!/^\s+$/u.test(w)).length||1;
   const fraction=ccClip((t-row.start)/Math.max(.001,row.end-row.start)),word=Math.min(n-1,Math.floor(fraction*n));
-  const wordProgress=ccClip(fraction*n-word),mode=style.mode,segments=[];
+  const wordProgress=ccClip(fraction*n-word),mode=style.mode,segments=[],fixed=mode==='build_left';
+  let suffix='';
   if(mode==='line')segments.push([row.text,false]);
   else{
     let index=-1;
@@ -56,11 +57,12 @@ function captionFrame(row,frame,style,volume=0){
       if(!/^\s+$/u.test(token)){
         index++;
         if(mode==='word'&&index===word){segments.push([token,false]);break;}
-        if(mode==='build'&&index>word)break;
+        if((mode==='build'||fixed)&&index>word)break;
         if(mode!=='word')segments.push([token,index===word]);
-      }else if(mode!=='word'&&!(mode==='build'&&index>=word))segments.push([token,false]);
+      }else if(mode!=='word'&&!((mode==='build'||fixed)&&index>=word))segments.push([token,false]);
     }
   }
+  if(fixed)suffix=row.text.slice(segments.map(s=>s[0]).join('').length);
   const rowMs=Math.floor(row.start*1000+.5),interpolation=ccEase(wordProgress/.48);
   const target=channel=>{
     const a=captionRandom(style.seed,rowMs,word-1,channel),b=captionRandom(style.seed,rowMs,word,channel);
@@ -79,20 +81,22 @@ function captionFrame(row,frame,style,volume=0){
   else if(style.entrance==='rise'){y+=8*(1-eased);opacity=Math.min(1,p*2);}
   else if(style.entrance==='slide'){x-=15*(1-eased);opacity=Math.min(1,p*2);}
   else if(style.entrance==='spin'){rotation+=55*(1-eased);scale*=.65+.35*eased;opacity=Math.min(1,p*2);}
-  return {segments,word,x:ccClip(x,5,95),y:ccClip(y,8,97),scale:ccClip(scale,.35,2.65),rotation,opacity};
+  return {segments,suffix,word,x:ccClip(x,5,95),y:ccClip(y,8,97),scale:ccClip(scale,.35,2.65),rotation,opacity};
 }
 function paintCaption(el,row,frame,style,volume=0){
   if(!row){if(!el.hidden||el.dataset.captionKey){el.hidden=true;el.replaceChildren();delete el.dataset.captionKey;}return;}
   const data=captionFrame(row,frame,style,volume);
-  const key=JSON.stringify([style.mode,data.segments]);
+  const key=JSON.stringify([style.mode,data.segments,data.suffix]);
   // Rebuild only when text or highlighted word changes; avoid layout churn per frame.
   if(el.dataset.captionKey!==key){
     el.replaceChildren(...data.segments.map(([text,active])=>{
       if(!active)return document.createTextNode(text);
       const span=document.createElement('span');span.className='captionActiveWord';span.textContent=text;return span;
     }));
+    if(data.suffix){const span=document.createElement('span');span.style.visibility='hidden';span.textContent=data.suffix;el.append(span);}
     el.dataset.captionKey=key;
   }
+  el.classList.toggle('captionFixedLeft',style.mode==='build_left');
   el.classList.toggle('captionMotion',captionStyledPosition(style));
   el.style.setProperty('--cc-x',data.x/100);
   el.style.setProperty('--cc-y',data.y/100);
@@ -232,12 +236,12 @@ function captionSettings() {
     captionAppearance(demoText,style);
     for(const [id,unit] of Object.entries(units))$(`output[for="${id}"]`).textContent=$('#'+id).value+unit;
     $('#ccWordNote').hidden=style.mode==='line';
-    $('#ccAccent').disabled=!['karaoke','build'].includes(style.mode);
+    $('#ccAccent').disabled=!['karaoke','build','build_left'].includes(style.mode);
     $('#ccEntranceMs').disabled=style.entrance==='none';
     if(replay)demoStart=performance.now();
     draw(performance.now());
   }
-  form.oninput=e=>preview(['ccMode','ccEntrance'].includes(e.target.id));
+  form.oninput=e=>{if(e.target.id==='ccMode'&&$('#ccMode').value==='build_left'&&style.mode!=='build_left'&&style.x===50)$('#ccX').value=8;preview(['ccMode','ccEntrance'].includes(e.target.id));};
   $('#ccReplay').onclick=()=>preview(true);
   $('#ccShuffle').onclick=()=>{$('#ccSeed').value=crypto.getRandomValues(new Uint32Array(1))[0];preview(true);};
   const motion={none:[0,0,0,0],pulse:[65,0,0,0],kinetic:[50,14,25,45],wild:[85,32,75,90]};

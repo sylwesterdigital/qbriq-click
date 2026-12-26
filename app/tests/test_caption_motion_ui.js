@@ -4,7 +4,7 @@ const nodes=new Map(), buttons=['none','pulse','kinetic','wild'].map(k=>({datase
 const make=(id,value='')=>{
  const n={id,value,checked:false,dataset:{},hidden:false,disabled:false,children:[],style:{setProperty(k,v){this[k]=v}},
    classList:{toggle(k,on){this[k]=!!on}},replaceChildren(...children){this.children=children;},
-   setAttribute(){},reportValidity(){return false;},querySelectorAll(){return buttons;},
+   append(child){this.children.push(child);},setAttribute(){},reportValidity(){return false;},querySelectorAll(){return buttons;},
    getBoundingClientRect(){return {left:10,top:20,width:200,height:300}},
    setPointerCapture(id){this.pointer=id},hasPointerCapture(id){return this.pointer===id;}};
  Object.defineProperty(n,'valueAsNumber',{get(){return n.value===''?NaN:Number(n.value)}});
@@ -17,7 +17,7 @@ const c={console,Math,JSON,performance:{now:()=>1000},crypto:{getRandomValues:a=
  S:{ratio:'9:16',shots:[],music:[{id:'song',start:0,duration:3}],storyboard:{source:[],captions:[{start:0,end:3,text:'Silver sky burns'}]}},
  A:{song:{duration:3,sound:true,peaks:[10,20,50,90]}},pos:1.25,handlers:{},$:id=>nodes.get(id),
  esc:s=>String(s),icon:()=>'',stop:()=>{},indexAt:()=>-1,file:()=>'',storyboardSourceMatches:()=>true,
- document:{createTextNode:text=>({textContent:text}),createElement:()=>({textContent:'',className:''})},
+ document:{createTextNode:text=>({textContent:text}),createElement:()=>({textContent:'',className:'',style:{}})},
  tell:()=>{},edit:(label,fn)=>{fn();saved=c.S.captionStyle;c.syncCaptions(true);},
  hide:()=>c.cleanup(),show:(title,html)=>{
    markup=html;
@@ -60,3 +60,8 @@ c.captionSettings();node('ccReset').onclick();
 assert.equal(node('ccMode').value,'line');assert.equal(node('ccPulse').value,0);
 assert.equal(node('ccY').value,94);
 console.log('Caption controls, live highlighting, motion shortcuts, drag, apply and reset passed.');
+
+node('ccMode').value='build_left';node('captionStyleForm').oninput({target:{id:'ccMode'}});
+assert.equal(node('ccX').value,8);assert.equal(node('captionDemoText').classList.captionFixedLeft,true);
+assert.equal(node('captionDemoText').children.map(x=>x.textContent).join(''),'Silver sky burns');
+assert.equal(node('captionDemoText').children.at(-1).style.visibility,'hidden');

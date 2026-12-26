@@ -2666,3 +2666,5 @@ dialog.fxDialog {width:min(1080px,96vw);max-height:94dvh;}
 #timeline #jobLink { flex: 0 1 260px; min-width: 100px; max-width: 260px; height: 28px; }
 #jobLink span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #timeline #assetPlacement, #timeline #assetPlacementLength { width: auto; max-width: 150px; min-width: 0; flex: 0 1 auto; }
+
+.captionOverlay.captionFixedLeft { text-align:left; transform-origin:0 100%; transform:translate(0,-100%) rotate(var(--cc-rotation,0deg)) scale(var(--cc-scale,1)); max-width:min(var(--cc-visible-width,89%),calc(var(--cc-view-width,100%) * (0.945 - var(--cc-x,.055)))); }
