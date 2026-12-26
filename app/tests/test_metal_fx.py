@@ -22,6 +22,10 @@ class MetalTests(unittest.TestCase):
             with patch('metal_fx.executable',return_value=(None,Path('/renderer'))):
                 args=metal_fx.command(s,1280,720,24,Path('/features'))
                 self.assertEqual(args[5],metal_fx.SHADERS.index(shader))
-                self.assertEqual(args[-1],1)
-        for bad in ({'mode':'distort'},{'shader':'unknown'},{'speed':401}):
+                self.assertEqual(args[13],1)
+        for shape in metal_fx.HALFTONES:
+            s=procedural.normalize(dict(engine='metal',halftone=shape,halftonePitch=20,halftoneGrid='offset'))
+            with patch('metal_fx.executable',return_value=(None,Path('/renderer'))):
+                self.assertEqual(metal_fx.command(s,1280,720,24,Path('/features'))[-3:],[metal_fx.HALFTONES.index(shape),20,1])
+        for bad in ({'mode':'distort'},{'shader':'unknown'},{'speed':401},{'halftone':'bad'},{'halftonePitch':1},{'halftoneGrid':'bad'}):
             with self.assertRaises(model.Problem): procedural.normalize(bad)

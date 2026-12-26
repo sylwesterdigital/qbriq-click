@@ -322,8 +322,29 @@ float3 organicTransition(float2 p, float2 fireP, float t, float scale,
 kernel void qbriq(device const uchar *src [[buffer(0)]], device uchar *dst [[buffer(1)]], constant float *a [[buffer(2)]], uint2 xy [[thread_position_in_grid]]) {
  uint w=uint(a[0]), h=uint(a[1]); if(xy.x>=w || xy.y>=h)return;
  float aspect=float(w)/float(h); float2 p=(float2((float(xy.x)+0.5)/w,1.0-(float(xy.y)+0.5)/h)-0.5)*2; p.x*=aspect;
+ float2 sampleXY=float2(xy)+0.5, local=float2(0), cell=float2(0);
+ int shape=int(a[10]); float pitch=max(2.0,a[11]*float(h)/720.0);
+ if(shape>0){float2 g=sampleXY/pitch; float row=floor(g.y); float offset=a[12]>0.5?0.5*fmod(row,2.0):0.0;
+ g.x-=offset; cell=floor(g); local=fract(g)-0.5; sampleXY=(cell+0.5+float2(offset,0))*pitch;
+ sampleXY=clamp(sampleXY,float2(0.5),float2(w,h)-0.5); p=(float2(sampleXY.x/w,1.0-sampleXY.y/h)-0.5)*2; p.x*=aspect;}
  float3 c=organicTransition(p,p,a[2],a[3],a[4],int(a[5]),int(a[6]),aspect,a[7]);
  uint i=(xy.y*w+xy.x)*3; float3 old=float3(src[i],src[i+1],src[i+2])/255.0;
- if(a[9]>0.5){float2 q=float2(xy)+ (c.rg-0.5)*float(h)*0.12; uint2 k=uint2(clamp(q,float2(0),float2(w-1,h-1))); uint j=(k.y*w+k.x)*3; c=float3(src[j],src[j+1],src[j+2])/255.0;}
+ if(a[9]>0.5){float2 q=sampleXY-0.5+ (c.rg-0.5)*float(h)*0.12; uint2 k=uint2(clamp(q,float2(0),float2(w-1,h-1))); uint j=(k.y*w+k.x)*3; c=float3(src[j],src[j+1],src[j+2])/255.0;}
+ if(shape>0){float2 f=local, af=abs(f); float ink=clamp((1.0-dot(c,float3(0.2126,0.7152,0.0722)))*(1.0+0.45*a[13]),0.0,1.0);
+ float radius=sqrt(ink)*0.65, d=length(f);
+ if(shape==2)d=max(af.x,af.y)*1.15;
+ else if(shape==3)d=(af.x+af.y)*0.9;
+ else if(shape==4)d=max(f.y*0.95+af.x*0.58,-f.y*1.16);
+ else if(shape==5)d=min(max(af.x*3.0,af.y),max(af.y*3.0,af.x));
+ else if(shape==6)d=min(max(af.x*4.0,af.y),max(af.y*4.0,af.x));
+ else if(shape==7)d=length(f)/(0.65+0.35*cos(5.0*atan2(f.y,f.x)));
+ else if(shape==8){int glyph=int(floor(hash2(cell)*6.0));
+ if(glyph==0)d=min(max(af.x*4.0,af.y),max(af.y*4.0,af.x));
+ else if(glyph==1)d=abs(length(f)-0.24)*2.0;
+ else if(glyph==2)d=min(length(f-float2(-0.16,0)),length(f-float2(0.16,0)));
+ else if(glyph==3)d=max(af.x,af.y)*1.15;
+ else if(glyph==4)d=abs(f.x+f.y)*2.0;
+ else d=min(af.x,af.y)*2.0;}
+ float aa=max(0.5/pitch,0.004); float mark=1.0-smoothstep(radius-aa,radius+aa,d); c=mix(float3(1.0),c,mark);}
  c=clamp(mix(old,c,a[8]),0.0,1.0); dst[i]=uchar(c.r*255+0.5);dst[i+1]=uchar(c.g*255+0.5);dst[i+2]=uchar(c.b*255+0.5);
 }

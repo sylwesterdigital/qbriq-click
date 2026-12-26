@@ -1,6 +1,6 @@
 'use strict';
 // Local clip generator, not a creative export preset. The generated video remains a normal media asset.
-const proceduralDefaults={engine:'graphics',shader:'fluid',speed:100,scale:100,turbulence:100,mode:'generate',shape:'dot',pattern:'spectrum',reaction:'bands',columns:24,size:70,
+const proceduralDefaults={engine:'graphics',shader:'fluid',halftone:'off',halftonePitch:12,halftoneGrid:'straight',speed:100,scale:100,turbulence:100,mode:'generate',shape:'dot',pattern:'spectrum',reaction:'bands',columns:24,size:70,
   sensitivity:100,opacity:85,foreground:'#d7ff85',accent:'#ff466f',background:'#101115',resolution:'720p',
   seed:42,captions:true,alphabet:'QB RIQ 0123456789 +-*'};
 const proceduralChoices={
@@ -40,6 +40,11 @@ async function proceduralPanel(){
       <label>Shader<select id="fx_shader">${['fluid','swirl','waves','fractal','tunnel','kaleidoscope','plasma','vortex','fire','cycle'].map(v=>`<option value="${v}" ${v===defaults.shader?'selected':''}>${v==='cycle'?'Continuous transitions':v[0].toUpperCase()+v.slice(1)}</option>`).join('')}</select></label>
       ${[['speed','Speed (%)',0],['scale','Scale (%)',10],['turbulence','Turbulence (%)',0]].map(([id,label,min])=>`<label>${label}<input type="number" id="fx_${id}" min="${min}" max="400" step="1" value="${defaults[id]}"></label>`).join('')}
     </div>
+    <div id="fxHalftoneControls" class="finishGrid">
+      <label>Halftone<select id="fx_halftone">${['off','dot','square','diamond','triangle','cross','plus','star','glyph'].map(v=>`<option value="${v}" ${v===defaults.halftone?'selected':''}>${v[0].toUpperCase()+v.slice(1)}</option>`).join('')}</select></label>
+      <label>Halftone pitch (px at 720p)<input type="number" id="fx_halftonePitch" min="2" max="80" step="1" value="${defaults.halftonePitch}"></label>
+      <label>Halftone grid<select id="fx_halftoneGrid">${['straight','offset'].map(v=>`<option value="${v}" ${v===defaults.halftoneGrid?'selected':''}>${v}</option>`).join('')}</select></label>
+    </div>
     <div class="finishGrid">
       <label id="fxShapeWrap">Shape<select id="fx_shape">${fxOptions('shape',defaults.shape)}</select></label>
       <label id="fxPatternWrap">Pattern<select id="fx_pattern">${fxOptions('pattern',defaults.pattern)}</select></label>
@@ -76,6 +81,8 @@ async function proceduralPanel(){
     if(!isMetal&&mode.value==='distort')mode.value='overlay';
     const a=roundTime(start.valueAsNumber),d=roundTime(duration.valueAsNumber),s=readSettings();
     $('#fxMetalControls').hidden=!isMetal;
+    $('#fxHalftoneControls').hidden=!isMetal;
+    $('#fx_halftonePitch').disabled=$('#fx_halftoneGrid').disabled=!isMetal||s.halftone==='off';
     for(const id of ['fxShapeWrap','fxPatternWrap','fxWrap_columns','fxWrap_size','fxWrap_seed','fxCaptionWrap'])$('#'+id).hidden=isMetal;
     $('#fxWrap_foreground').hidden=$('#fxWrap_accent').hidden=isMetal;
     $('#fxWrap_opacity').hidden=s.mode==='generate';$('#fxWrap_background').hidden=s.mode!=='generate'||isMetal;

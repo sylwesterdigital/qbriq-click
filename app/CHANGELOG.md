@@ -1,5 +1,9 @@
 # Release history
 
+## v0.2.89
+- Add optional Metal halftone post-processing adapted from the supplied effects script: dot, square, diamond, triangle, cross, plus, star and deterministic glyphs. Adjustable pitch and straight/offset lattice, audio-reactive ink coverage, cell-centre colour sampling and antialiasing. Preserve existing shader modes and default off.
+- Expose controls only in the Metal engine; retain existing Ubuntu graphics. Native GPU execution requires macOS validation.
+
 ## v0.2.88
 - Add native Metal compute shaders from the supplied effects script to Procedural FX: Fluid, Swirl, Waves, Fractal, Tunnel, Kaleidoscope, Plasma, Vortex, Fire and continuous six-second hue/chroma transitions.
 - Probe actual Metal compilation and frame rendering on local macOS before exposing the engine. Generate, overlay or distort existing footage, with speed, scale, turbulence and soundtrack modulation. Reuse existing timeline placement, encoding and storage guards; Ubuntu retains Graphics. No new packages.
