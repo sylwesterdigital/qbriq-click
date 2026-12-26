@@ -2617,3 +2617,14 @@ kbd {
 /* Paste mode belongs to the timeline, not the generation director. */
 #timeline .pasteModeLink { flex:0 0 auto; white-space:nowrap; font-size:11px; }
 #timeline .pasteModeLink[aria-pressed="true"] { color:var(--lime); border-color:var(--lime); }
+
+/* Procedural FX: actual rendered contact sheet and direct-manipulation controls. */
+.fxPreview {position:sticky;top:0;z-index:2;background:var(--panel,#17181c);padding:12px;border:1px solid var(--line,#35363c);border-radius:10px;display:grid;gap:8px;}
+.fxPreviewHeader,.fxSlider>span {display:flex;align-items:center;justify-content:space-between;gap:8px;}
+.fxFrames {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;min-height:76px;background:#101115;border-radius:6px;overflow:hidden;align-items:center;}
+.fxFrames img {width:100%;max-height:180px;object-fit:contain;display:block;}
+.fxFrames.stale {opacity:.55;}
+.fxSlider output {font-variant-numeric:tabular-nums;color:inherit;}
+.proceduralForm .fxSlider input[type=range] {appearance:auto;accent-color:#a8d86e;padding:0;height:28px;min-height:28px;background:transparent;border:0;cursor:ew-resize;}
+.fxTime {appearance:textfield;-moz-appearance:textfield;}
+.fxTime::-webkit-inner-spin-button,.fxTime::-webkit-outer-spin-button {appearance:none;margin:0;}

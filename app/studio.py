@@ -1037,6 +1037,26 @@ def create_app(root=None, public=None):
         finally:
             busy.release()
 
+    @app.post("/api/projects/<pid>/procedural-preview")
+    def procedural_preview(pid):
+        import procedural
+        obj = data()
+        settings = procedural.normalize(obj.get("settings", {}))
+        check(not public or settings["engine"] != "metal", "Metal is local only.", 503)
+        start = number(obj.get("start"), 0, 1199.9)
+        duration = number(obj.get("duration"), .1, 120)
+        check(start + duration <= 1200.00001, "Invalid preview range.")
+        with store.db() as db:
+            row = project(db, pid)
+            assets = mapping(db, pid)
+            state = normalize(obj.get("state", json.loads(row["state"])), assets)
+        check(preview_busy.acquire(blocking=False), "Preview renderer busy; try again shortly.", 429)
+        try:
+            store.require_disk(64*1024**2)
+            return procedural.preview(state, assets, store.files, settings, start, duration)
+        finally:
+            preview_busy.release()
+
     @app.get("/api/projects/<pid>/jobs")
     def listing(pid):
         with store.db() as db:

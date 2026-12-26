@@ -224,3 +224,25 @@ def render(state, assets, folder, dest, progress):
     pipeline(decode,args,encode,tmp,count,progress, "Metal shaders" if is_metal else "Procedural graphics")
     progress("Validating generated clip")
     media.validate_video_parts(dest.parent, [(dest.name, count)])
+
+
+def preview(state, assets, folder, settings, start, duration):
+    """Render a bounded opening sample with the same pipeline and output resolution."""
+    import base64
+    import tempfile
+    length = min(duration, .5)
+    if settings["mode"] != "generate":
+        check(start + duration <= sum(c["duration"] for c in state["shots"]) + .00001,
+              "Preview requires existing pictures across the range.")
+    state = dict(state, proceduralTask=dict(settings=settings, start=start, duration=length,
+                 captions=current_rows(state, assets) if settings["captions"] else []))
+    with tempfile.TemporaryDirectory(prefix="qbriq-fx-preview-") as temp:
+        path = Path(temp) / "sample.mp4"
+        render(state, assets, folder, path, lambda _: None)
+        frames = []
+        count = max(3, math.ceil(length*24-1e-7))
+        for n in (0, count//2, count-1):
+            image = Path(temp) / f"frame-{n}.jpg"
+            media.ff("-i", path, "-vf", f"select=eq(n\\,{n}),scale=480:480:force_original_aspect_ratio=decrease", "-frames:v", "1", "-q:v", "3", image, timeout=20)
+            frames.append(base64.b64encode(image.read_bytes()).decode("ascii"))
+        return {"frames": frames, "seconds": length}

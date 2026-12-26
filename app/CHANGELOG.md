@@ -1,5 +1,10 @@
 # Release history
 
+## v0.2.90
+- Add an inline three-frame Procedural FX preview using the real selected renderer, source footage, soundtrack and output resolution. Automatically refresh after adjustments, serialize requests, discard stale results and retain the previous preview while rendering. No project media or jobs are created.
+- Replace effect parameter steppers with sliders and live numeric readouts; retain direct numeric entry for timing and seed without spinner buttons. Expand the panel and keep the preview visible while adjusting controls.
+- Bound preview samples to the opening half-second and limit concurrent server requests. Native Metal and browser interaction require platform validation.
+
 ## v0.2.89
 - Add optional Metal halftone post-processing adapted from the supplied effects script: dot, square, diamond, triangle, cross, plus, star and deterministic glyphs. Adjustable pitch and straight/offset lattice, audio-reactive ink coverage, cell-centre colour sampling and antialiasing. Preserve existing shader modes and default off.
 - Expose controls only in the Metal engine; retain existing Ubuntu graphics. Native GPU execution requires macOS validation.

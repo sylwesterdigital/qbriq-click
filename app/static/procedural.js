@@ -11,6 +11,7 @@ const proceduralChoices={
   mode:[['generate','Generate new graphics'],['overlay','Overlay on existing pictures']],
 };
 let lastProcedural=null;
+const fxSlider=(id,label,min,max,value)=>`<label class="fxSlider" id="fxWrap_${id}"><span>${label}<output id="fxValue_${id}">${value}</output></span><input type="range" id="fx_${id}" min="${min}" max="${max}" step="1" value="${value}"></label>`;
 const fxOptions=(key,value)=>proceduralChoices[key].map(([v,n])=>`<option value="${v}" ${v===value?'selected':''}>${esc(n)}</option>`).join('');
 async function proceduralPanel(){
   stop();
@@ -29,20 +30,21 @@ async function proceduralPanel(){
   if(!metal){defaults.engine="graphics";if(defaults.mode==="distort")defaults.mode="overlay";}
   if(!saved)defaults.mode=clip||test?'overlay':'generate';
   show('Procedural FX',`<form id="proceduralForm" class="stack proceduralForm">
+    <section class="fxPreview"><div class="fxPreviewHeader"><strong>Effect preview</strong><button type="button" id="fxPreviewRetry" class="subtle">Refresh</button></div><div id="fxFrames" class="fxFrames" aria-label="Three rendered frames"></div><small id="fxPreviewStatus" role="status">Preparing preview…</small></section>
     <div class="finishGrid">
       <label>Target<select id="fxScope">${Object.keys(scopes).map(k=>`<option value="${k}" ${k===scope?'selected':''}>${({head:'From playhead',clip:'Current clip',range:'Timeline IN / OUT'})[k]}</option>`).join('')}</select></label>
       <label ${metal?'':'hidden'}>Engine<select id="fx_engine"><option value="graphics">Graphics</option>${metal?`<option value="metal" ${defaults.engine==='metal'?'selected':''}>Metal shaders · GPU</option>`:''}</select></label>
       <label>Output<select id="fx_mode">${fxOptions('mode',defaults.mode)}${metal?`<option value="distort" ${defaults.mode==='distort'?'selected':''}>Distort existing pictures</option>`:''}</select></label>
-      <label>Start (s)<input type="number" id="fxStart" min="0" max="1199.9" step=".001"></label>
-      <label>Duration (s)<input type="number" id="fxDuration" min=".1" max="120" step=".001"></label>
+      <label>Start (s)<input type="number" class="fxTime" id="fxStart" min="0" max="1199.9" step=".001"></label>
+      <label>Duration (s)<input type="number" class="fxTime" id="fxDuration" min=".1" max="120" step=".001"></label>
     </div>
     <div id="fxMetalControls" class="finishGrid">
       <label>Shader<select id="fx_shader">${['fluid','swirl','waves','fractal','tunnel','kaleidoscope','plasma','vortex','fire','cycle'].map(v=>`<option value="${v}" ${v===defaults.shader?'selected':''}>${v==='cycle'?'Continuous transitions':v[0].toUpperCase()+v.slice(1)}</option>`).join('')}</select></label>
-      ${[['speed','Speed (%)',0],['scale','Scale (%)',10],['turbulence','Turbulence (%)',0]].map(([id,label,min])=>`<label>${label}<input type="number" id="fx_${id}" min="${min}" max="400" step="1" value="${defaults[id]}"></label>`).join('')}
+      ${[['speed','Speed (%)',0],['scale','Scale (%)',10],['turbulence','Turbulence (%)',0]].map(([id,label,min])=>fxSlider(id,label,min,400,defaults[id])).join('')}
     </div>
     <div id="fxHalftoneControls" class="finishGrid">
       <label>Halftone<select id="fx_halftone">${['off','dot','square','diamond','triangle','cross','plus','star','glyph'].map(v=>`<option value="${v}" ${v===defaults.halftone?'selected':''}>${v[0].toUpperCase()+v.slice(1)}</option>`).join('')}</select></label>
-      <label>Halftone pitch (px at 720p)<input type="number" id="fx_halftonePitch" min="2" max="80" step="1" value="${defaults.halftonePitch}"></label>
+      ${fxSlider("halftonePitch","Pitch (px at 720p)",2,80,defaults.halftonePitch)}
       <label>Halftone grid<select id="fx_halftoneGrid">${['straight','offset'].map(v=>`<option value="${v}" ${v===defaults.halftoneGrid?'selected':''}>${v}</option>`).join('')}</select></label>
     </div>
     <div class="finishGrid">
@@ -50,7 +52,7 @@ async function proceduralPanel(){
       <label id="fxPatternWrap">Pattern<select id="fx_pattern">${fxOptions('pattern',defaults.pattern)}</select></label>
       <label>Audio reaction<select id="fx_reaction">${fxOptions('reaction',defaults.reaction)}</select></label>
       <label>Resolution<select id="fx_resolution">${fxOptions('resolution',defaults.resolution)}</select></label>
-      ${[['columns','Grid columns',4,64],['size','Shape size (%)',10,100],['sensitivity','Sensitivity (%)',0,200],['opacity','Overlay opacity (%)',10,100],['seed','Seed',0,4294967295]].map(([id,label,min,max])=>`<label id="fxWrap_${id}">${label}<input type="number" id="fx_${id}" min="${min}" max="${max}" step="1" value="${defaults[id]}"></label>`).join('')}
+      ${[['columns','Grid columns',4,64],['size','Shape size (%)',10,100],['sensitivity','Sensitivity (%)',0,200],['opacity','Overlay opacity (%)',10,100],['seed','Seed',0,4294967295]].map(([id,label,min,max])=>id==="seed"?`<label id="fxWrap_seed">Seed<input class="fxTime" type="number" id="fx_seed" min="0" max="4294967295" step="1" value="${defaults.seed}"></label>`:fxSlider(id,label,min,max,defaults[id])).join('')}
     </div>
     <div class="fxColours" id="fxColours">${[['foreground','Foreground'],['accent','Accent'],['background','Background']].map(([id,label])=>`<label id="fxWrap_${id}">${label}<input type="color" id="fx_${id}" value="${esc(defaults[id])}"></label>`).join('')}</div>
     <label id="fxAlphabetLabel">ASCII character set<input id="fx_alphabet" maxlength="120" value="${esc(defaults.alphabet)}"></label>
@@ -58,8 +60,32 @@ async function proceduralPanel(){
     <small id="fxCaptionStatus"></small>
     <div id="fxNotice" role="status" class="small"></div>
     <div class="actions"><button type="button" class="subtle" data-act="close">Cancel</button><button id="fxRender" type="submit" class="primary">${icon('Sparkles')}Render local clip</button></div>
-  </form>`);
+  </form>`,true);
   const select=$('#fxScope'), mode=$('#fx_mode'), start=$('#fxStart'), duration=$('#fxDuration'), button=$('#fxRender');
+  const frames=$('#fxFrames'), previewStatus=$('#fxPreviewStatus');
+  let timer, running=false, generation=0, queued=null, closed=false;
+  cleanup=()=>{closed=true;clearTimeout(timer);};
+  async function runPreview(){
+    if(closed||running||!queued)return;
+    const request=queued;queued=null;running=true;
+    previewStatus.textContent='Rendering three sample frames…';
+    try{
+      const result=await api('/api/projects/'+pid+'/procedural-preview','POST',request.payload);
+      if(!closed&&project.id===pid&&request.generation===generation){
+        frames.replaceChildren(...result.frames.map((src,i)=>{const img=document.createElement('img');img.src='data:image/jpeg;base64,'+src;img.alt='Rendered sample '+(i+1);return img;}));
+        frames.classList.remove('stale');previewStatus.textContent='Opening '+result.seconds.toFixed(2)+' s · actual renderer · soundtrack response';
+      }
+    }catch(e){if(!closed&&project.id===pid&&request.generation===generation)previewStatus.textContent=e.message;}
+    finally{running=false;if(queued&&!closed)runPreview();}
+  }
+  function schedulePreview(valid,settings,a,d){
+    generation++;clearTimeout(timer);queued=null;frames.classList.add('stale');
+    if(!valid){previewStatus.textContent='Choose a valid range to preview.';return;}
+    const request={generation,payload:{settings,start:a,duration:d,state:structuredClone(S)}};
+    previewStatus.textContent='Settings changed · updating preview…';
+    timer=setTimeout(()=>{queued=request;runPreview();},450);
+  }
+  $('#fxPreviewRetry').onclick=()=>refresh();
   function syncScope(){
     const s=scopes[select.value];
     start.value=s.start;duration.value=s.duration;
@@ -90,12 +116,14 @@ async function proceduralPanel(){
     const captions=usableCaptions();
     $('#fxCaptionStatus').textContent=isMetal?'Metal uses audio modulation; caption glyphs are available in Graphics.':s.captions?(captions.length?'Words follow saved caption intervals; word timing is distributed inside each caption.':'No aligned captions; audio reaction still works.'):'Caption reaction off.';
     let note=timecode(a)+' – '+timecode(a+d)+' · '+d.toFixed(3)+' s · 24 fps · local render, no API charges';
-    let valid=Number.isFinite(a)&&Number.isFinite(d)&&a>=0&&d>=.1&&d<=120&&a+d<=1200.00001;
+    let valid=Object.values(s).every(v=>typeof v!=='number'||Number.isFinite(v))&&Number.isFinite(a)&&Number.isFinite(d)&&a>=0&&d>=.1&&d<=120&&a+d<=1200.00001;
     if(!valid)note='Choose a 0.1–120 second range inside the 20-minute timeline.';
     if(s.mode!=='generate'&&a+d>total()+.00001){valid=false;note='Overlay needs existing picture footage across this range. Choose Generate instead.';}
     if(valid)try{artworkSequence(snapshot,[{start:a,end:a+d}],new Map([[0,'generated']]),null);}catch(e){valid=false;note=e.message;}
     button.disabled=!valid||!!activeJob();
     $('#fxNotice').textContent=note;
+    for(const [key,value] of Object.entries(s)){const out=$('#fxValue_'+key);if(out)out.textContent=value;}
+    schedulePreview(valid,s,a,d);
   }
   select.onchange=syncScope;
   $('#proceduralForm').oninput=refresh;
