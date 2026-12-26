@@ -10,10 +10,13 @@ const proceduralChoices={
   resolution:[['720p','720p class'],['1080p','Full HD']],
   mode:[['generate','Generate new graphics'],['overlay','Overlay on existing pictures']],
 };
-let lastProcedural=null;
+let lastProcedural=null, fxSession=null;
+function closeProcedural(){if(fxSession)fxSession.close();}
+function syncProcedural(){if(fxSession)fxSession.sync();}
 const fxSlider=(id,label,min,max,value)=>`<div class="fxParameter" id="fxWrap_${id}"><label for="fx_${id}">${label}</label><div class="fxScrub"><input type="number" class="fxTime" id="fx_${id}" min="${min}" max="${max}" step="1" value="${value}" aria-label="${label}"><button type="button" class="fxGrip" data-fx-scrub="${id}" aria-label="Drag to adjust ${label}" title="Drag horizontally to adjust; Shift for fine control">↔</button></div></div>`;
 const fxOptions=(key,value)=>proceduralChoices[key].map(([v,n])=>`<option value="${v}" ${v===value?'selected':''}>${esc(n)}</option>`).join('');
 async function proceduralPanel(){
+  if(fxSession){closeProcedural();return;}
   stop();
   if(activeJob())return jobPanel();
   const pidBefore=project.id;
@@ -29,8 +32,9 @@ async function proceduralPanel(){
   const defaults={...proceduralDefaults,...saved};
   if(!metal){defaults.engine="graphics";if(defaults.mode==="distort")defaults.mode="overlay";}
   if(!saved)defaults.mode=clip||test?'overlay':'generate';
-  show('Procedural FX',`<form id="proceduralForm" class="stack proceduralForm">
-    <section class="fxPreview"><div class="fxPreviewHeader"><strong>Effect preview</strong><button type="button" id="fxPreviewRetry" class="subtle">Refresh</button></div><div id="fxFrames" class="fxFrames" aria-label="Looping rendered preview"></div><small id="fxPreviewStatus" role="status">Preparing preview…</small></section>
+  hide();
+  const dock=document.createElement('div');dock.id='fxDock';$('#director').append(dock);$('#director').classList.add('fxMode');$('#director .bar h2').textContent='Procedural FX';
+  dock.innerHTML=`<form id="proceduralForm" class="stack proceduralForm">
     <div class="fxInspector"><section class="fxGroup"><h3>Range & output</h3><div class="finishGrid">
       <label>Target<select id="fxScope">${Object.keys(scopes).map(k=>`<option value="${k}" ${k===scope?'selected':''}>${({head:'From playhead',clip:'Current clip',range:'Timeline IN / OUT'})[k]}</option>`).join('')}</select></label>
       <label ${metal?'':'hidden'}>Engine<select id="fx_engine"><option value="graphics">Graphics</option>${metal?`<option value="metal" ${defaults.engine==='metal'?'selected':''}>Metal shaders · GPU</option>`:''}</select></label>
@@ -59,20 +63,28 @@ async function proceduralPanel(){
     <label class="captionCheck" id="fxCaptionWrap"><input type="checkbox" id="fx_captions" ${defaults.captions?'checked':''}>React to timed caption words</label>
     <small id="fxCaptionStatus"></small></section></div>
     <div class="fxFooter"><div id="fxNotice" role="status" class="small"></div>
-    <div class="actions"><button type="button" class="subtle" data-act="close">Cancel</button><button id="fxRender" type="submit" class="primary">${icon('Sparkles')}Render local clip</button></div>
+    <div class="actions"><button type="button" class="subtle" id="fxClose">Close</button><button id="fxRender" type="submit" class="primary">${icon('Sparkles')}Render local clip</button></div>
     </div>
-  </form>`,true);
+  </form>`;
   const select=$('#fxScope'), mode=$('#fx_mode'), start=$('#fxStart'), duration=$('#fxDuration'), button=$('#fxRender');
-  modal.classList.add('fxDialog');
+  const toolbar=document.createElement('div');toolbar.id='fxViewerTools';toolbar.innerHTML='<button type="button" class="subtle compact" id="fxCompare">Original</button><small id="fxPreviewStatus" role="status">Preparing preview…</small>';$('#view .bar').append(toolbar);
+  const frames=document.createElement('div');frames.id='fxFrames';$('#frame').append(frames);
+  let compare=false;
+  $('#fxCompare').onclick=()=>{compare=!compare;frames.hidden=compare;$('#fxCompare').textContent=compare?'Show FX':'Original';};
+  $('#fxClose').onclick=closeProcedural;
+  for(const group of dock.querySelectorAll('.fxGroup')){const heading=group.querySelector('h3');const details=document.createElement('details');details.className='fxGroup';details.open=heading.textContent==='Shader'||heading.textContent==='Range & output';const summary=document.createElement('summary');summary.textContent=heading.textContent;details.append(summary);heading.remove();while(group.firstChild)details.append(group.firstChild);if(group.id)details.id=group.id;group.replaceWith(details);}
+  const extra=$('#fxHalftoneExtra');for(const [title,ids] of [['Geometry',['htSize','htAngle','htRotation']],['Tone & texture',['htContrast','htThreshold','htSoftness','htExposure','htPixel','htSharp','htInvert']],['Colour',['htSaturation','htHue','htLow','htHigh','htInk','htForeground','htBackground']],['Motion & blend',['htMotion','htAudio','htOpacity','htBlend']]]){const group=document.createElement('details');group.className='fxSubgroup';const summary=document.createElement('summary');summary.textContent=title;group.append(summary);const grid=document.createElement('div');grid.className='finishGrid';group.append(grid);for(const id of ids){const el=$('#fxWrap_'+id)||$('#fx_'+id).closest('label');grid.append(el);}extra.append(group);}
+
   for(const grip of document.querySelectorAll('#proceduralForm [data-fx-scrub]')){
     const input=$('#fx_'+grip.dataset.fxScrub);let drag=null;
     grip.addEventListener('pointerdown',e=>{if(e.button!==0||input.disabled)return;drag={x:e.clientX,value:input.valueAsNumber};grip.setPointerCapture(e.pointerId);e.preventDefault();});
     grip.addEventListener('pointermove',e=>{if(!drag)return;const step=e.shiftKey ? .2 :Math.max(1,(+input.max- +input.min)/180);input.value=Math.round(Math.max(+input.min,Math.min(+input.max,drag.value+(e.clientX-drag.x)*step)));refresh();});
     for(const event of ['pointerup','pointercancel','lostpointercapture'])grip.addEventListener(event,()=>{drag=null;});
   }
-  const frames=$('#fxFrames'), previewStatus=$('#fxPreviewStatus');
+  const previewStatus=$('#fxPreviewStatus');
   let timer, running=false, generation=0, queued=null, closed=false;
-  cleanup=()=>{closed=true;clearTimeout(timer);modal.classList.remove('fxDialog');};
+  let lastHead=pos, previewUrl=null;
+  fxSession={close(){closed=true;clearTimeout(timer);if(previewUrl)URL.revokeObjectURL(previewUrl);frames.remove();toolbar.remove();dock.remove();$('#director').classList.remove('fxMode');fxSession=null;imageDirectorKey='';imageDirector();},sync(){if(project.id!==pid){closeProcedural();return;}if(pictureSignature(snapshot)!==pictureSignature(S.shots)){closeProcedural();return;}if(!playing&&Math.abs(pos-lastHead)>.04){lastHead=pos;refresh();}}};
   async function runPreview(){
     if(closed||running||!queued)return;
     const request=queued;queued=null;running=true;
@@ -80,7 +92,7 @@ async function proceduralPanel(){
     try{
       const result=await api('/api/projects/'+pid+'/procedural-preview','POST',request.payload);
       if(!closed&&project.id===pid&&request.generation===generation){
-        const video=document.createElement('video');video.src='data:video/mp4;base64,'+result.video;video.muted=true;video.loop=true;video.autoplay=true;video.playsInline=true;video.controls=true;frames.replaceChildren(video);
+        const video=document.createElement('video');const bytes=Uint8Array.from(atob(result.video),c=>c.charCodeAt(0));const url=URL.createObjectURL(new Blob([bytes],{type:'video/mp4'}));video.src=url;video.muted=true;video.loop=true;video.autoplay=true;video.playsInline=true;video.onloadeddata=()=>{if(closed||request.generation!==generation){URL.revokeObjectURL(url);return;}if(previewUrl)URL.revokeObjectURL(previewUrl);previewUrl=url;frames.replaceChildren(video);video.play().catch(()=>{});};video.onerror=()=>{URL.revokeObjectURL(url);if(!closed)previewStatus.textContent='Preview playback failed';};
         frames.classList.remove('stale');previewStatus.textContent='Loop · '+result.seconds.toFixed(2)+' s · soundtrack response';
       }
     }catch(e){if(!closed&&project.id===pid&&request.generation===generation)previewStatus.textContent=e.message;}
@@ -89,11 +101,11 @@ async function proceduralPanel(){
   function schedulePreview(valid,settings,a,d){
     generation++;clearTimeout(timer);queued=null;frames.classList.add('stale');
     if(!valid){previewStatus.textContent='Choose a valid range to preview.';return;}
-    const request={generation,payload:{settings,start:a,duration:d,state:structuredClone(S)}};
+    const sample=Math.max(a,Math.min(pos,a+d-Math.min(d,1.5)));const request={generation,payload:{settings,start:sample,duration:Math.min(d,a+d-sample),state:structuredClone(S)}};
     previewStatus.textContent='Settings changed · updating preview…';
     timer=setTimeout(()=>{queued=request;runPreview();},450);
   }
-  $('#fxPreviewRetry').onclick=()=>refresh();
+
   function syncScope(){
     const s=scopes[select.value];
     start.value=s.start;duration.value=s.duration;
@@ -152,7 +164,7 @@ async function proceduralPanel(){
         timeline:snapshot,start:a,duration:d,settings});
       if(project.id!==pid)return;
       lastProcedural={project:pid,settings};
-      pending.add(r.id);hide();tell('Procedural clip queued · follow progress in Jobs.');await poll();
+      pending.add(r.id);closeProcedural();tell('Procedural clip queued · follow progress in Jobs.');await poll();
     }catch(ex){report(ex);button.disabled=false;button.textContent='Render local clip';}
   };
 }

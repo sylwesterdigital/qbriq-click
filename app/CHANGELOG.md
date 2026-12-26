@@ -1,5 +1,10 @@
 # Release history
 
+## v0.2.93
+- Move Procedural FX into the existing director and composition frame; remove the modal and duplicate preview.
+- Group halftone controls, preserve parameters, add original comparison and refresh the looping rendered sample after paused scrubbing. Use MP4 Blob URLs and keep the prior sample until the next loads.
+- Native Metal and browser interaction require validation.
+
 ## v0.2.92
 - Replace static samples with a muted looping MP4 preview of up to 1.5 seconds, downscaled to 480 pixels after rendering.
 - Expand Metal halftone with source-only mode, mark geometry, tone, colour, motion, audio modulation and blend controls. Sharpness adjusts mark edges.

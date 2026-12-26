@@ -193,6 +193,7 @@ async function init() {
 async function openProject(id, resume = false) {
   if (project) await flush();
   const next = await api('/api/projects/' + id);
+  if(typeof closeProcedural==='function')closeProcedural();
   const view = resume && {
     lane, selected, pos, zoom, scroll: $('#scroll').scrollLeft, mediaScroll: $('#assets').scrollTop,
     multiClips: new Set(multiClips), selectionAnchor,
@@ -567,6 +568,7 @@ function sync(force = false) {
   syncMusic(force);
   syncCaptions(force || changed);
   moveNeedle();
+  if(typeof syncProcedural==='function')syncProcedural();
   if(!playing)imageDirector();
 }
 function stop() {

@@ -907,6 +907,7 @@ function openImageAtPlayhead(){
 }
 Object.assign(handlers,{imageAtPlayhead:openImageAtPlayhead});
 function imageDirector(){
+  if(typeof fxSession!=='undefined'&&fxSession)return;
   const panel=$('#imageDirector'), index=pictureIndexAtHead(), clip=S.shots[index], asset=clip&&A[clip.id];
   if(!panel)return;
   const continuation=typeof currentBurstContinuation==='function'?currentBurstContinuation():null;
