@@ -13,7 +13,32 @@ const proceduralChoices={
 let lastProcedural=null, fxSession=null;
 function closeProcedural(){if(fxSession)fxSession.close();}
 function syncProcedural(){if(fxSession)fxSession.sync();}
-const fxSlider=(id,label,min,max,value)=>`<div class="fxParameter" id="fxWrap_${id}"><label for="fx_${id}">${label}</label><div class="fxScrub"><input type="number" class="fxTime" id="fx_${id}" min="${min}" max="${max}" step="1" value="${value}" aria-label="${label}"><button type="button" class="fxGrip" data-fx-scrub="${id}" aria-label="Drag to adjust ${label}" title="Drag horizontally to adjust; Shift for fine control">↔</button></div></div>`;
+const fxSlider=(id,label,min,max,value)=>`<div class="fxParameter" id="fxWrap_${id}"><label for="fx_${id}">${label}</label><div class="fxScrub"><input type="number" class="fxTime" id="fx_${id}" min="${min}" max="${max}" step="1" value="${value}" aria-label="${label}"><button type="button" class="fxGrip" data-fx-scrub="${id}" aria-label="Drag to adjust ${label}">↔</button></div></div>`;
+// Incremental drag preserves the value when Shift changes mid-gesture.
+function bindFxScrub(grip,input){
+  let drag=null;
+  const update=value=>{
+    const next=Math.round(Math.max(+input.min,Math.min(+input.max,value)));
+    if(input.valueAsNumber===next)return;
+    input.value=next;input.dispatchEvent(new Event('input',{bubbles:true}));
+  };
+  grip.addEventListener('pointerdown',e=>{
+    if(e.button!==0||input.disabled||drag)return;
+    drag={id:e.pointerId,x:e.clientX,value:Number.isFinite(input.valueAsNumber)?input.valueAsNumber:+input.min};
+    grip.setPointerCapture(e.pointerId);e.preventDefault();
+  });
+  grip.addEventListener('pointermove',e=>{
+    if(!drag||drag.id!==e.pointerId)return;
+    const rate=Math.max(1,(+input.max- +input.min)/180)*(e.shiftKey?.1:1);
+    drag.value=Math.max(+input.min,Math.min(+input.max,drag.value+(e.clientX-drag.x)*rate));
+    drag.x=e.clientX;update(drag.value);
+  });
+  for(const event of ['pointerup','pointercancel','lostpointercapture'])grip.addEventListener(event,e=>{if(drag?.id===e.pointerId)drag=null;});
+  grip.addEventListener('keydown',e=>{
+    if(input.disabled||!['ArrowLeft','ArrowRight','ArrowDown','ArrowUp'].includes(e.key))return;
+    e.preventDefault();update((Number.isFinite(input.valueAsNumber)?input.valueAsNumber:+input.min)+(['ArrowLeft','ArrowDown'].includes(e.key)?-1:1)*(e.shiftKey?10:1));
+  });
+}
 const fxOptions=(key,value)=>proceduralChoices[key].map(([v,n])=>`<option value="${v}" ${v===value?'selected':''}>${esc(n)}</option>`).join('');
 async function proceduralPanel(){
   if(fxSession){closeProcedural();return;}
@@ -76,10 +101,7 @@ async function proceduralPanel(){
   const extra=$('#fxHalftoneExtra');for(const [title,ids] of [['Geometry',['htSize','htAngle','htRotation']],['Tone & texture',['htContrast','htThreshold','htSoftness','htExposure','htPixel','htSharp','htInvert']],['Colour',['htSaturation','htHue','htLow','htHigh','htInk','htForeground','htBackground']],['Motion & blend',['htMotion','htAudio','htOpacity','htBlend']]]){const group=document.createElement('details');group.className='fxSubgroup';const summary=document.createElement('summary');summary.textContent=title;group.append(summary);const grid=document.createElement('div');grid.className='finishGrid';group.append(grid);for(const id of ids){const el=$('#fxWrap_'+id)||$('#fx_'+id).closest('label');grid.append(el);}extra.append(group);}
 
   for(const grip of document.querySelectorAll('#proceduralForm [data-fx-scrub]')){
-    const input=$('#fx_'+grip.dataset.fxScrub);let drag=null;
-    grip.addEventListener('pointerdown',e=>{if(e.button!==0||input.disabled)return;drag={x:e.clientX,value:input.valueAsNumber};grip.setPointerCapture(e.pointerId);e.preventDefault();});
-    grip.addEventListener('pointermove',e=>{if(!drag)return;const step=e.shiftKey ? .2 :Math.max(1,(+input.max- +input.min)/180);input.value=Math.round(Math.max(+input.min,Math.min(+input.max,drag.value+(e.clientX-drag.x)*step)));refresh();});
-    for(const event of ['pointerup','pointercancel','lostpointercapture'])grip.addEventListener(event,()=>{drag=null;});
+    bindFxScrub(grip,$('#fx_'+grip.dataset.fxScrub));
   }
   const previewStatus=$('#fxPreviewStatus');
   let timer, running=false, generation=0, queued=null, closed=false;

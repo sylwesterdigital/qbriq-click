@@ -1,5 +1,9 @@
 # Release history
 
+## v0.2.94
+- Fix compact FX numeric scrubber sizing, clipped focus outlines and obstructive hover tooltips.
+- Preserve drag continuity when Shift changes, clamp at bounds, support keyboard adjustment and retain direct entry.
+
 ## v0.2.93
 - Move Procedural FX into the existing director and composition frame; remove the modal and duplicate preview.
 - Group halftone controls, preserve parameters, add original comparison and refresh the looping rendered sample after paused scrubbing. Use MP4 Blob URLs and keep the prior sample until the next loads.
