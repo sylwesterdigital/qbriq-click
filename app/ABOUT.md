@@ -151,3 +151,9 @@ Procedural FX numeric controls use compact editable fields with bounded horizont
 
 ### Spatial distortion (v0.2.95)
 Distort mode uses shader-specific inverse coordinate maps with bilinear sampling and mirrored edges, independent distortion strength and full compositing. The existing overlay mode retains its opacity control. Native Metal execution requires macOS validation.
+
+### 3D pixel geometry (v0.2.96)
+
+ v0.2.97 serializes all native renderer command arguments before subprocess execution.
+
+Metal source-footage rendering supports depth-tested points, instanced voxels and columns, triangulated mesh, ribbons and shaded sphere sprites. Depth is derived from luminance, RGB channels, procedural noise or audio, not inferred scene depth. Camera orientation, orbit, zoom, grid density, object size and audio depth are adjustable in the existing inspector. Geometry replaces the flat shader/halftone pass; overlay preserves source pixels outside geometry. Native Metal execution requires platform validation.

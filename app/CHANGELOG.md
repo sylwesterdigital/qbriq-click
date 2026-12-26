@@ -1,5 +1,14 @@
 # Release history
 
+## v0.2.97
+- Serialize native Metal command arguments to strings at the command boundary, fixing the macOS geometry regression test subprocess TypeError.
+- Update argument layout tests and assert subprocess-compatible argument types on all hosts.
+
+## v0.2.96
+- Add native Metal depth-tested pixel geometry: point clouds, instanced cubes and extruded columns, triangulated surfaces, ribbons and shaded sphere sprites. Sample source RGB and derive depth from luminance, channels, noise or audio.
+- Compact existing FX inspector controls for density, depth, object size, camera angles, orbit, zoom, inversion and audio modulation. Use existing composited preview and render pipeline; geometry is an alternative to flat shader/halftone processing.
+- No MiDaS model or additional dependency. Native GPU rendering requires macOS validation.
+
 ## v0.2.95
 - Replace colour-channel displacement with shader-specific spatial warps, including rotational Swirl, bilinear sampling and mirrored edges. Add independent distortion strength (0–300%) and full-strength distortion compositing.
 - Report preview readiness only after video data loads; explicitly position the preview video inside the composition frame.

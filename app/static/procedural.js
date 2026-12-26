@@ -1,6 +1,6 @@
 'use strict';
 // Local clip generator, not a creative export preset. The generated video remains a normal media asset.
-const proceduralDefaults={distortionStrength:100,htSize:100,htAngle:0,htRotation:0,htContrast:100,htThreshold:0,htSoftness:100,htMotion:0,htAudio:45,htOpacity:100,htExposure:0,htSaturation:100,htHue:0,htLow:0,htHigh:100,htPixel:1,htSharp:0,htInk:'source',htBlend:'normal',htInvert:'no',htForeground:'#000000',htBackground:'#ffffff',engine:'graphics',shader:'fluid',halftone:'off',halftonePitch:12,halftoneGrid:'straight',speed:100,scale:100,turbulence:100,mode:'generate',shape:'dot',pattern:'spectrum',reaction:'bands',columns:24,size:70,
+const proceduralDefaults={geometry:"off",geoDepthSource:"luminance",geoGrid:64,geoDepth:100,geoSize:80,geoX:25,geoY:-25,geoZ:0,geoOrbit:15,geoZoom:100,geoAudio:50,geoInvert:"no",distortionStrength:100,htSize:100,htAngle:0,htRotation:0,htContrast:100,htThreshold:0,htSoftness:100,htMotion:0,htAudio:45,htOpacity:100,htExposure:0,htSaturation:100,htHue:0,htLow:0,htHigh:100,htPixel:1,htSharp:0,htInk:'source',htBlend:'normal',htInvert:'no',htForeground:'#000000',htBackground:'#ffffff',engine:'graphics',shader:'fluid',halftone:'off',halftonePitch:12,halftoneGrid:'straight',speed:100,scale:100,turbulence:100,mode:'generate',shape:'dot',pattern:'spectrum',reaction:'bands',columns:24,size:70,
   sensitivity:100,opacity:85,foreground:'#d7ff85',accent:'#ff466f',background:'#101115',resolution:'720p',
   seed:42,captions:true,alphabet:'QB RIQ 0123456789 +-*'};
 const proceduralChoices={
@@ -55,7 +55,7 @@ async function proceduralPanel(){
   const scope=test?'range':selected?'clip':'head';
   const saved=item?.proceduralGeneration||(lastProcedural?.project===pid?lastProcedural.settings:null);
   const defaults={...proceduralDefaults,...saved};
-  if(!metal){defaults.engine="graphics";if(defaults.mode==="distort")defaults.mode="overlay";}
+  if(!metal){defaults.engine="graphics";defaults.geometry="off";if(defaults.mode==="distort")defaults.mode="overlay";}
   if(!saved)defaults.mode=clip||test?'overlay':'generate';
   hide();
   const dock=document.createElement('div');dock.id='fxDock';$('#director').append(dock);$('#director').classList.add('fxMode');$('#director .bar h2').textContent='Procedural FX';
@@ -72,7 +72,12 @@ async function proceduralPanel(){
       ${fxSlider("distortionStrength","Distortion strength (%)",0,300,defaults.distortionStrength)}
       ${[['speed','Speed (%)',0],['scale','Scale (%)',10],['turbulence','Turbulence (%)',0]].map(([id,label,min])=>fxSlider(id,label,min,400,defaults[id])).join('')}
     </div>
-    </section><section id="fxHalftoneControls" class="fxGroup"><h3>Halftone</h3><div class="finishGrid">
+    </section><section id="fxGeometryControls" class="fxGroup"><h3>3D pixel geometry</h3><div class="finishGrid">
+<label>Geometry<select id="fx_geometry">${[['off','Off'],['points','Point cloud'],['voxels','Voxels'],['mesh','Surface mesh'],['columns','Extruded columns'],['spheres','Spheres'],['ribbons','Ribbons']].map(([v,n])=>`<option value="${v}" ${v===defaults.geometry?'selected':''}>${n}</option>`).join('')}</select></label>
+<div id="fxGeometryExtra" class="finishGrid"><label>Depth source<select id="fx_geoDepthSource">${['luminance','red','green','blue','noise','audio'].map(v=>`<option ${v===defaults.geoDepthSource?'selected':''}>${v}</option>`).join('')}</select></label>
+${[['geoGrid','Grid columns',8,128],['geoDepth','Depth (%)',0,300],['geoSize','Object size (%)',5,100],['geoX','Tilt (°)',-180,180],['geoY','Yaw (°)',-180,180],['geoZ','Roll (°)',-180,180],['geoOrbit','Orbit (°/s)',-180,180],['geoZoom','Zoom (%)',25,200],['geoAudio','Audio depth (%)',0,200]].map(([id,label,min,max])=>fxSlider(id,label,min,max,defaults[id])).join('')}
+<label>Invert depth<select id="fx_geoInvert"><option value="no">No</option><option value="yes" ${defaults.geoInvert==='yes'?'selected':''}>Yes</option></select></label></div></div>
+</section><section id="fxHalftoneControls" class="fxGroup"><h3>Halftone</h3><div class="finishGrid">
       <label>Halftone<select id="fx_halftone">${['off','dot','square','diamond','triangle','cross','plus','star','glyph'].map(v=>`<option value="${v}" ${v===defaults.halftone?'selected':''}>${v[0].toUpperCase()+v.slice(1)}</option>`).join('')}</select></label>
       ${fxSlider("halftonePitch","Pitch (px at 720p)",2,80,defaults.halftonePitch)}
       <label id="fxGridWrap">Grid<select id="fx_halftoneGrid">${['straight','offset'].map(v=>`<option value="${v}" ${v===defaults.halftoneGrid?'selected':''}>${v}</option>`).join('')}</select></label><div id="fxHalftoneExtra" class="finishGrid">${fxSlider("htSize","Mark size (%)",0,200,defaults.htSize)}${fxSlider("htAngle","Grid angle (\u00b0)",-180,180,defaults.htAngle)}${fxSlider("htRotation","Mark rotation (\u00b0)",-180,180,defaults.htRotation)}${fxSlider("htContrast","Contrast (%)",0,300,defaults.htContrast)}${fxSlider("htThreshold","Threshold (%)",0,100,defaults.htThreshold)}${fxSlider("htSoftness","Softness (%)",0,400,defaults.htSoftness)}${fxSlider("htMotion","Rotation speed (\u00b0/s)",-360,360,defaults.htMotion)}${fxSlider("htAudio","Audio size (%)",0,200,defaults.htAudio)}${fxSlider("htOpacity","Halftone opacity (%)",0,100,defaults.htOpacity)}${fxSlider("htExposure","Exposure (\u00d70.01 EV)",-300,300,defaults.htExposure)}${fxSlider("htSaturation","Saturation (%)",0,300,defaults.htSaturation)}${fxSlider("htHue","Hue (\u00b0)",-180,180,defaults.htHue)}${fxSlider("htLow","Colour low (%)",0,99,defaults.htLow)}${fxSlider("htHigh","Colour high (%)",1,100,defaults.htHigh)}${fxSlider("htPixel","Pixelation (px)",1,80,defaults.htPixel)}${fxSlider("htSharp","Sharpness (%)",0,400,defaults.htSharp)}<label>Ink<select id="fx_htInk">${["source", "custom", "mono"].map(v=>`<option value="${v}" ${v===defaults.htInk?'selected':''}>${v}</option>`).join('')}</select></label><label>Blend<select id="fx_htBlend">${["normal", "multiply", "screen"].map(v=>`<option value="${v}" ${v===defaults.htBlend?'selected':''}>${v}</option>`).join('')}</select></label><label>Invert<select id="fx_htInvert">${["no", "yes"].map(v=>`<option value="${v}" ${v===defaults.htInvert?'selected':''}>${v}</option>`).join('')}</select></label><label>Ink colour<input type="color" id="fx_htForeground" value="${esc(defaults.htForeground)}"></label><label>Paper colour<input type="color" id="fx_htBackground" value="${esc(defaults.htBackground)}"></label></div>
@@ -148,22 +153,26 @@ async function proceduralPanel(){
     const isMetal=$('#fx_engine').value==='metal';
     const distort=mode.querySelector('option[value="distort"]');if(distort)distort.hidden=distort.disabled=!isMetal;
     if(!isMetal&&mode.value==='distort')mode.value='overlay';
+    if(!isMetal)$('#fx_geometry').value='off';
+    if(isMetal&&$('#fx_geometry').value!=='off'&&mode.value==='generate')mode.value='distort';
     const a=roundTime(start.valueAsNumber),d=roundTime(duration.valueAsNumber),s=readSettings();
     $('#fxMetalControls').hidden=!isMetal;
-    $('#fxHalftoneControls').hidden=!isMetal;
+    $('#fxGeometryControls').hidden=!isMetal;$('#fxGeometryExtra').hidden=s.geometry==='off';
+    if(s.geometry!=='off')$('#fxMetalControls').hidden=true;
+    $('#fxHalftoneControls').hidden=!isMetal||s.geometry!=='off';
     $('#fxHalftoneExtra').hidden=s.halftone==='off';
     $('#fxWrap_halftonePitch').hidden=$('#fxGridWrap').hidden=s.halftone==='off';
     $('#fxCaptionStatus').hidden=isMetal;
     $('#fx_halftonePitch').disabled=$('#fx_halftoneGrid').disabled=!isMetal||s.halftone==='off';
     for(const id of ['fxShapeWrap','fxPatternWrap','fxWrap_columns','fxWrap_size','fxWrap_seed','fxCaptionWrap'])$('#'+id).hidden=isMetal;
     $('#fxColours').hidden=isMetal;$('#fxWrap_foreground').hidden=$('#fxWrap_accent').hidden=isMetal;
-    $('#fxWrap_distortionStrength').hidden=!isMetal||s.mode!=='distort'||s.shader==='source';$('#fxWrap_opacity').hidden=s.mode!=='overlay';$('#fxWrap_background').hidden=s.mode!=='generate'||isMetal;
+    $('#fxWrap_distortionStrength').hidden=!isMetal||s.mode!=='distort'||s.shader==='source';$('#fxWrap_opacity').hidden=s.mode!=='overlay';$('#fxWrap_background').hidden=s.mode!=='generate'||isMetal; if(isMetal&&s.geometry!=='off')$('#fxWrap_background').hidden=false;
     $('#fxAlphabetLabel').hidden=isMetal||!['ascii','mixed'].includes(s.shape);
     const captions=usableCaptions();
     $('#fxCaptionStatus').textContent=isMetal?'Metal uses audio modulation; caption glyphs are available in Graphics.':s.captions?(captions.length?'Words follow saved caption intervals; word timing is distributed inside each caption.':'No aligned captions; audio reaction still works.'):'Caption reaction off.';
     let note=timecode(a)+' – '+timecode(a+d)+' · '+d.toFixed(3)+' s · 24 fps · local render, no API charges';
     let valid=Object.values(s).every(v=>typeof v!=='number'||Number.isFinite(v))&&Array.from(document.querySelectorAll('#proceduralForm .fxParameter input')).every(el=>el.validity.valid)&&Number.isFinite(a)&&Number.isFinite(d)&&a>=0&&d>=.1&&d<=120&&a+d<=1200.00001;
-    if(s.htLow>=s.htHigh||(isMetal&&s.shader==='source'&&(s.mode==='generate'||s.halftone==='off')))valid=false;
+    if(s.htLow>=s.htHigh||(isMetal&&s.shader==='source'&&(s.mode==='generate'||(s.halftone==='off'&&s.geometry==='off'))))valid=false;
     if(!valid)note='Choose a 0.1–120 second range inside the 20-minute timeline.';
     if(s.mode!=='generate'&&a+d>total()+.00001){valid=false;note='Overlay needs existing picture footage across this range. Choose Generate instead.';}
     if(valid)try{artworkSequence(snapshot,[{start:a,end:a+d}],new Map([[0,'generated']]),null);}catch(e){valid=false;note=e.message;}

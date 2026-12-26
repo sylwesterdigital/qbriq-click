@@ -390,3 +390,43 @@ kernel void qbriq(device const uchar *src [[buffer(0)]], device uchar *dst [[buf
  float aa=max(0.5/pitch*a[19]/100.0/(1.0+a[29]/100.0),0.001); float mark=1.0-smoothstep(radius-aa,radius+aa,d); float3 paper=float3(a[36],a[37],a[38]); float3 inkColor=a[30]<0.5?c:(a[30]<1.5?float3(a[33],a[34],a[35]):float3(0)); c=mix(paper,inkColor,mark); if(a[31]>0.5)c=a[31]<1.5?original*c:1.0-(1.0-original)*(1.0-c); c=mix(original,c,a[22]/100.0);}
  c=clamp(mix(old,c,a[8]),0.0,1.0); dst[i]=uchar(c.r*255+0.5);dst[i+1]=uchar(c.g*255+0.5);dst[i+2]=uchar(c.b*255+0.5);
 }
+
+// Texture-sampled spatial geometry, rasterized with a real depth attachment.
+struct GeoOut { float4 position [[position]]; float3 color; float pointSize [[point_size]]; };
+float geoHeight(float3 c,float2 uv,constant float *a){
+ int source=int(a[41]); float d=dot(c,float3(.2126,.7152,.0722));
+ if(source>=1&&source<=3)d=c[source-1];
+ if(source==4)d=noise2(uv*12+a[2]*.4);
+ if(source==5)d=.5+.5*sin(uv.x*18+a[2]*3)*clamp(a[13],0.0,1.0);
+ if(a[51]>.5)d=1-d;
+ return (d-.5)*a[43]*.01*(1+a[50]*.01*a[13]);
+}
+float3 geoRotate(float3 p,constant float *a){
+ float k=.01745329252; p.yz=rot(p.yz,a[45]*k); p.xz=rot(p.xz,(a[46]+a[48]*a[2])*k); p.xy=rot(p.xy,a[47]*k); return p;
+}
+vertex GeoOut geoVertex(uint vid [[vertex_id]],uint iid [[instance_id]],device const uchar *src [[buffer(0)]],constant float *a [[buffer(2)]]){
+ uint w=uint(a[0]),h=uint(a[1]),nx=uint(a[42]),ny=max(2u,uint(round(a[42]*a[1]/a[0]))); int mode=int(a[40]);
+ bool surface=mode==3||mode==6; uint stride=surface?nx-1:nx;
+ float2 cell=float2(iid%stride,iid/stride), grid=float2(nx,ny), uv=(cell+.5)/grid;
+ float2 corners[6]={float2(0,0),float2(1,0),float2(0,1),float2(0,1),float2(1,0),float2(1,1)};
+ if(surface){uv=(cell+corners[vid]*float2(1,mode==6?.32:1)+.5)/grid;}
+ float3 color=sampleRGB(src,w,h,uv*float2(w,h)-.5);
+ float depth=geoHeight(color,uv,a); float aspect=a[0]/a[1];
+ float3 p=float3((uv.x-.5)*2*aspect,(.5-uv.y)*2,depth);
+ if(mode==2||mode==4){
+   uint face=vid/6; float2 q=corners[vid%6]-.5; float3 v;
+   if(face==0)v=float3(q,.5);else if(face==1)v=float3(q,-.5);else if(face==2)v=float3(.5,q);else if(face==3)v=float3(-.5,q);else if(face==4)v=float3(q.x,.5,q.y);else v=float3(q.x,-.5,q.y);
+   float sz=2*aspect/float(nx)*a[44]*.01;
+   if(mode==4){float bottom=-a[43]*.005;float top=max(bottom+sz*.1,depth);p.z=(top+bottom)*.5;v.z*=max(sz*.1,top-bottom)/sz;}
+   p+=v*sz; color*=face==0?1.0:face==1?.48:face==2?.8:face==3?.6:face==4?.9:.55;
+ }
+ p=geoRotate(p,a); float camera= max(.2,5-p.z); float zoom=a[49]*.01;
+ GeoOut o; o.position=float4(p.x*zoom*3/aspect,p.y*zoom*3,clamp(camera/10,0.0,1.0)*camera,camera);o.color=color;
+ o.pointSize=clamp(a[0]/float(nx)*a[44]*.01*3/camera*zoom,1.0,256.0);return o;
+}
+fragment float4 geoSolid(GeoOut in [[stage_in]]){return float4(in.color,1);}
+fragment float4 geoPoint(GeoOut in [[stage_in]],float2 uv [[point_coord]],constant float *a [[buffer(2)]]){
+ float2 q=uv*2-1;float r=dot(q,q);if(r>1)discard_fragment();float shade=1;
+ if(int(a[40])==5)shade=.35+.65*max(0.0,dot(float3(q.x,-q.y,sqrt(max(0.0,1-r))),normalize(float3(-.4,.6,1))));
+ return float4(in.color*shade,1);
+}

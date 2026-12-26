@@ -18,7 +18,7 @@ from storyboard import playhead_placement
 SHAPES = ("dot", "line", "square", "cross", "triangle", "diamond", "ascii", "mixed")
 PATTERNS = ("spectrum", "ripple", "wave", "scatter")
 REACTIONS = ("bands", "volume", "bass", "mid", "top", "accent")
-DEFAULT = dict(distortionStrength=100, htSize=100, htAngle=0, htRotation=0, htContrast=100, htThreshold=0, htSoftness=100, htMotion=0, htAudio=45, htOpacity=100, htExposure=0, htSaturation=100, htHue=0, htLow=0, htHigh=100, htPixel=1, htSharp=0, htInk="source", htBlend="normal", htInvert="no", htForeground="#000000", htBackground="#ffffff", engine="graphics", shader="fluid", halftone="off", halftonePitch=12, halftoneGrid="straight", speed=100, scale=100, turbulence=100, mode="generate", shape="dot", pattern="spectrum", reaction="bands", columns=24,
+DEFAULT = dict(geometry="off", geoDepthSource="luminance", geoGrid=64, geoDepth=100, geoSize=80, geoX=25, geoY=-25, geoZ=0, geoOrbit=15, geoZoom=100, geoAudio=50, geoInvert="no", distortionStrength=100, htSize=100, htAngle=0, htRotation=0, htContrast=100, htThreshold=0, htSoftness=100, htMotion=0, htAudio=45, htOpacity=100, htExposure=0, htSaturation=100, htHue=0, htLow=0, htHigh=100, htPixel=1, htSharp=0, htInk="source", htBlend="normal", htInvert="no", htForeground="#000000", htBackground="#ffffff", engine="graphics", shader="fluid", halftone="off", halftonePitch=12, halftoneGrid="straight", speed=100, scale=100, turbulence=100, mode="generate", shape="dot", pattern="spectrum", reaction="bands", columns=24,
                size=70, sensitivity=100, opacity=85, foreground="#d7ff85", accent="#ff466f",
                background="#101115", resolution="720p", seed=42, captions=True, alphabet="QB RIQ 0123456789 +-*")
 MAX_SECONDS = 120
@@ -28,12 +28,12 @@ SOURCE = Path(__file__).with_name("procedural_core.txt")
 def normalize(raw):
     check(isinstance(raw, dict), "Invalid procedural graphics settings.")
     out = dict(DEFAULT)
-    for key, options in (('htInk', ('source', 'custom', 'mono')), ('htBlend', ('normal', 'multiply', 'screen')), ('htInvert', ('no', 'yes')), ("engine", ("graphics", "metal")), ("shader", metal_fx.SHADERS), ("halftone", metal_fx.HALFTONES), ("halftoneGrid", ("straight", "offset")), ("mode", ("generate", "overlay", "distort")), ("shape", SHAPES),
+    for key, options in (("geometry", metal_fx.GEOMETRIES), ("geoDepthSource", metal_fx.DEPTHS), ("geoInvert", ("no","yes")), ('htInk', ('source', 'custom', 'mono')), ('htBlend', ('normal', 'multiply', 'screen')), ('htInvert', ('no', 'yes')), ("engine", ("graphics", "metal")), ("shader", metal_fx.SHADERS), ("halftone", metal_fx.HALFTONES), ("halftoneGrid", ("straight", "offset")), ("mode", ("generate", "overlay", "distort")), ("shape", SHAPES),
                          ("pattern", PATTERNS), ("reaction", REACTIONS), ("resolution", ("720p", "1080p"))):
         v = raw.get(key, out[key])
         check(isinstance(v, str) and v in options, "Choose a valid procedural graphics option.")
         out[key] = v
-    for key, lo, hi in (("distortionStrength", 0, 300), ('htSize', 0, 200), ('htAngle', -180, 180), ('htRotation', -180, 180), ('htContrast', 0, 300), ('htThreshold', 0, 100), ('htSoftness', 0, 400), ('htMotion', -360, 360), ('htAudio', 0, 200), ('htOpacity', 0, 100), ('htExposure', -300, 300), ('htSaturation', 0, 300), ('htHue', -180, 180), ('htLow', 0, 99), ('htHigh', 1, 100), ('htPixel', 1, 80), ('htSharp', 0, 400), ("halftonePitch", 2, 80), ("speed", 0, 400), ("scale", 10, 400), ("turbulence", 0, 400), ("columns", 4, 64), ("size", 10, 100), ("sensitivity", 0, 200),
+    for key, lo, hi in (("geoGrid",8,128),("geoDepth",0,300),("geoSize",5,100),("geoX",-180,180),("geoY",-180,180),("geoZ",-180,180),("geoOrbit",-180,180),("geoZoom",25,200),("geoAudio",0,200), ("distortionStrength", 0, 300), ('htSize', 0, 200), ('htAngle', -180, 180), ('htRotation', -180, 180), ('htContrast', 0, 300), ('htThreshold', 0, 100), ('htSoftness', 0, 400), ('htMotion', -360, 360), ('htAudio', 0, 200), ('htOpacity', 0, 100), ('htExposure', -300, 300), ('htSaturation', 0, 300), ('htHue', -180, 180), ('htLow', 0, 99), ('htHigh', 1, 100), ('htPixel', 1, 80), ('htSharp', 0, 400), ("halftonePitch", 2, 80), ("speed", 0, 400), ("scale", 10, 400), ("turbulence", 0, 400), ("columns", 4, 64), ("size", 10, 100), ("sensitivity", 0, 200),
                         ("opacity", 10, 100), ("seed", 0, 4294967295)):
         v = raw.get(key, out[key])
         check(type(v) is int and lo <= v <= hi, f"Procedural {key} is out of range.")
@@ -49,8 +49,9 @@ def normalize(raw):
     check(isinstance(v, str) and 1 <= len(v) <= 120 and bool(v.strip()), "Enter 1–120 ASCII characters.")
     out["alphabet"] = ascii_text(v) or DEFAULT["alphabet"]
     check(out["htLow"] < out["htHigh"], "Colour range low must be below high.")
-    check(out["shader"] != "source" or (out["engine"] == "metal" and out["mode"] != "generate" and out["halftone"] != "off"), "Source halftone needs footage and a mark shape.")
+    check(out["shader"] != "source" or (out["engine"] == "metal" and out["mode"] != "generate" and (out["halftone"] != "off" or out["geometry"] != "off")), "Source halftone needs footage and a mark shape.")
     check(out["mode"] != "distort" or out["engine"] == "metal", "Distortion requires Metal.")
+    check(out["geometry"] == "off" or (out["engine"] == "metal" and out["mode"] != "generate"), "3D geometry requires Metal and source footage.")
     if out["engine"] == "metal":
         out["captions"] = False
     return out
