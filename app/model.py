@@ -237,7 +237,7 @@ def normalize(raw, assets):
             speed = clip.get("speed", 1)
             check(type(speed) in (float, int) and speed in RATES, "Choose a supported clip speed.")
             start = number(clip.get("start", 0), 0, item["duration"])
-            length = number(clip.get("duration"), 0.01 if item["kind"] == "audio" else 0.1, 1200)
+            length = number(clip.get("duration"), 0.01 if item["kind"] == "audio" else 0.001, 1200)
             if item["kind"] == "image":
                 check(speed == 1, "Use length to adjust a still image.")
             else:

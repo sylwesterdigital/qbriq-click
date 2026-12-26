@@ -647,17 +647,7 @@ $('#clipFraming').onchange = e => {
   setClipFraming([i],e.target.value);
 };
 function appendShot(id, framing = A[id]?.origin === 'artwork' ? 'cover' : 'contain') {
-  stop();
-  const a = A[id],
-    duration = a.kind === 'image' ? S.duration : a.duration;
-  if (duration < 0.1 || total() + duration > 1200 || S.shots.length >= 180)
-    return tell('Timeline limit is 180 shots or 20 minutes.');
-  edit('Added shot', () => {
-    lane = 'video';
-    selected = S.shots.length;
-    pos = total();
-    S.shots.push({ id, start: 0, duration, ...(framing==='cover'?{fit:'cover'}:{}) });
-  });
+  return placeVisualAsset(id, framing);
 }
 async function soundtrackFromVideo(id, append = false) {
   const video = A[id];

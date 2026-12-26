@@ -1,5 +1,11 @@
 # Release history
 
+## v0.2.102
+- Add independent asset placement modes Append, Replace clip, Overwrite and Ripple insert. Overwrite preserves timing outside the selected range; duration options include one 24 fps frame, custom seconds, selected clip and IN/OUT. Allow millisecond visual fragments in saved state. Correct Metal export regression assertion to account for appended palette arguments. Clipboard mode remains independent. Browser and native Metal validation pending.
+
+## v0.2.101
+- Fix Procedural FX preview sampling at the actual playhead, update playhead and current-clip targets, hide stale preview immediately, and render a 0.75-second loop at up to 480 pixels without a second transcode. Add optional source-derived nearest palette, gradient and monochrome mapping after Metal effects, with 2–32 colours and first-frame locking. Existing colour behavior remains default. Native Metal and browser interaction validation pending.
+
 ## v0.2.100
 - Add all 14 Metal post-processing intensity controls to Custom music video export. Apply one continuous GPU pass across the selected composition after existing treatments and captions, before soundtrack muxing. Local Metal capability required; preserve timeline and default clean export. Native GPU validation pending.
 

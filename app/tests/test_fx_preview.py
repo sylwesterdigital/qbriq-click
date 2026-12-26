@@ -20,3 +20,9 @@ class FXPreviewTests(unittest.TestCase):
     def test_overlay_without_footage_rejected(self):
         with self.assertRaises(model.Problem):
             procedural.preview(model.new_state(),{},Path('.'),procedural.normalize({'mode':'overlay'}),0,1)
+
+    def test_preview_uses_playhead_and_bounded_render(self):
+        ui=Path(procedural.__file__).with_name('static').joinpath('procedural.js').read_text()
+        self.assertIn('const sample=roundTime(Math.max(0,pos))',ui)
+        self.assertIn("frames.hidden=true;frames.replaceChildren()",ui)
+        self.assertIn('preview=True',Path(procedural.__file__).read_text())

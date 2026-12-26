@@ -588,7 +588,7 @@ def reverse_video(path, start, duration, sound, dest):
 
 
 @consistent_video
-def render(state, assets, folder, dest, progress, window=None, burn_captions=False, creative_style=None, phase=None):
+def render(state, assets, folder, dest, progress, window=None, burn_captions=False, creative_style=None, phase=None, output_dimensions=None):
     """Render a full cut or a frame-aligned timeline range, with its matching soundtrack."""
     from caption_overlay import current_rows, normalize_style, write_ass, volume_sampler
     import creative
@@ -602,7 +602,7 @@ def render(state, assets, folder, dest, progress, window=None, burn_captions=Fal
     visual = creative.visual(finish_style) and not continuous
     audio_fx = creative.audio_filters(finish_style)
     native = creative.native_scan(finish_style)
-    dimensions = creative.dimensions(finish_style, state["ratio"])
+    dimensions = output_dimensions or creative.dimensions(finish_style, state["ratio"])
     if phase:
         phase("Video codec · " + ("Software H.264 (retry)" if _video_group.get()["software"] else video_accel.description()))
     post_style = creative.post_style(finish_style) if visual else None

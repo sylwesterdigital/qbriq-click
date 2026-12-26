@@ -237,6 +237,9 @@
           >
             <i data-i="Ellipsis"></i>
           </button>
+          <select id="assetPlacement" title="Placement when adding an asset to the picture track" aria-label="Asset placement"><option value="append">Add: Append</option><option value="replace">Add: Replace clip</option><option value="overwrite">Add: Overwrite</option><option value="ripple">Add: Ripple insert</option></select>
+          <select id="assetPlacementLength" title="Duration for overwrite or ripple insert" aria-label="Placement duration"><option value="native">Source duration</option><option value="frame">One frame</option><option value="selected">Selected duration</option><option value="range">IN/OUT range</option><option value="custom">Custom seconds</option></select>
+          <input id="assetPlacementSeconds" type="number" min="0.001" step="0.001" value="1" aria-label="Custom placement seconds" title="Custom placement seconds" style="width:65px">
           <button class="outline compact pasteModeLink" id="pasteModeToggle" data-act="pasteMode" aria-pressed="false" title="Append to the end of the copied track. Click for Insert at playhead.">Paste: Append</button>
           <button
             class="shortcutLink"

@@ -47,12 +47,29 @@ function fixture(shots=[still('a',2),film,still('b',3)],musicRows=[music]){
 }
 const select=(i,shift=false,which='video')=>c.selectElement({dataset:which==='audio'?{music:String(i)}:{shot:String(i)}},{shiftKey:shift,clientX:0,detail:0});
 const indices=()=>plain(run('[...multiClips]'));
-const ids=()=>c.S.shots.map(x=>x.id);
+const ids=()=>Array.from(c.S.shots,x=>x.id);
 const menu=()=>node('#clipMenu').innerHTML;
 const key=k=>{let prevented=false;events.keydown({key:k,metaKey:true,ctrlKey:false,target:{closest:()=>null},preventDefault(){prevented=true}});assert.ok(prevented);};
 (async()=>{
   assert.match(html,/id="pasteModeToggle" data-act="pasteMode" aria-pressed="false"/);
   fixture();assert.equal(node('#pasteModeToggle').textContent,'Paste: Append');
+  // Asset overwrite preserves all time outside the range, including source offsets.
+  fixture(); const original=plain(c.S.shots); c.pos=3;
+  node('#assetPlacement').value='overwrite';node('#assetPlacementLength').value='frame';
+  c.placeVisualAsset('b','contain');
+  assert.equal(c.S.shots[2].duration,.042);assert.equal(c.S.shots[3].start,5.563);
+  assert.equal(Math.round(c.total()*1000),11000);assert.deepEqual(plain(c.S.music),[music]);
+  c.travel(c.undo,c.redo,'Undo');assert.deepEqual(plain(c.S.shots),original);
+  select(1);node('#assetPlacement').value='replace';c.placeVisualAsset('b','contain');
+  assert.deepEqual(plain(c.S.shots[1]),{id:'b',start:0,duration:6,fit:'cover'});
+  assert.equal(c.total(),11);
+  fixture();node('#assetPlacement').value='overwrite';node('#assetPlacementLength').value='custom';node('#assetPlacementSeconds').value='4';c.pos=1;
+  c.placeVisualAsset('b','contain');assert.deepEqual(ids(),['a','b','v','b']);assert.equal(c.S.shots[2].start,8.5);assert.equal(c.total(),11);
+  fixture();node('#assetPlacement').value='ripple';node('#assetPlacementLength').value='custom';node('#assetPlacementSeconds').value='1';c.pos=3;
+  c.placeVisualAsset('b','contain');assert.equal(c.total(),12);assert.equal(c.S.shots[3].start,5.5);
+  fixture();node('#assetPlacement').value='overwrite';node('#assetPlacementLength').value='custom';node('#assetPlacementSeconds').value='99';c.pos=1;
+  c.placeVisualAsset('b','contain');assert.deepEqual(plain(c.S.shots),original);assert.equal(edits.length,0);
+  node('#assetPlacement').value='append';
   // Reverse Shift range, and context menu on any selected clip preserves it.
   select(2);select(0,true);assert.deepEqual(indices(),[0,1,2]);
   node('#sequence').oncontextmenu({target:{closest:()=>({dataset:{shot:'1'}})},preventDefault(){},clientX:1,clientY:10});

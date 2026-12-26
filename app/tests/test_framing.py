@@ -20,6 +20,11 @@ class FramingTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(model.Problem):
                 model.normalize(dict(shots=[dict(clip, fit=value)]), assets)
 
+    def test_single_frame_normalization(self):
+        assets = {"art": dict(id="art", kind="image", duration=0, sound=False)}
+        state = model.normalize(dict(shots=[dict(id="art", start=0, duration=.042)]), assets)
+        self.assertEqual(state["shots"][0]["duration"], .042)
+
     @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg unavailable")
     def test_centered_crop_and_contain(self):
         # The center is red, the excess sides are blue. Fill must keep red at

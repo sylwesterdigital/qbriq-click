@@ -18,7 +18,7 @@ from storyboard import playhead_placement
 SHAPES = ("dot", "line", "square", "cross", "triangle", "diamond", "ascii", "mixed")
 PATTERNS = ("spectrum", "ripple", "wave", "scatter")
 REACTIONS = ("bands", "volume", "bass", "mid", "top", "accent")
-DEFAULT = dict(geometry="off", geoDepthSource="luminance", geoGrid=64, geoDepth=100, geoSize=80, geoX=25, geoY=-25, geoZ=0, geoOrbit=15, geoZoom=100, geoAudio=50, geoInvert="no", distortionStrength=100, htSize=100, htAngle=0, htRotation=0, htContrast=100, htThreshold=0, htSoftness=100, htMotion=0, htAudio=45, htOpacity=100, htExposure=0, htSaturation=100, htHue=0, htLow=0, htHigh=100, htPixel=1, htSharp=0, htInk="source", htBlend="normal", htInvert="no", htForeground="#000000", htBackground="#ffffff", engine="graphics", shader="fluid", halftone="off", halftonePitch=12, halftoneGrid="straight", speed=100, scale=100, turbulence=100, mode="generate", shape="dot", pattern="spectrum", reaction="bands", columns=24,
+DEFAULT = dict(paletteMode="procedural", paletteSize=8, paletteLock="yes", geometry="off", geoDepthSource="luminance", geoGrid=64, geoDepth=100, geoSize=80, geoX=25, geoY=-25, geoZ=0, geoOrbit=15, geoZoom=100, geoAudio=50, geoInvert="no", distortionStrength=100, htSize=100, htAngle=0, htRotation=0, htContrast=100, htThreshold=0, htSoftness=100, htMotion=0, htAudio=45, htOpacity=100, htExposure=0, htSaturation=100, htHue=0, htLow=0, htHigh=100, htPixel=1, htSharp=0, htInk="source", htBlend="normal", htInvert="no", htForeground="#000000", htBackground="#ffffff", engine="graphics", shader="fluid", halftone="off", halftonePitch=12, halftoneGrid="straight", speed=100, scale=100, turbulence=100, mode="generate", shape="dot", pattern="spectrum", reaction="bands", columns=24,
                size=70, sensitivity=100, opacity=85, foreground="#d7ff85", accent="#ff466f",
                background="#101115", resolution="720p", seed=42, captions=True, alphabet="QB RIQ 0123456789 +-*")
 MAX_SECONDS = 120
@@ -28,12 +28,12 @@ SOURCE = Path(__file__).with_name("procedural_core.txt")
 def normalize(raw):
     check(isinstance(raw, dict), "Invalid procedural graphics settings.")
     out = dict(DEFAULT)
-    for key, options in (("geometry", metal_fx.GEOMETRIES), ("geoDepthSource", metal_fx.DEPTHS), ("geoInvert", ("no","yes")), ('htInk', ('source', 'custom', 'mono')), ('htBlend', ('normal', 'multiply', 'screen')), ('htInvert', ('no', 'yes')), ("engine", ("graphics", "metal")), ("shader", metal_fx.SHADERS), ("halftone", metal_fx.HALFTONES), ("halftoneGrid", ("straight", "offset")), ("mode", ("generate", "overlay", "distort")), ("shape", SHAPES),
+    for key, options in (("paletteMode", metal_fx.PALETTES), ("paletteLock", ("yes","no")), ("geometry", metal_fx.GEOMETRIES), ("geoDepthSource", metal_fx.DEPTHS), ("geoInvert", ("no","yes")), ('htInk', ('source', 'custom', 'mono')), ('htBlend', ('normal', 'multiply', 'screen')), ('htInvert', ('no', 'yes')), ("engine", ("graphics", "metal")), ("shader", metal_fx.SHADERS), ("halftone", metal_fx.HALFTONES), ("halftoneGrid", ("straight", "offset")), ("mode", ("generate", "overlay", "distort")), ("shape", SHAPES),
                          ("pattern", PATTERNS), ("reaction", REACTIONS), ("resolution", ("720p", "1080p"))):
         v = raw.get(key, out[key])
         check(isinstance(v, str) and v in options, "Choose a valid procedural graphics option.")
         out[key] = v
-    for key, lo, hi in (("geoGrid",8,128),("geoDepth",0,300),("geoSize",5,100),("geoX",-180,180),("geoY",-180,180),("geoZ",-180,180),("geoOrbit",-180,180),("geoZoom",25,200),("geoAudio",0,200), ("distortionStrength", 0, 300), ('htSize', 0, 200), ('htAngle', -180, 180), ('htRotation', -180, 180), ('htContrast', 0, 300), ('htThreshold', 0, 100), ('htSoftness', 0, 400), ('htMotion', -360, 360), ('htAudio', 0, 200), ('htOpacity', 0, 100), ('htExposure', -300, 300), ('htSaturation', 0, 300), ('htHue', -180, 180), ('htLow', 0, 99), ('htHigh', 1, 100), ('htPixel', 1, 80), ('htSharp', 0, 400), ("halftonePitch", 2, 80), ("speed", 0, 400), ("scale", 10, 400), ("turbulence", 0, 400), ("columns", 4, 64), ("size", 10, 100), ("sensitivity", 0, 200),
+    for key, lo, hi in (("paletteSize",2,32),("geoGrid",8,128),("geoDepth",0,300),("geoSize",5,100),("geoX",-180,180),("geoY",-180,180),("geoZ",-180,180),("geoOrbit",-180,180),("geoZoom",25,200),("geoAudio",0,200), ("distortionStrength", 0, 300), ('htSize', 0, 200), ('htAngle', -180, 180), ('htRotation', -180, 180), ('htContrast', 0, 300), ('htThreshold', 0, 100), ('htSoftness', 0, 400), ('htMotion', -360, 360), ('htAudio', 0, 200), ('htOpacity', 0, 100), ('htExposure', -300, 300), ('htSaturation', 0, 300), ('htHue', -180, 180), ('htLow', 0, 99), ('htHigh', 1, 100), ('htPixel', 1, 80), ('htSharp', 0, 400), ("halftonePitch", 2, 80), ("speed", 0, 400), ("scale", 10, 400), ("turbulence", 0, 400), ("columns", 4, 64), ("size", 10, 100), ("sensitivity", 0, 200),
                         ("opacity", 10, 100), ("seed", 0, 4294967295)):
         v = raw.get(key, out[key])
         check(type(v) is int and lo <= v <= hi, f"Procedural {key} is out of range.")
@@ -182,6 +182,9 @@ def render(state, assets, folder, dest, progress):
     start, length = task["start"], task["duration"]
     count = max(3, math.ceil(length * 24 - 1e-7))
     w,h = creative.dimensions(s, state["ratio"])
+    if task.get("preview"):
+        factor = min(1, 480/max(w,h))
+        w,h = max(2,round(w*factor/2)*2),max(2,round(h*factor/2)*2)
     tmp = dest.parent
     music = tmp / "procedural-audio.wav"
     score = media.soundtrack(state, assets)
@@ -210,7 +213,7 @@ def render(state, assets, folder, dest, progress):
             raise media.MediaError("The overlay range contains no video frames.")
         style = dict(creative.preset(10), preset="custom", resolution=s["resolution"])
         media.render(state, assets, folder, source, lambda i,n: progress(f"Preparing source picture {i}/{n}"),
-                     window={"start":a,"frames":b-a}, creative_style=style)
+                     window={"start":a,"frames":b-a}, creative_style=style, output_dimensions=(w,h) if task.get("preview") else None)
         source_args = ["-i",source,"-vf",media.fit(state["ratio"],(w,h),"rgb24")+",tpad=stop_mode=clone:stop_duration=1"]
     else:
         source_args = ["-f","lavfi","-i",f"color=c=0x{s['background'][1:]}:s={w}x{h}:r=24","-vf","format=rgb24"]
@@ -237,15 +240,13 @@ def preview(state, assets, folder, settings, start, duration):
     """Render a bounded opening sample with the same pipeline and output resolution."""
     import base64
     import tempfile
-    length = min(duration, 1.5)
+    length = min(duration, .75)
     if settings["mode"] != "generate":
         check(start + duration <= sum(c["duration"] for c in state["shots"]) + .00001,
               "Preview requires existing pictures across the range.")
-    state = dict(state, proceduralTask=dict(settings=settings, start=start, duration=length,
+    state = dict(state, proceduralTask=dict(settings=settings, start=start, duration=length, preview=True,
                  captions=current_rows(state, assets) if settings["captions"] else []))
     with tempfile.TemporaryDirectory(prefix="qbriq-fx-preview-") as temp:
         path = Path(temp) / "sample.mp4"
         render(state, assets, folder, path, lambda _: None)
-        small = Path(temp) / "loop.mp4"
-        media.ff("-i", path, "-an", "-vf", "scale=480:480:force_original_aspect_ratio=decrease:force_divisible_by=2", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "25", "-pix_fmt", "yuv420p", "-movflags", "+faststart", small, timeout=30)
-        return {"video": base64.b64encode(small.read_bytes()).decode("ascii"), "seconds": length}
+        return {"video": base64.b64encode(path.read_bytes()).decode("ascii"), "seconds": length}

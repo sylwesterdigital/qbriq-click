@@ -210,6 +210,8 @@ c.storyboardQueue=(_kind,_button,extra)=>{submitted=structuredClone(extra)};
  assert.equal(rendered[1].fit,'cover');
  assert.equal(rendered.at(-1).fit,'cover');
  assert.equal(c.artworkSequence(c.S.shots,ranges,chosen,null,'contain')[1].fit,undefined);
+ const timeline=fs.readFileSync(path.join(__dirname,'../static/timeline.js'),'utf8');
+ vm.runInContext(timeline.slice(timeline.indexOf('function planVisualPlacement('),timeline.indexOf('function appendMusic(')),c);
  c.appendShot('art');assert.equal(c.S.shots.at(-1).fit,'cover');
  c.appendShot('art','contain');assert.equal(c.S.shots.at(-1).fit,undefined);
  c.setClipFraming([0,1],'contain');assert.equal(c.S.shots[1].fit,undefined);

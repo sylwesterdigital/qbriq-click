@@ -25,7 +25,8 @@ class CreativeExportTests(unittest.TestCase):
             creative.normalize(dict(preset="custom", post0=101))
         with patch.object(metal_fx, "executable", return_value=(None, "renderer")):
             args = metal_fx.export_command(style, 64, 64, 2, "features.txt")
-        self.assertEqual(args[-14:], ["50"] + ["0"]*12 + ["75"])
+        self.assertEqual(args[-17:-3], ["50"] + ["0"]*12 + ["75"])
+        self.assertEqual(args[-3:], ["0", "8", "1"])
         self.assertTrue(all(isinstance(x,str) for x in args))
 
     def test_presets_validation_and_seed(self):

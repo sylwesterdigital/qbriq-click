@@ -451,3 +451,9 @@ kernel void postFX(device const uchar *src [[buffer(0)]],device uchar *dst [[buf
  if(mode==13)v=mix(c,sampleRGB(history,w,h,p),k*.9);
  uint i=(xy.y*w+xy.x)*3;v=clamp(v,float3(0),float3(1));dst[i]=uchar(v.r*255+.5);dst[i+1]=uchar(v.g*255+.5);dst[i+2]=uchar(v.b*255+.5);
 }
+
+kernel void paletteFX(device const uchar *src [[buffer(0)]],device uchar *dst [[buffer(1)]],constant float *a [[buffer(2)]],uint2 xy [[thread_position_in_grid]]){
+ uint w=uint(a[0]),h=uint(a[1]);if(xy.x>=w||xy.y>=h)return;uint i=(xy.y*w+xy.x)*3;float3 c=float3(src[i],src[i+1],src[i+2])/255.0;float l=dot(c,float3(.2126,.7152,.0722));int n=int(a[3]),mode=int(a[2]);float3 v=c;
+ if(mode==3)v=float3(l);else if(n>0){if(mode==1){float best=1e9;for(int j=0;j<n;j++){float3 p=float3(a[4+j*3],a[5+j*3],a[6+j*3]);float d=dot(c-p,c-p);if(d<best){best=d;v=p;}}}else{float t=l*float(n-1);int j=int(floor(t)),k=min(j+1,n-1);v=mix(float3(a[4+j*3],a[5+j*3],a[6+j*3]),float3(a[4+k*3],a[5+k*3],a[6+k*3]),fract(t));}}
+ dst[i]=uchar(v.r*255+.5);dst[i+1]=uchar(v.g*255+.5);dst[i+2]=uchar(v.b*255+.5);
+}

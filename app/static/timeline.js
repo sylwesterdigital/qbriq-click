@@ -176,6 +176,60 @@ function insertClip(which, clip, at, label) {
     pos = clipStart();
   });
 }
+// Asset placement is independent of clipboard ripple mode. Overwrite never ripples.
+function planVisualPlacement(list, asset, mode, at, length, index, framing) {
+  const ms = n => Math.round(n * 1000);
+  const end = list.reduce((n,c)=>n+ms(c.duration),0);
+  let start = mode === 'append' ? end : ms(at);
+  let size = ms(length);
+  if (mode === 'replace') {
+    if (!list[index]) throw Error('Select one picture clip to replace.');
+    start = list.slice(0,index).reduce((n,c)=>n+ms(c.duration),0);
+    size = ms(list[index].duration);
+    framing = list[index].fit || 'contain';
+  }
+  if (!Number.isFinite(start) || !Number.isFinite(size) || start < 0 || start > end || size < 1)
+    throw Error('Choose a valid position and duration inside the picture track.');
+  if ((mode === 'overwrite' || mode === 'replace') && start+size>end)
+    throw Error('Replacement must fit inside the existing picture track.');
+  if (asset.kind === 'video' && size/1000 > asset.duration+.003)
+    throw Error('Source video is shorter than the requested duration. Choose a shorter range.');
+  const clip = {id:asset.id,start:0,duration:size/1000,...(framing==='cover'?{fit:'cover'}:{})};
+  const before=[], after=[]; let cursor=0;
+  const cutEnd = mode==='overwrite'||mode==='replace' ? start+size : start;
+  for (const c of list) {
+    const next=cursor+ms(c.duration);
+    if(next<=start) before.push({...c});
+    else if(cursor<start) before.push(part(c,0,(start-cursor)/1000));
+    if(cursor>=cutEnd) after.push({...c});
+    else if(next>cutEnd) after.push(part(c,(cutEnd-cursor)/1000,ms(c.duration)/1000));
+    cursor=next;
+  }
+  const rows=[...before,clip,...after];
+  if(rows.length>180 || rows.reduce((n,c)=>n+ms(c.duration),0)>1200000)
+    throw Error('Timeline limit is 180 shots or 20 minutes.');
+  return {rows,index:before.length,at:start/1000};
+}
+function placeVisualAsset(id, framing) {
+  const asset=A[id]; if(!asset || !['image','video'].includes(asset.kind)) return;
+  const mode=$('#assetPlacement')?.value || 'append';
+  const choice=$('#assetPlacementLength')?.value || 'native';
+  let at=pos, length=asset.kind==='image'?S.duration:asset.duration;
+  if(mode!=='append' && mode!=='replace') {
+    if(choice==='frame') { const f=Math.floor(pos*24+.0121); at=roundTime(f/24); length=roundTime((f+1)/24)-at; }
+    else if(choice==='range') { const r=readExportRange(); if(!r) return tell('Enable timeline IN/OUT first.'); at=roundTime(r.start/24); length=roundTime((r.start+r.frames)/24)-at; }
+    else if(choice==='custom') length=Number($('#assetPlacementSeconds').value);
+    else if(choice==='selected') { if(lane!=='video'||!currentClip()) return tell('Select a picture clip first.'); length=currentClip().duration; }
+  }
+  if(mode==='replace' && (lane!=='video'||selectedClipIndices().length!==1)) return tell('Select one picture clip to replace.');
+  let plan; try { plan=planVisualPlacement(S.shots,asset,mode,at,length,selected,framing); }
+  catch(e) { return tell(e.message); }
+  stop(); edit('Placed asset · '+mode,()=>{
+    S.shots=plan.rows; lane='video'; selected=plan.index; pos=plan.at;
+    multiClips=new Set([selected]); selectionAnchor=selected;
+    imageDirectorMode='selection'; imageDirectorKey='';
+  });
+}
 function appendMusic(id) {
   if (A[id].duration < 0.1) return tell('Choose audio at least 0.1 seconds long.');
   insertClip(
@@ -320,7 +374,7 @@ function validRange(s, start, duration, speed) {
     Number.isFinite(start) &&
     Number.isFinite(duration) &&
     start >= 0 &&
-    duration >= 0.1 &&
+    duration >= (lane === 'video' ? 0.001 : 0.1) &&
     (A[s.id].kind === 'image' || start + duration * speed <= A[s.id].duration + 0.003) &&
     fits(lane, 0, duration - s.duration)
   );
@@ -349,7 +403,7 @@ function trimPanel() {
     (lane === 'audio' ? 'Music clip ' : 'Shot ') + (selected + 1),
     `<p>${esc(a.name)} · ${image ? 'Still image' : 'Source ' + timecode(a.duration) + ' · ' + (s.speed || 1) + '×'}</p>
      <div class="row">${image ? '' : `<label>Source in (s)<input id="trimStart" type="number" value="${s.start}" min="0" step=".001"></label>`}
-     <label>Timeline length (s)<input id="length" type="number" value="${s.duration}" min=".1" step=".001"></label></div>
+     <label>Timeline length (s)<input id="length" type="number" value="${s.duration}" min="${lane === 'video' ? .001 : .1}" step=".001"></label></div>
      ${image ? '' : `<label id="slipField">Slip source <output for="slipSource"></output>
        <input type="range" id="slipSource" min="0" step=".001" aria-label="Slip source"></label>`}
      <div class="actions">${action('left', 'Left', 'MoveLeft')}${action('right', 'Right', 'MoveRight')}<div class="spacer"></div>${action('saveTrim', 'Apply', '', 'primary')}</div>`,
@@ -476,7 +530,7 @@ function moveTrim(e) {
   const room = 1200 - trackLength(lane) + s.duration;
   const bound =
     a.kind === 'image' ? room : left ? s.duration + s.start / rate : (a.duration - s.start) / rate;
-  const duration = roundTime(clamp(s.duration + (left ? -delta : delta), 0.1, Math.min(bound, room)));
+  const duration = roundTime(clamp(s.duration + (left ? -delta : delta), lane === 'video' ? .001 : .1, Math.min(bound, room)));
   const start =
     left && a.kind !== 'image'
       ? Math.max(0, roundTime(s.start + (s.duration - duration) * rate))

@@ -1,6 +1,6 @@
 'use strict';
 // Local clip generator, not a creative export preset. The generated video remains a normal media asset.
-const proceduralDefaults={post0:0,post1:0,post2:0,post3:0,post4:0,post5:0,post6:0,post7:0,post8:0,post9:0,post10:0,post11:0,post12:0,post13:0,geometry:"off",geoDepthSource:"luminance",geoGrid:64,geoDepth:100,geoSize:80,geoX:25,geoY:-25,geoZ:0,geoOrbit:15,geoZoom:100,geoAudio:50,geoInvert:"no",distortionStrength:100,htSize:100,htAngle:0,htRotation:0,htContrast:100,htThreshold:0,htSoftness:100,htMotion:0,htAudio:45,htOpacity:100,htExposure:0,htSaturation:100,htHue:0,htLow:0,htHigh:100,htPixel:1,htSharp:0,htInk:'source',htBlend:'normal',htInvert:'no',htForeground:'#000000',htBackground:'#ffffff',engine:'graphics',shader:'fluid',halftone:'off',halftonePitch:12,halftoneGrid:'straight',speed:100,scale:100,turbulence:100,mode:'generate',shape:'dot',pattern:'spectrum',reaction:'bands',columns:24,size:70,
+const proceduralDefaults={paletteMode:"procedural",paletteSize:8,paletteLock:"yes",post0:0,post1:0,post2:0,post3:0,post4:0,post5:0,post6:0,post7:0,post8:0,post9:0,post10:0,post11:0,post12:0,post13:0,geometry:"off",geoDepthSource:"luminance",geoGrid:64,geoDepth:100,geoSize:80,geoX:25,geoY:-25,geoZ:0,geoOrbit:15,geoZoom:100,geoAudio:50,geoInvert:"no",distortionStrength:100,htSize:100,htAngle:0,htRotation:0,htContrast:100,htThreshold:0,htSoftness:100,htMotion:0,htAudio:45,htOpacity:100,htExposure:0,htSaturation:100,htHue:0,htLow:0,htHigh:100,htPixel:1,htSharp:0,htInk:'source',htBlend:'normal',htInvert:'no',htForeground:'#000000',htBackground:'#ffffff',engine:'graphics',shader:'fluid',halftone:'off',halftonePitch:12,halftoneGrid:'straight',speed:100,scale:100,turbulence:100,mode:'generate',shape:'dot',pattern:'spectrum',reaction:'bands',columns:24,size:70,
   sensitivity:100,opacity:85,foreground:'#d7ff85',accent:'#ff466f',background:'#101115',resolution:'720p',
   seed:42,captions:true,alphabet:'QB RIQ 0123456789 +-*'};
 const proceduralChoices={
@@ -52,7 +52,7 @@ async function proceduralPanel(){
   const scopes={head:{start:head,duration:roundTime(Math.min(120,1200-head,S.duration||8))}};
   if(selected)scopes.clip=selected;
   if(test)scopes.range={start:roundTime(test.start/24),duration:roundTime(test.frames/24)};
-  const scope=test?'range':selected?'clip':'head';
+  const scope=test?'range':'head';
   const saved=item?.proceduralGeneration||(lastProcedural?.project===pid?lastProcedural.settings:null);
   const defaults={...proceduralDefaults,...saved};
   if(!metal){defaults.engine="graphics";defaults.geometry="off";if(defaults.mode==="distort")defaults.mode="overlay";}
@@ -72,7 +72,7 @@ async function proceduralPanel(){
       ${fxSlider("distortionStrength","Distortion strength (%)",0,300,defaults.distortionStrength)}
       ${[['speed','Speed (%)',0],['scale','Scale (%)',10],['turbulence','Turbulence (%)',0]].map(([id,label,min])=>fxSlider(id,label,min,400,defaults[id])).join('')}
     </div>
-    </section><section id="fxGeometryControls" class="fxGroup"><h3>3D pixel geometry</h3><div class="finishGrid">
+    </section><section id="fxPaletteControls" class="fxGroup"><h3>Source palette</h3><div class="finishGrid"><label>Colours<select id="fx_paletteMode">${[["procedural","Procedural / unchanged"],["nearest","Extracted palette"],["gradient","Source gradient"],["mono","Monochrome"]].map(([v,n])=>`<option value="${v}" ${v===defaults.paletteMode?"selected":""}>${n}</option>`).join("")}</select></label>${fxSlider("paletteSize","Palette colours",2,32,defaults.paletteSize)}<label>Lock first frame<select id="fx_paletteLock"><option value="yes">Yes</option><option value="no" ${defaults.paletteLock==="no"?"selected":""}>No</option></select></label></div></section><section id="fxGeometryControls" class="fxGroup"><h3>3D pixel geometry</h3><div class="finishGrid">
 <label>Geometry<select id="fx_geometry">${[['off','Off'],['points','Point cloud'],['voxels','Voxels'],['mesh','Surface mesh'],['columns','Extruded columns'],['spheres','Spheres'],['ribbons','Ribbons']].map(([v,n])=>`<option value="${v}" ${v===defaults.geometry?'selected':''}>${n}</option>`).join('')}</select></label>
 <div id="fxGeometryExtra" class="finishGrid"><label>Depth source<select id="fx_geoDepthSource">${['luminance','red','green','blue','noise','audio'].map(v=>`<option ${v===defaults.geoDepthSource?'selected':''}>${v}</option>`).join('')}</select></label>
 ${[['geoGrid','Grid columns',8,128],['geoDepth','Depth (%)',0,300],['geoSize','Object size (%)',5,100],['geoX','Tilt (°)',-180,180],['geoY','Yaw (°)',-180,180],['geoZ','Roll (°)',-180,180],['geoOrbit','Orbit (°/s)',-180,180],['geoZoom','Zoom (%)',25,200],['geoAudio','Audio depth (%)',0,200]].map(([id,label,min,max])=>fxSlider(id,label,min,max,defaults[id])).join('')}
@@ -101,7 +101,7 @@ ${[['geoGrid','Grid columns',8,128],['geoDepth','Depth (%)',0,300],['geoSize','O
   const toolbar=document.createElement('div');toolbar.id='fxViewerTools';toolbar.innerHTML='<button type="button" class="subtle compact" id="fxCompare">Original</button><small id="fxPreviewStatus" role="status">Preparing preview…</small>';$('#view .bar').append(toolbar);
   const frames=document.createElement('div');frames.id='fxFrames';$('#frame').append(frames);
   let compare=false;
-  $('#fxCompare').onclick=()=>{compare=!compare;frames.hidden=compare;$('#fxCompare').textContent=compare?'Show FX':'Original';};
+  $('#fxCompare').onclick=()=>{compare=!compare;frames.hidden=compare||frames.classList.contains('stale')||playing;$('#fxCompare').textContent=compare?'Show FX':'Original';};
   $('#fxClose').onclick=closeProcedural;
   for(const group of dock.querySelectorAll('.fxGroup')){const heading=group.querySelector('h3');const details=document.createElement('details');details.className='fxGroup';details.open=heading.textContent==='Shader'||heading.textContent==='Range & output';const summary=document.createElement('summary');summary.textContent=heading.textContent;details.append(summary);heading.remove();while(group.firstChild)details.append(group.firstChild);if(group.id)details.id=group.id;group.replaceWith(details);}
   const extra=$('#fxHalftoneExtra');for(const [title,ids] of [['Geometry',['htSize','htAngle','htRotation']],['Tone & texture',['htContrast','htThreshold','htSoftness','htExposure','htPixel','htSharp','htInvert']],['Colour',['htSaturation','htHue','htLow','htHigh','htInk','htForeground','htBackground']],['Motion & blend',['htMotion','htAudio','htOpacity','htBlend']]]){const group=document.createElement('details');group.className='fxSubgroup';const summary=document.createElement('summary');summary.textContent=title;group.append(summary);const grid=document.createElement('div');grid.className='finishGrid';group.append(grid);for(const id of ids){const el=$('#fxWrap_'+id)||$('#fx_'+id).closest('label');grid.append(el);}extra.append(group);}
@@ -111,8 +111,8 @@ ${[['geoGrid','Grid columns',8,128],['geoDepth','Depth (%)',0,300],['geoSize','O
   }
   const previewStatus=$('#fxPreviewStatus');
   let timer, running=false, generation=0, queued=null, closed=false;
-  let lastHead=pos, previewUrl=null;
-  fxSession={close(){closed=true;clearTimeout(timer);if(previewUrl)URL.revokeObjectURL(previewUrl);frames.remove();toolbar.remove();dock.remove();$('#director').classList.remove('fxMode');fxSession=null;imageDirectorKey='';imageDirector();},sync(){if(project.id!==pid){closeProcedural();return;}if(pictureSignature(snapshot)!==pictureSignature(S.shots)){closeProcedural();return;}if(!playing&&Math.abs(pos-lastHead)>.04){lastHead=pos;refresh();}}};
+  let lastHead=pos, previewUrl=null, headDuration=scopes.head.duration;
+  fxSession={close(){closed=true;clearTimeout(timer);if(previewUrl)URL.revokeObjectURL(previewUrl);frames.remove();toolbar.remove();dock.remove();$('#director').classList.remove('fxMode');fxSession=null;imageDirectorKey='';imageDirector();},sync(){if(project.id!==pid){closeProcedural();return;}if(pictureSignature(snapshot)!==pictureSignature(S.shots)){closeProcedural();return;}if(playing){frames.hidden=true;return;}if(Math.abs(pos-lastHead)>.001){lastHead=pos;if(select.value==='head'){start.value=roundTime(pos);duration.value=roundTime(Math.max(.1,Math.min(headDuration,total()-pos)));}if(select.value==='clip'){const i=pictureIndexAtHead();if(i>=0){start.value=roundTime(clipStart(i,'video'));duration.value=S.shots[i].duration;}}refresh();}else if(frames.firstChild&&!frames.classList.contains('stale'))frames.hidden=compare;}};
   async function runPreview(){
     if(closed||running||!queued)return;
     const request=queued;queued=null;running=true;
@@ -120,22 +120,22 @@ ${[['geoGrid','Grid columns',8,128],['geoDepth','Depth (%)',0,300],['geoSize','O
     try{
       const result=await api('/api/projects/'+pid+'/procedural-preview','POST',request.payload);
       if(!closed&&project.id===pid&&request.generation===generation){
-        const video=document.createElement('video');const bytes=Uint8Array.from(atob(result.video),c=>c.charCodeAt(0));const url=URL.createObjectURL(new Blob([bytes],{type:'video/mp4'}));video.muted=true;video.loop=true;video.autoplay=true;video.playsInline=true;video.onloadeddata=()=>{if(closed||request.generation!==generation){URL.revokeObjectURL(url);return;}if(previewUrl)URL.revokeObjectURL(previewUrl);previewUrl=url;frames.replaceChildren(video);frames.classList.remove('stale');previewStatus.textContent='FX preview · '+result.seconds.toFixed(2)+' s';video.play().catch(()=>{previewStatus.textContent='Preview paused · playback blocked';});};video.onerror=()=>{URL.revokeObjectURL(url);if(!closed)previewStatus.textContent='Preview playback failed';};
+        const video=document.createElement('video');const bytes=Uint8Array.from(atob(result.video),c=>c.charCodeAt(0));const url=URL.createObjectURL(new Blob([bytes],{type:'video/mp4'}));video.muted=true;video.loop=true;video.autoplay=true;video.playsInline=true;video.onloadeddata=()=>{if(closed||request.generation!==generation){URL.revokeObjectURL(url);return;}if(previewUrl)URL.revokeObjectURL(previewUrl);previewUrl=url;frames.replaceChildren(video);frames.classList.remove('stale');frames.hidden=compare||playing;previewStatus.textContent='FX preview · '+result.seconds.toFixed(2)+' s';video.play().catch(()=>{previewStatus.textContent='Preview paused · playback blocked';});};video.onerror=()=>{URL.revokeObjectURL(url);if(!closed)previewStatus.textContent='Preview playback failed';};
         video.src=url;video.load();
       }
     }catch(e){if(!closed&&project.id===pid&&request.generation===generation)previewStatus.textContent=e.message;}
     finally{running=false;if(queued&&!closed)runPreview();}
   }
   function schedulePreview(valid,settings,a,d){
-    generation++;clearTimeout(timer);queued=null;frames.classList.add('stale');
+    generation++;clearTimeout(timer);queued=null;frames.classList.add('stale');frames.hidden=true;frames.replaceChildren();if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl=null;}
     if(!valid){previewStatus.textContent='Choose a valid range to preview.';return;}
-    const sample=Math.max(a,Math.min(pos,a+d-Math.min(d,1.5)));const request={generation,payload:{settings,start:sample,duration:Math.min(d,a+d-sample),state:structuredClone(S)}};
+    const sample=roundTime(Math.max(0,pos));const length=Math.min(.75,settings.mode==='generate'?1200-sample:total()-sample);if(length<.1){previewStatus.textContent='No picture at playhead';return;}const request={generation,payload:{settings,start:sample,duration:length,state:structuredClone(S)}};
     previewStatus.textContent='Settings changed · updating preview…';
-    timer=setTimeout(()=>{queued=request;runPreview();},450);
+    timer=setTimeout(()=>{queued=request;runPreview();},180);
   }
 
   function syncScope(){
-    const s=scopes[select.value];
+    const i=pictureIndexAtHead();const s=select.value==='head'?{start:roundTime(pos),duration:Math.max(.1,Math.min(headDuration,total()-pos))}:select.value==='clip'&&i>=0?{start:roundTime(clipStart(i,'video')),duration:S.shots[i].duration}:scopes[select.value];
     start.value=s.start;duration.value=s.duration;
     start.readOnly=duration.readOnly=select.value!=='head';
     if(+start.value+ +duration.value>total()+.00001)mode.value='generate';
@@ -156,7 +156,7 @@ ${[['geoGrid','Grid columns',8,128],['geoDepth','Depth (%)',0,300],['geoSize','O
     if(!isMetal)$('#fx_geometry').value='off';
     if(isMetal&&$('#fx_geometry').value!=='off'&&mode.value==='generate')mode.value='distort';
     const a=roundTime(start.valueAsNumber),d=roundTime(duration.valueAsNumber),s=readSettings();
-    $('#fxMetalControls').hidden=!isMetal;
+    $('#fxMetalControls').hidden=!isMetal;$('#fxPaletteControls').hidden=!isMetal||s.mode==='generate';
     $('#fxPostControls').hidden=!isMetal;$('#fxGeometryControls').hidden=!isMetal;$('#fxGeometryExtra').hidden=s.geometry==='off';
     if(s.geometry!=='off')$('#fxMetalControls').hidden=true;
     $('#fxHalftoneControls').hidden=!isMetal;
@@ -182,7 +182,7 @@ ${[['geoGrid','Grid columns',8,128],['geoDepth','Depth (%)',0,300],['geoSize','O
     schedulePreview(valid,s,a,d);
   }
   select.onchange=syncScope;
-  $('#proceduralForm').oninput=refresh;
+  $('#proceduralForm').oninput=e=>{if(e.target===duration&&select.value==='head')headDuration=+duration.value;refresh();};
   syncScope();
   $('#proceduralForm').onsubmit=async e=>{
     e.preventDefault();
