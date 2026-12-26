@@ -1,5 +1,8 @@
 # Release history
 
+## v0.2.103
+- Validate audio duration after bounded conversion instead of rejecting raw AAC bitrate-based estimates. Preserve valid recordings and reject decoded audio exceeding the existing 20-minute limit; remove partial output on failure. Audio conversion timeout increased to 420 seconds.
+
 ## v0.2.102
 - Add independent asset placement modes Append, Replace clip, Overwrite and Ripple insert. Overwrite preserves timing outside the selected range; duration options include one 24 fps frame, custom seconds, selected clip and IN/OUT. Allow millisecond visual fragments in saved state. Correct Metal export regression assertion to account for appended palette arguments. Clipboard mode remains independent. Browser and native Metal validation pending.
 

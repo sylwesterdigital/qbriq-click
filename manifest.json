@@ -3,8 +3,8 @@
   "project": "qbriq-click",
   "sha256": {
     "app/.gitignore": "fe90ee7a70efaea24acfe5d9ff1bf32d0176a1dce9ae4fe8249443e45b3e2f55",
-    "app/ABOUT.md": "98289e13297602108489efbc6dd008cc7568bd7f3c0ad0319d884bcbb192767d",
-    "app/CHANGELOG.md": "47b56a421fc34dae1c2bf7ce8a791d5d34d99436cffd66b02ca1f1399235d9e4",
+    "app/ABOUT.md": "5dd706328b8180f039cfb9f126e146021f8dcd7e13893cac5f12fecd6a7a31d0",
+    "app/CHANGELOG.md": "fa1db5f5260fc36a870c68582a7483b53cb67236c862be800bbcabaa12c7f14c",
     "app/README.md": "0030d978b963e429f97e2d973ca324bde6f1021ef82263b8ce574b2d502a4997",
     "app/artwork.py": "d0de1dc8ab5c0386ba40ea4622de6f7ad31f29d13e186a4e77511cfb6c8ef8bd",
     "app/burst.py": "c547b76fe8ed8b13e8616ff0b42d1504d436e99407f8b633659828ad3bbd6958",
@@ -25,7 +25,7 @@
     "app/disk_preflight.py": "4d47d6c1dc8b4d30673d8319b1ab38cb6515d51cfe8968b74636e88e05b54903",
     "app/dreamshaper.py": "2681486c62b56debad72ded5156e87633affd74977f3a39f57b11a1ccca8f71f",
     "app/local.py": "8aa3af83b0ad0e28c0f78973650085be5264c5be83b154908efc531c6cde0fcc",
-    "app/media.py": "6ebcd00a477a51c480783fdca7541c067f4c29b6b3b54aba13dbbb9df29daa32",
+    "app/media.py": "3bea38003fc726fb7e93d02f47328161db50639e1ce1a78aba9a8ad0ef582b33",
     "app/metal_fx.py": "e62c5d1bd2062c9ce62be021f1f37490db86308903b3bf8be4732646ed2f2098",
     "app/metal_runner.txt": "674971be061b947dd2c8f5bfaf44b79022eabdbf3d22f8c9546cd657a5c19b67",
     "app/metal_shader.txt": "8a90cc2dbedd1bf9fa91bf3378ee2fa8f45bdbc5caf520ca4b6df6f56ff5dbaa",
@@ -126,6 +126,7 @@
     "app/tests/test_artwork.py": "dd338e5d54bfdb809dec2f027264f63b3ad49779ad5e2455b6dc961cebedaaa1",
     "app/tests/test_artwork_preview_ui.js": "a47e14f090a4802fa5985d84aa0ac1af7b61c98d9e964791e7537525b20b5529",
     "app/tests/test_artwork_ui.js": "366bec35f461f2d950ef51c2c49706c9d0a7297d40c800466148f57ffda0599e",
+    "app/tests/test_audio_ingest_duration.py": "631a84c82d50f688f0d2566ea624303702a280612acc0888ee8083428d81e827",
     "app/tests/test_burst.py": "35d3ecd3f03c1ca6b4996631c46e1378cc0d2321b16133d6ab00f4f5dfc351f1",
     "app/tests/test_burst_ui.js": "540b768416923507a4440c5ec7813a35a0bb07025835c5db4a945cf29c3d7fd9",
     "app/tests/test_caption_motion.js": "2e1175d38d00248269abc7bd5db3f0bcb126f1b387b2898bdc4494901720f7ae",
@@ -163,12 +164,12 @@
     "app/tests/test_video_accel.py": "cd3a868bdb2e47c85efeacad0f7850f424cd6e75a82b1591a6b4bd908158507e",
     "app/tests/test_xai_storyboard.py": "31476451dae2390b3197600be543aa98ad584c6f7075b2cb00e013c305d3c866",
     "app/tools/build_release.py": "432f850967bded2d4c78b904003926908c5b2294c720793789981956b46c16d4",
-    "app/version.json": "29f5aa8f8e74ea8b6005f73e0d7811f8716a875ad8556cf3649ca03ad0dce661",
+    "app/version.json": "1098765bbffdd6bdf0382a734021b57f34766e4420eabca80d74178e9a1ce056",
     "app/video_accel.py": "e40c447e2395d8a570346d086e0edff5beb7857a4366b032750d816308416c05",
     "app/worker.py": "bac74c2fb6a54c638e4329b87cf8f5c071f7d2fe6f682797f528f3a4f8df4ce7",
     "app/xai.py": "4f7379d20b7090bbedb2e0328f968b8f421df490bd6ec6a16744d4fee1b95111",
     "watch-updates.sh": "3efc02630aa7fac838865817606f70e296c91f1f144002f26ada55f32b4b4ff6"
   },
-  "version": "0.2.102",
+  "version": "0.2.103",
   "watcher": "0.1.10"
 }

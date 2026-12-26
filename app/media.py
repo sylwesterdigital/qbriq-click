@@ -306,8 +306,6 @@ def ingest(path, kind, folder, ident, ratio, native=False, progress=lambda stage
         raise MediaError("File contents do not match this media type.")
     if kind == "video" and not native and d > 300.1:
         raise MediaError("Trim video uploads to 5 minutes or less.")
-    if kind == "audio" and d > 1200.1:
-        raise MediaError("Audio uploads can be up to 20 minutes.")
     ext = {"image": "jpg", "video": "mp4", "audio": "mp3"}[kind]
     if kind == "audio" and path.suffix.lower() == ".wav":
         ext = "wav"
@@ -363,9 +361,13 @@ def ingest(path, kind, folder, ident, ratio, native=False, progress=lambda stage
                 audio = ["-c:a", "copy"]
             else:
                 audio = ["-c:a", "libmp3lame", "-b:a", "256k", "-ar", "48000", "-ac", "2"]
-            ff(*source(path), *CLEAN, "-vn", "-map", "0:a:0", "-t", "1200", *audio, dest)
+            ff(*source(path), *CLEAN, "-vn", "-map", "0:a:0", "-t", "1201", *audio, dest, timeout=420)
         progress("Validating converted media")
         video, sound, duration = probe(dest)
+        # Raw AAC duration estimates can be wrong for variable bitrate audio.
+        # Validate the converted stream, with a bounded one-second overflow sentinel.
+        if kind == "audio" and duration > 1200.1:
+            raise MediaError("Audio uploads can be up to 20 minutes (decoded duration exceeds 20:00).")
         if kind != "image" and duration < 0.08:
             raise MediaError("This recording is empty.")
         if kind != "audio":
