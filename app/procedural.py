@@ -18,7 +18,7 @@ from storyboard import playhead_placement
 SHAPES = ("dot", "line", "square", "cross", "triangle", "diamond", "ascii", "mixed")
 PATTERNS = ("spectrum", "ripple", "wave", "scatter")
 REACTIONS = ("bands", "volume", "bass", "mid", "top", "accent")
-DEFAULT = dict(htSize=100, htAngle=0, htRotation=0, htContrast=100, htThreshold=0, htSoftness=100, htMotion=0, htAudio=45, htOpacity=100, htExposure=0, htSaturation=100, htHue=0, htLow=0, htHigh=100, htPixel=1, htSharp=0, htInk="source", htBlend="normal", htInvert="no", htForeground="#000000", htBackground="#ffffff", engine="graphics", shader="fluid", halftone="off", halftonePitch=12, halftoneGrid="straight", speed=100, scale=100, turbulence=100, mode="generate", shape="dot", pattern="spectrum", reaction="bands", columns=24,
+DEFAULT = dict(distortionStrength=100, htSize=100, htAngle=0, htRotation=0, htContrast=100, htThreshold=0, htSoftness=100, htMotion=0, htAudio=45, htOpacity=100, htExposure=0, htSaturation=100, htHue=0, htLow=0, htHigh=100, htPixel=1, htSharp=0, htInk="source", htBlend="normal", htInvert="no", htForeground="#000000", htBackground="#ffffff", engine="graphics", shader="fluid", halftone="off", halftonePitch=12, halftoneGrid="straight", speed=100, scale=100, turbulence=100, mode="generate", shape="dot", pattern="spectrum", reaction="bands", columns=24,
                size=70, sensitivity=100, opacity=85, foreground="#d7ff85", accent="#ff466f",
                background="#101115", resolution="720p", seed=42, captions=True, alphabet="QB RIQ 0123456789 +-*")
 MAX_SECONDS = 120
@@ -33,7 +33,7 @@ def normalize(raw):
         v = raw.get(key, out[key])
         check(isinstance(v, str) and v in options, "Choose a valid procedural graphics option.")
         out[key] = v
-    for key, lo, hi in (('htSize', 0, 200), ('htAngle', -180, 180), ('htRotation', -180, 180), ('htContrast', 0, 300), ('htThreshold', 0, 100), ('htSoftness', 0, 400), ('htMotion', -360, 360), ('htAudio', 0, 200), ('htOpacity', 0, 100), ('htExposure', -300, 300), ('htSaturation', 0, 300), ('htHue', -180, 180), ('htLow', 0, 99), ('htHigh', 1, 100), ('htPixel', 1, 80), ('htSharp', 0, 400), ("halftonePitch", 2, 80), ("speed", 0, 400), ("scale", 10, 400), ("turbulence", 0, 400), ("columns", 4, 64), ("size", 10, 100), ("sensitivity", 0, 200),
+    for key, lo, hi in (("distortionStrength", 0, 300), ('htSize', 0, 200), ('htAngle', -180, 180), ('htRotation', -180, 180), ('htContrast', 0, 300), ('htThreshold', 0, 100), ('htSoftness', 0, 400), ('htMotion', -360, 360), ('htAudio', 0, 200), ('htOpacity', 0, 100), ('htExposure', -300, 300), ('htSaturation', 0, 300), ('htHue', -180, 180), ('htLow', 0, 99), ('htHigh', 1, 100), ('htPixel', 1, 80), ('htSharp', 0, 400), ("halftonePitch", 2, 80), ("speed", 0, 400), ("scale", 10, 400), ("turbulence", 0, 400), ("columns", 4, 64), ("size", 10, 100), ("sensitivity", 0, 200),
                         ("opacity", 10, 100), ("seed", 0, 4294967295)):
         v = raw.get(key, out[key])
         check(type(v) is int and lo <= v <= hi, f"Procedural {key} is out of range.")

@@ -1,6 +1,6 @@
 'use strict';
 // Local clip generator, not a creative export preset. The generated video remains a normal media asset.
-const proceduralDefaults={htSize:100,htAngle:0,htRotation:0,htContrast:100,htThreshold:0,htSoftness:100,htMotion:0,htAudio:45,htOpacity:100,htExposure:0,htSaturation:100,htHue:0,htLow:0,htHigh:100,htPixel:1,htSharp:0,htInk:'source',htBlend:'normal',htInvert:'no',htForeground:'#000000',htBackground:'#ffffff',engine:'graphics',shader:'fluid',halftone:'off',halftonePitch:12,halftoneGrid:'straight',speed:100,scale:100,turbulence:100,mode:'generate',shape:'dot',pattern:'spectrum',reaction:'bands',columns:24,size:70,
+const proceduralDefaults={distortionStrength:100,htSize:100,htAngle:0,htRotation:0,htContrast:100,htThreshold:0,htSoftness:100,htMotion:0,htAudio:45,htOpacity:100,htExposure:0,htSaturation:100,htHue:0,htLow:0,htHigh:100,htPixel:1,htSharp:0,htInk:'source',htBlend:'normal',htInvert:'no',htForeground:'#000000',htBackground:'#ffffff',engine:'graphics',shader:'fluid',halftone:'off',halftonePitch:12,halftoneGrid:'straight',speed:100,scale:100,turbulence:100,mode:'generate',shape:'dot',pattern:'spectrum',reaction:'bands',columns:24,size:70,
   sensitivity:100,opacity:85,foreground:'#d7ff85',accent:'#ff466f',background:'#101115',resolution:'720p',
   seed:42,captions:true,alphabet:'QB RIQ 0123456789 +-*'};
 const proceduralChoices={
@@ -69,6 +69,7 @@ async function proceduralPanel(){
     </div>
     </section><section id="fxMetalControls" class="fxGroup"><h3>Shader</h3><div class="finishGrid">
       <label>Shader<select id="fx_shader">${['fluid','swirl','waves','fractal','tunnel','kaleidoscope','plasma','vortex','fire','cycle','source'].map(v=>`<option value="${v}" ${v===defaults.shader?'selected':''}>${v==='source'?'Source only':v==='cycle'?'Continuous transitions':v[0].toUpperCase()+v.slice(1)}</option>`).join('')}</select></label>
+      ${fxSlider("distortionStrength","Distortion strength (%)",0,300,defaults.distortionStrength)}
       ${[['speed','Speed (%)',0],['scale','Scale (%)',10],['turbulence','Turbulence (%)',0]].map(([id,label,min])=>fxSlider(id,label,min,400,defaults[id])).join('')}
     </div>
     </section><section id="fxHalftoneControls" class="fxGroup"><h3>Halftone</h3><div class="finishGrid">
@@ -114,8 +115,8 @@ async function proceduralPanel(){
     try{
       const result=await api('/api/projects/'+pid+'/procedural-preview','POST',request.payload);
       if(!closed&&project.id===pid&&request.generation===generation){
-        const video=document.createElement('video');const bytes=Uint8Array.from(atob(result.video),c=>c.charCodeAt(0));const url=URL.createObjectURL(new Blob([bytes],{type:'video/mp4'}));video.src=url;video.muted=true;video.loop=true;video.autoplay=true;video.playsInline=true;video.onloadeddata=()=>{if(closed||request.generation!==generation){URL.revokeObjectURL(url);return;}if(previewUrl)URL.revokeObjectURL(previewUrl);previewUrl=url;frames.replaceChildren(video);video.play().catch(()=>{});};video.onerror=()=>{URL.revokeObjectURL(url);if(!closed)previewStatus.textContent='Preview playback failed';};
-        frames.classList.remove('stale');previewStatus.textContent='Loop · '+result.seconds.toFixed(2)+' s · soundtrack response';
+        const video=document.createElement('video');const bytes=Uint8Array.from(atob(result.video),c=>c.charCodeAt(0));const url=URL.createObjectURL(new Blob([bytes],{type:'video/mp4'}));video.muted=true;video.loop=true;video.autoplay=true;video.playsInline=true;video.onloadeddata=()=>{if(closed||request.generation!==generation){URL.revokeObjectURL(url);return;}if(previewUrl)URL.revokeObjectURL(previewUrl);previewUrl=url;frames.replaceChildren(video);frames.classList.remove('stale');previewStatus.textContent='FX preview · '+result.seconds.toFixed(2)+' s';video.play().catch(()=>{previewStatus.textContent='Preview paused · playback blocked';});};video.onerror=()=>{URL.revokeObjectURL(url);if(!closed)previewStatus.textContent='Preview playback failed';};
+        video.src=url;video.load();
       }
     }catch(e){if(!closed&&project.id===pid&&request.generation===generation)previewStatus.textContent=e.message;}
     finally{running=false;if(queued&&!closed)runPreview();}
@@ -156,7 +157,7 @@ async function proceduralPanel(){
     $('#fx_halftonePitch').disabled=$('#fx_halftoneGrid').disabled=!isMetal||s.halftone==='off';
     for(const id of ['fxShapeWrap','fxPatternWrap','fxWrap_columns','fxWrap_size','fxWrap_seed','fxCaptionWrap'])$('#'+id).hidden=isMetal;
     $('#fxColours').hidden=isMetal;$('#fxWrap_foreground').hidden=$('#fxWrap_accent').hidden=isMetal;
-    $('#fxWrap_opacity').hidden=s.mode==='generate';$('#fxWrap_background').hidden=s.mode!=='generate'||isMetal;
+    $('#fxWrap_distortionStrength').hidden=!isMetal||s.mode!=='distort'||s.shader==='source';$('#fxWrap_opacity').hidden=s.mode!=='overlay';$('#fxWrap_background').hidden=s.mode!=='generate'||isMetal;
     $('#fxAlphabetLabel').hidden=isMetal||!['ascii','mixed'].includes(s.shape);
     const captions=usableCaptions();
     $('#fxCaptionStatus').textContent=isMetal?'Metal uses audio modulation; caption glyphs are available in Graphics.':s.captions?(captions.length?'Words follow saved caption intervals; word timing is distributed inside each caption.':'No aligned captions; audio reaction still works.'):'Caption reaction off.';

@@ -1,5 +1,10 @@
 # Release history
 
+## v0.2.95
+- Replace colour-channel displacement with shader-specific spatial warps, including rotational Swirl, bilinear sampling and mirrored edges. Add independent distortion strength (0–300%) and full-strength distortion compositing.
+- Report preview readiness only after video data loads; explicitly position the preview video inside the composition frame.
+- Native Metal and browser playback require platform validation.
+
 ## v0.2.94
 - Fix compact FX numeric scrubber sizing, clipped focus outlines and obstructive hover tooltips.
 - Preserve drag continuity when Shift changes, clamp at bounds, support keyboard adjustment and retain direct entry.

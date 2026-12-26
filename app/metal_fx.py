@@ -35,11 +35,11 @@ def available():
 def extra(s):
     defaults = {'htSize': 100, 'htAngle': 0, 'htRotation': 0, 'htContrast': 100, 'htThreshold': 0, 'htSoftness': 100, 'htMotion': 0, 'htAudio': 45, 'htOpacity': 100, 'htExposure': 0, 'htSaturation': 100, 'htHue': 0, 'htLow': 0, 'htHigh': 100, 'htPixel': 1, 'htSharp': 0, 'htInk': 'source', 'htBlend': 'normal', 'htInvert': 'no', 'htForeground': '#000000', 'htBackground': '#ffffff'}
     v = dict(defaults, **s)
-    return [v['htSize'],v['htAngle'],v['htRotation'],v['htContrast'],v['htThreshold'],v['htSoftness'],v['htMotion'],v['htAudio'],v['htOpacity'],v['htExposure'],v['htSaturation'],v['htHue'],v['htLow'],v['htHigh'],v['htPixel'],v['htSharp'],('source', 'custom', 'mono').index(v['htInk']),('normal', 'multiply', 'screen').index(v['htBlend']),('no', 'yes').index(v['htInvert']), *[int(v[k][i:i+2],16)/255 for k in ('htForeground','htBackground') for i in (1,3,5)]]
+    return [v['htSize'],v['htAngle'],v['htRotation'],v['htContrast'],v['htThreshold'],v['htSoftness'],v['htMotion'],v['htAudio'],v['htOpacity'],v['htExposure'],v['htSaturation'],v['htHue'],v['htLow'],v['htHigh'],v['htPixel'],v['htSharp'],('source', 'custom', 'mono').index(v['htInk']),('normal', 'multiply', 'screen').index(v['htBlend']),('no', 'yes').index(v['htInvert']), *[int(v[k][i:i+2],16)/255 for k in ('htForeground','htBackground') for i in (1,3,5)],v.get("distortionStrength",100)]
 
 def command(s,w,h,count,features):
     result=executable()
     if result is None:
         raise RuntimeError('Metal renderer unavailable on this host.')
     reaction=('bands','volume','bass','mid','top','accent').index(s['reaction'])
-    return [result[1],ROOT/'metal_shader.txt',w,h,count,SHADERS.index(s['shader']),s['speed']/100,s['scale']/100,s['turbulence']/100,1 if s['mode']=='generate' else s['opacity']/100,s['sensitivity']/100,reaction,features,int(s['mode']=='distort'),HALFTONES.index(s['halftone']),s['halftonePitch'],int(s['halftoneGrid']=='offset'),*extra(s)]
+    return [result[1],ROOT/'metal_shader.txt',w,h,count,SHADERS.index(s['shader']),s['speed']/100,s['scale']/100,s['turbulence']/100,1 if s['mode'] in ('generate','distort') else s['opacity']/100,s['sensitivity']/100,reaction,features,int(s['mode']=='distort'),HALFTONES.index(s['halftone']),s['halftonePitch'],int(s['halftoneGrid']=='offset'),*extra(s)]

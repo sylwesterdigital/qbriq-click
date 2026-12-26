@@ -29,3 +29,12 @@ class MetalTests(unittest.TestCase):
                 self.assertEqual(metal_fx.command(s,1280,720,24,Path('/features'))[14:17],[metal_fx.HALFTONES.index(shape),20,1])
         for bad in ({'mode':'distort'},{'shader':'unknown'},{'speed':401},{'halftone':'bad'},{'halftonePitch':1},{'halftoneGrid':'bad'}):
             with self.assertRaises(model.Problem): procedural.normalize(bad)
+    def test_distortion_strength_and_full_composite(self):
+        for strength in (0,100,300):
+            s=procedural.normalize(dict(engine='metal',shader='swirl',mode='distort',distortionStrength=strength,opacity=10))
+            with patch('metal_fx.executable',return_value=(None,Path('/renderer'))):
+                args=metal_fx.command(s,720,720,24,Path('/features'))
+                self.assertEqual(len(args),43)
+                self.assertEqual(args[-1],strength)
+                self.assertEqual(args[9],1)
+        with self.assertRaises(model.Problem): procedural.normalize({'distortionStrength':301})

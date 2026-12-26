@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <math.h>
 int main(int argc,const char **argv){ @autoreleasepool {
- if(argc!=42)return 2;
+ if(argc!=43)return 2;
  int w=atoi(argv[2]),h=atoi(argv[3]),count=atoi(argv[4]),mode=atoi(argv[5]);
  if(w<1||h<1||w>4096||h>4096||count<1||mode<0||mode>10)return 2;
  NSError *err=nil; id<MTLDevice> dev=MTLCreateSystemDefaultDevice(); if(!dev)return 3;
@@ -22,7 +22,7 @@ int main(int argc,const char **argv){ @autoreleasepool {
  float v[5]={0}; if(sscanf(line,"%f %f %f %f %f",v,v+1,v+2,v+3,v+4)!=5)return 4;
  int reaction=atoi(argv[11]); float energy=reaction==0?(v[1]+v[2]+v[3])/3:v[reaction-1];
  float strength=fminf(2,fmaxf(0,energy*atof(argv[10]))); float cycle=n/144.0f; int from=mode==9?((int)cycle)%9:mode; int to=mode==9?(from+1)%9:from;
- float a[]={w,h,clock,atof(argv[7])*(1+0.2f*strength),atof(argv[8])*(1+strength),from,to,cycle-floorf(cycle),atof(argv[9]),atoi(argv[13]),atoi(argv[14]),atoi(argv[15]),atoi(argv[16]),strength,atof(argv[17]),atof(argv[18]),atof(argv[19]),atof(argv[20]),atof(argv[21]),atof(argv[22]),atof(argv[23]),atof(argv[24]),atof(argv[25]),atof(argv[26]),atof(argv[27]),atof(argv[28]),atof(argv[29]),atof(argv[30]),atof(argv[31]),atof(argv[32]),atof(argv[33]),atof(argv[34]),atof(argv[35]),atof(argv[36]),atof(argv[37]),atof(argv[38]),atof(argv[39]),atof(argv[40]),atof(argv[41])};
+ float a[]={w,h,clock,atof(argv[7])*(1+0.2f*strength),atof(argv[8])*(1+strength),from,to,cycle-floorf(cycle),atof(argv[9]),atoi(argv[13]),atoi(argv[14]),atoi(argv[15]),atoi(argv[16]),strength,atof(argv[17]),atof(argv[18]),atof(argv[19]),atof(argv[20]),atof(argv[21]),atof(argv[22]),atof(argv[23]),atof(argv[24]),atof(argv[25]),atof(argv[26]),atof(argv[27]),atof(argv[28]),atof(argv[29]),atof(argv[30]),atof(argv[31]),atof(argv[32]),atof(argv[33]),atof(argv[34]),atof(argv[35]),atof(argv[36]),atof(argv[37]),atof(argv[38]),atof(argv[39]),atof(argv[40]),atof(argv[41]),atof(argv[42])/100.0f};
  id<MTLCommandBuffer> cmd=[queue commandBuffer]; id<MTLComputeCommandEncoder> enc=[cmd computeCommandEncoder]; if(!enc)return 3;
  [enc setComputePipelineState:pipe]; [enc setBuffer:input offset:0 atIndex:0]; [enc setBuffer:output offset:0 atIndex:1]; [enc setBytes:a length:sizeof(a) atIndex:2];
  NSUInteger x=pipe.threadExecutionWidth,y=MAX(1,MIN(8,pipe.maxTotalThreadsPerThreadgroup/x));
