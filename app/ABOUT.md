@@ -1,5 +1,7 @@
 # ABOUT — qbriq.click
 
+**v0.2.108:** Separate licensed artwork sequence and timeline capacity (1200 clips) from paid generation batches (180 shots). Retain 20-minute duration ceiling. Existing repository search remains unchanged.
+
 **v0.2.107:** Add fixed-left word-by-word caption reveal with reserved full-caption layout, stable left anchor, and caption-level entrance animation. Preserve existing centered mode; support preview and ASS export. Selecting the new mode at the default horizontal position moves the anchor to 8%.
 
 **v0.2.106:** Display actual caption engine in job status and history, expose completed chunks and caption count, and constrain timeline status and placement controls to prevent wrapping.
@@ -29,7 +31,7 @@ The local Studio and hosted Studio share the application code but not automatica
 - Autosave prompt changes after approximately 2.2 seconds of inactivity, on blur or page hiding; explicit save is also available. Project data includes timeline, prompts, references, captions and caption appearance.
 - Media browsing includes thumbnail grid, filters, scroll retention, previews and downloads. Assets can be reused across operations within a project. Extract a shorter video range, a still frame or an audio track without overwriting the source.
 - Import JPG, PNG, WebP and the first frame of GIF (24 MiB per upload); MP4, MOV, WebM, M4V and MKV (250 MiB, five minutes); MP3, WAV, M4A, AAC, FLAC, OGG and AIFF (128 MiB, twenty minutes). These are documented default limits, not provider guarantees.
-- The documented timeline ceiling is 180 clips and twenty minutes per track. Default media quotas are 20 GiB locally and 2 GiB per hosted account. Video ingestion normalizes supported dimensions and 24 fps; later upscaling cannot recover lost source detail.
+- The documented timeline ceiling is 1200 clips and twenty minutes per track. Default media quotas are 20 GiB locally and 2 GiB per hosted account. Video ingestion normalizes supported dimensions and 24 fps; later upscaling cannot recover lost source detail.
 - Red Signal supplies an editable demonstration with four stills and a synthesized 96 BPM score. Suno material is imported as ordinary audio files, not through an account connector.
 
 ## 03 — Non-destructive editing and reference authoring

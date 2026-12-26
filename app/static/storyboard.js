@@ -63,7 +63,7 @@ function storyPrice(d,plan) {
   }
   return plan.length;
 }
-function storyPlan(d) {
+function storyPlan(d, limit=180) {
   const plan=[], duration=storyboardLength(d.source);
   for(let i=0;i<d.captions.length;i+=d.group) {
     const start=i?d.captions[i].start:0, end=d.captions[i+d.group]?.start??duration;
@@ -78,7 +78,7 @@ function storyPlan(d) {
       used=Math.round((used+len)*1000)/1000;
     }
   }
-  if(plan.length>180)throw Error('At most 180 shots. Adjust grouping or shorten the soundtrack.');
+  if(plan.length>limit)throw Error(`At most ${limit} shots per ${limit===180?'generation batch':'artwork sequence'}. Adjust grouping.`);
   return plan;
 }
 const storyboardKinds = ['caption', 'align', 'storyboard'];
@@ -414,7 +414,7 @@ async function storyboardPanel(jobId=null, captionsOnly=false) {
     button.disabled=true;
     try{await saveDraft();button.disabled=false;await storyboardQueue('align',button,{lyrics});}catch(ex){report(ex);button.disabled=false;}
   };
-  $('#findArtwork').onclick=async()=>{try{const live=$('#storyPlacement')?.value==='live';const d=await saveDraft();if(d.captions.length)storyPlan({...d,model:'meta'});artworkPanel(d,live);}catch(e){report(e);}};
+  $('#findArtwork').onclick=async()=>{try{const live=$('#storyPlacement')?.value==='live';const d=await saveDraft();if(d.captions.length)storyPlan({...d,model:'meta'},1200);artworkPanel(d,live);}catch(e){report(e);}};
   generation.onclick=async()=>{
     generation.disabled=true;
     try{const scope=$('#storyScope').value, livePlacement=$('#storyPlacement')?.value==='live';const d=await saveDraft();generation.disabled=false;await storyboardQueue('storyboard',generation,{livePlacement,model:d.model,cents:storyPrice(d,scope==='all'?storyPlan(d):[{}]),...(scope==='all'?{}:{captionIndex:+scope})});}catch(ex){report(ex);generation.disabled=false;}
@@ -539,7 +539,7 @@ function artworkSequence(shots, ranges, chosen, blankId, framing='contain') {
   let cursor=0;
   for(const [i,r] of ranges.entries())if(chosen.has(i)){const a=ms(r.start),b=ms(r.end);if(b<=a||a<cursor)throw Error('Invalid scene timing.');preserve(cursor,a);append({id:chosen.get(i),start:0,...(framing==='cover'?{fit:'cover'}:{})},b-a);cursor=b;}
   preserve(cursor,Math.max(cursor,total));
-  if(out.length>180||out.some(c=>c.duration<.1))throw Error('The resulting cut exceeds 180 clips or contains a fragment shorter than 0.1 s. Adjust scene grouping or existing cuts.');
+  if(out.length>1200||out.some(c=>c.duration<.1))throw Error('The resulting cut exceeds 1200 clips or contains a fragment shorter than 0.1 s. Adjust scene grouping or existing cuts.');
   return out;
 }
 // The live controller is intentionally scoped to the open project/browser session.

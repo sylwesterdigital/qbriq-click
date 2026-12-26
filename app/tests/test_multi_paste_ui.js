@@ -109,8 +109,8 @@ const key=k=>{let prevented=false;events.keydown({key:k,metaKey:true,ctrlKey:fal
   fixture();select(0);select(1,true);c.copyClip();c.togglePasteMode();c.pos=2.02;await c.pasteClip();
   assert.deepEqual(ids(),['a','v','b']);assert.equal(edits.length,0);assert.match(messages.at(-1),/0.1 s/);
   delete c.A.a;await c.pasteClip();assert.match(messages.at(-1),/no longer available/);
-  fixture(Array.from({length:179},()=>still('a',1)));select(0);select(1,true);c.copyClip();await c.pasteClip();
-  assert.equal(c.S.shots.length,179);assert.equal(edits.length,0);assert.match(messages.at(-1),/180 clips/);
+  fixture(Array.from({length:1199},()=>still('a',.5)));select(0);select(1,true);c.copyClip();await c.pasteClip();
+  assert.equal(c.S.shots.length,1199);assert.equal(edits.length,0);assert.match(messages.at(-1),/1200 clips/);
   fixture([still('a',700)]);select(0);c.copyClip();await c.pasteClip();assert.equal(c.S.shots.length,1);assert.equal(edits.length,0);
   // Audio uses its own track and minimum; picture and captions do not move.
   fixture([still('a',5)],[{id:'m',start:1,duration:1},{id:'m',start:5,duration:1,speed:2}]);

@@ -1,5 +1,8 @@
 # Release history
 
+## v0.2.108
+- Separate licensed artwork sequence and timeline capacity (1200 clips) from paid generation batches (180 shots). Retain 20-minute duration ceiling. Existing repository search remains unchanged.
+
 ## v0.2.107
 - Add fixed-left word-by-word caption reveal with reserved full-caption layout, stable left anchor, and caption-level entrance animation. Preserve existing centered mode; support preview and ASS export. Selecting the new mode at the default horizontal position moves the anchor to 8%.
 

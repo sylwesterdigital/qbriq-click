@@ -197,7 +197,7 @@ The local app binds to loopback. It opens a private-on-this-Mac workspace named 
 | Images | JPG, PNG, WebP, GIF first frame. Up to 24 MiB per upload and 20 references. |
 | Video | MP4, MOV, WebM, M4V or MKV. Up to 250 MiB and 5 minutes per upload. Select a video and choose Extract clip for shorter input. |
 | Audio | MP3, WAV, M4A, AAC, FLAC, OGG or AIFF. Up to 128 MiB per upload and 20 minutes. Up to 5 audio references, 128 MiB combined. |
-| Timeline | 180 clips per track, 20 minutes per track, 20 GiB of media per local workspace or 2 GiB per public account by default. |
+| Timeline | 1200 clips per track, 20 minutes per track, 20 GiB of media per local workspace or 2 GiB per public account by default. |
 | Muse Video 2 | 4–30 whole seconds, 720p. Ratios 16:9, 9:16, 4:3, 3:4, 1:1 and 21:9. Each video input must be at least 4 seconds. Up to 5 reference videos and 30 seconds combined including the previous clip. |
 
 The importer normalizes footage to a supported frame size and 24 fps. An export uses letterboxing where needed. Render as many separate shots as needed for a long song. In **Continue**, Muse supplies only the new footage. Audio copying in a continuation is unsupported. Use the local soundtrack for a continuous score.

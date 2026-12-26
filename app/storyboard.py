@@ -151,8 +151,8 @@ def playhead_placement(shots, assets, start, duration):
     index = len(out)
     out.append(dict(slot="generated", start=0, duration=duration_ms/1000))
     preserve(end_ms, total_ms)
-    check(len(out) <= 180 and all(c["duration"] >= .1 for c in out),
-          "This range leaves a clip or gap shorter than 0.1 seconds or exceeds 180 shots. Adjust the playhead or duration.")
+    check(len(out) <= 1200 and all(c["duration"] >= .1 for c in out),
+          "This range leaves a clip or gap shorter than 0.1 seconds or exceeds 1200 shots. Adjust the playhead or duration.")
     return out, index
 
 

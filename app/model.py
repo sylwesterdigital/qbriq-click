@@ -229,7 +229,7 @@ def normalize(raw, assets):
 
     def clips(key, kinds):
         rows = raw.get(key, [])
-        check(isinstance(rows, list) and len(rows) <= 180, "Use up to 180 clips on each track.")
+        check(isinstance(rows, list) and len(rows) <= 1200, "Use up to 1200 clips on each track.")
         result = []
         for clip in rows:
             check(isinstance(clip, dict), "Invalid timeline clip.")

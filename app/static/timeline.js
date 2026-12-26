@@ -160,8 +160,8 @@ function selectElement(el, e, preserve = false, keepGroup = false) {
   seek(clamp(target, clipStart(), clipEnd() - 0.001), false);
 }
 function fits(which, extraCount, extraTime) {
-  if (clipsFor(which).length + extraCount > 180 || trackLength(which) + extraTime > 1200.0001) {
-    tell('Each track can hold 180 clips or 20 minutes.');
+  if (clipsFor(which).length + extraCount > 1200 || trackLength(which) + extraTime > 1200.0001) {
+    tell('Each track can hold 1200 clips or 20 minutes.');
     return false;
   }
   return true;
@@ -206,8 +206,8 @@ function planVisualPlacement(list, asset, mode, at, length, index, framing) {
     cursor=next;
   }
   const rows=[...before,clip,...after];
-  if(rows.length>180 || rows.reduce((n,c)=>n+ms(c.duration),0)>1200000)
-    throw Error('Timeline limit is 180 shots or 20 minutes.');
+  if(rows.length>1200 || rows.reduce((n,c)=>n+ms(c.duration),0)>1200000)
+    throw Error('Timeline limit is 1200 shots or 20 minutes.');
   return {rows,index:before.length,at:start/1000};
 }
 function placeVisualAsset(id, framing) {
