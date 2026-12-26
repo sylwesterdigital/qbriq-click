@@ -324,14 +324,23 @@ kernel void qbriq(device const uchar *src [[buffer(0)]], device uchar *dst [[buf
  float aspect=float(w)/float(h); float2 p=(float2((float(xy.x)+0.5)/w,1.0-(float(xy.y)+0.5)/h)-0.5)*2; p.x*=aspect;
  float2 sampleXY=float2(xy)+0.5, local=float2(0), cell=float2(0);
  int shape=int(a[10]); float pitch=max(2.0,a[11]*float(h)/720.0);
- if(shape>0){float2 g=sampleXY/pitch; float row=floor(g.y); float offset=a[12]>0.5?0.5*fmod(row,2.0):0.0;
- g.x-=offset; cell=floor(g); local=fract(g)-0.5; sampleXY=(cell+0.5+float2(offset,0))*pitch;
+ if(shape>0){float2 center=float2(w,h)*0.5; float angle=a[15]*0.01745329252; float2 g=rot(sampleXY-center,angle)/pitch; float row=floor(g.y); float offset=a[12]>0.5?0.5*fmod(row,2.0):0.0;
+ g.x-=offset; cell=floor(g); local=fract(g)-0.5; sampleXY=rot((cell+0.5+float2(offset,0))*pitch,-angle)+center;
  sampleXY=clamp(sampleXY,float2(0.5),float2(w,h)-0.5); p=(float2(sampleXY.x/w,1.0-sampleXY.y/h)-0.5)*2; p.x*=aspect;}
- float3 c=organicTransition(p,p,a[2],a[3],a[4],int(a[5]),int(a[6]),aspect,a[7]);
+ if(shape>0 && a[28]>1.0){float px=max(1.0,a[28]*float(h)/720.0);sampleXY=clamp((floor(sampleXY/px)+0.5)*px,float2(0.5),float2(w,h)-0.5);p=(float2(sampleXY.x/w,1.0-sampleXY.y/h)-0.5)*2;p.x*=aspect;}
+ float3 c=int(a[5])==10?float3(0):organicTransition(p,p,a[2],a[3],a[4],int(a[5]),int(a[6]),aspect,a[7]);
  uint i=(xy.y*w+xy.x)*3; float3 old=float3(src[i],src[i+1],src[i+2])/255.0;
- if(a[9]>0.5){float2 q=sampleXY-0.5+ (c.rg-0.5)*float(h)*0.12; uint2 k=uint2(clamp(q,float2(0),float2(w-1,h-1))); uint j=(k.y*w+k.x)*3; c=float3(src[j],src[j+1],src[j+2])/255.0;}
- if(shape>0){float2 f=local, af=abs(f); float ink=clamp((1.0-dot(c,float3(0.2126,0.7152,0.0722)))*(1.0+0.45*a[13]),0.0,1.0);
- float radius=sqrt(ink)*0.65, d=length(f);
+ if(a[9]>0.5||int(a[5])==10){float2 q=sampleXY-0.5+ (int(a[5])==10?float2(0):(c.rg-0.5)*float(h)*0.12); uint2 k=uint2(clamp(q,float2(0),float2(w-1,h-1))); uint j=(k.y*w+k.x)*3; c=float3(src[j],src[j+1],src[j+2])/255.0;}
+ if(shape>0){
+ float3 original=c;
+ c=clamp(c*exp2(a[23]/100.0),0.0,1.0);
+ float3 hc=toHCL(c); hc.x=fract(hc.x+a[25]/360.0+1.0); hc.y*=a[24]/100.0; c=clamp(fromHCL(hc),0.0,1.0);
+ c=clamp((c-0.5)*a[17]/100.0+0.5,0.0,1.0);
+ c=clamp((c-a[26]/100.0)/max(0.01,(a[27]-a[26])/100.0),0.0,1.0);
+ float2 f=rot(local,(a[16]+a[20]*a[2])*0.01745329252), af=abs(f);
+ float ink=1.0-dot(c,float3(0.2126,0.7152,0.0722)); if(a[32]>0.5)ink=1.0-ink;
+ ink=clamp((ink-a[18]/100.0)/max(0.01,1.0-a[18]/100.0)*(1.0+a[21]/100.0*a[13]),0.0,1.0);
+ float radius=sqrt(ink)*0.65*a[14]/100.0, d=length(f);
  if(shape==2)d=max(af.x,af.y)*1.15;
  else if(shape==3)d=(af.x+af.y)*0.9;
  else if(shape==4)d=max(f.y*0.95+af.x*0.58,-f.y*1.16);
@@ -345,6 +354,6 @@ kernel void qbriq(device const uchar *src [[buffer(0)]], device uchar *dst [[buf
  else if(glyph==3)d=max(af.x,af.y)*1.15;
  else if(glyph==4)d=abs(f.x+f.y)*2.0;
  else d=min(af.x,af.y)*2.0;}
- float aa=max(0.5/pitch,0.004); float mark=1.0-smoothstep(radius-aa,radius+aa,d); c=mix(float3(1.0),c,mark);}
+ float aa=max(0.5/pitch*a[19]/100.0/(1.0+a[29]/100.0),0.001); float mark=1.0-smoothstep(radius-aa,radius+aa,d); float3 paper=float3(a[36],a[37],a[38]); float3 inkColor=a[30]<0.5?c:(a[30]<1.5?float3(a[33],a[34],a[35]):float3(0)); c=mix(paper,inkColor,mark); if(a[31]>0.5)c=a[31]<1.5?original*c:1.0-(1.0-original)*(1.0-c); c=mix(original,c,a[22]/100.0);}
  c=clamp(mix(old,c,a[8]),0.0,1.0); dst[i]=uchar(c.r*255+0.5);dst[i+1]=uchar(c.g*255+0.5);dst[i+2]=uchar(c.b*255+0.5);
 }

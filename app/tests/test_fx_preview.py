@@ -13,9 +13,8 @@ class FXPreviewTests(unittest.TestCase):
         state['ratio']='16:9'
         first=procedural.preview(state,{},Path('.'),procedural.normalize({'shape':'dot'}),0,.125)
         second=procedural.preview(state,{},Path('.'),procedural.normalize({'shape':'square'}),0,.125)
-        self.assertEqual(len(first['frames']),3)
-        self.assertTrue(all(base64.b64decode(f).startswith(b'\xff\xd8') for f in first['frames']))
-        self.assertNotEqual(first['frames'],second['frames'])
+        self.assertEqual(base64.b64decode(first['video'])[4:8],b'ftyp')
+        self.assertNotEqual(first['video'],second['video'])
         self.assertNotIn('proceduralTask',state)
 
     def test_overlay_without_footage_rejected(self):

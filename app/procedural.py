@@ -18,7 +18,7 @@ from storyboard import playhead_placement
 SHAPES = ("dot", "line", "square", "cross", "triangle", "diamond", "ascii", "mixed")
 PATTERNS = ("spectrum", "ripple", "wave", "scatter")
 REACTIONS = ("bands", "volume", "bass", "mid", "top", "accent")
-DEFAULT = dict(engine="graphics", shader="fluid", halftone="off", halftonePitch=12, halftoneGrid="straight", speed=100, scale=100, turbulence=100, mode="generate", shape="dot", pattern="spectrum", reaction="bands", columns=24,
+DEFAULT = dict(htSize=100, htAngle=0, htRotation=0, htContrast=100, htThreshold=0, htSoftness=100, htMotion=0, htAudio=45, htOpacity=100, htExposure=0, htSaturation=100, htHue=0, htLow=0, htHigh=100, htPixel=1, htSharp=0, htInk="source", htBlend="normal", htInvert="no", htForeground="#000000", htBackground="#ffffff", engine="graphics", shader="fluid", halftone="off", halftonePitch=12, halftoneGrid="straight", speed=100, scale=100, turbulence=100, mode="generate", shape="dot", pattern="spectrum", reaction="bands", columns=24,
                size=70, sensitivity=100, opacity=85, foreground="#d7ff85", accent="#ff466f",
                background="#101115", resolution="720p", seed=42, captions=True, alphabet="QB RIQ 0123456789 +-*")
 MAX_SECONDS = 120
@@ -28,17 +28,17 @@ SOURCE = Path(__file__).with_name("procedural_core.txt")
 def normalize(raw):
     check(isinstance(raw, dict), "Invalid procedural graphics settings.")
     out = dict(DEFAULT)
-    for key, options in (("engine", ("graphics", "metal")), ("shader", metal_fx.SHADERS), ("halftone", metal_fx.HALFTONES), ("halftoneGrid", ("straight", "offset")), ("mode", ("generate", "overlay", "distort")), ("shape", SHAPES),
+    for key, options in (('htInk', ('source', 'custom', 'mono')), ('htBlend', ('normal', 'multiply', 'screen')), ('htInvert', ('no', 'yes')), ("engine", ("graphics", "metal")), ("shader", metal_fx.SHADERS), ("halftone", metal_fx.HALFTONES), ("halftoneGrid", ("straight", "offset")), ("mode", ("generate", "overlay", "distort")), ("shape", SHAPES),
                          ("pattern", PATTERNS), ("reaction", REACTIONS), ("resolution", ("720p", "1080p"))):
         v = raw.get(key, out[key])
         check(isinstance(v, str) and v in options, "Choose a valid procedural graphics option.")
         out[key] = v
-    for key, lo, hi in (("halftonePitch", 2, 80), ("speed", 0, 400), ("scale", 10, 400), ("turbulence", 0, 400), ("columns", 4, 64), ("size", 10, 100), ("sensitivity", 0, 200),
+    for key, lo, hi in (('htSize', 0, 200), ('htAngle', -180, 180), ('htRotation', -180, 180), ('htContrast', 0, 300), ('htThreshold', 0, 100), ('htSoftness', 0, 400), ('htMotion', -360, 360), ('htAudio', 0, 200), ('htOpacity', 0, 100), ('htExposure', -300, 300), ('htSaturation', 0, 300), ('htHue', -180, 180), ('htLow', 0, 99), ('htHigh', 1, 100), ('htPixel', 1, 80), ('htSharp', 0, 400), ("halftonePitch", 2, 80), ("speed", 0, 400), ("scale", 10, 400), ("turbulence", 0, 400), ("columns", 4, 64), ("size", 10, 100), ("sensitivity", 0, 200),
                         ("opacity", 10, 100), ("seed", 0, 4294967295)):
         v = raw.get(key, out[key])
         check(type(v) is int and lo <= v <= hi, f"Procedural {key} is out of range.")
         out[key] = v
-    for key in ("foreground", "accent", "background"):
+    for key in ("foreground", "accent", "background", "htForeground", "htBackground"):
         v = raw.get(key, out[key])
         check(isinstance(v, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", v), "Choose valid RGB colours.")
         out[key] = v.lower()
@@ -48,6 +48,8 @@ def normalize(raw):
     v = raw.get("alphabet", out["alphabet"])
     check(isinstance(v, str) and 1 <= len(v) <= 120 and bool(v.strip()), "Enter 1–120 ASCII characters.")
     out["alphabet"] = ascii_text(v) or DEFAULT["alphabet"]
+    check(out["htLow"] < out["htHigh"], "Colour range low must be below high.")
+    check(out["shader"] != "source" or (out["engine"] == "metal" and out["mode"] != "generate" and out["halftone"] != "off"), "Source halftone needs footage and a mark shape.")
     check(out["mode"] != "distort" or out["engine"] == "metal", "Distortion requires Metal.")
     if out["engine"] == "metal":
         out["captions"] = False
@@ -230,7 +232,7 @@ def preview(state, assets, folder, settings, start, duration):
     """Render a bounded opening sample with the same pipeline and output resolution."""
     import base64
     import tempfile
-    length = min(duration, .5)
+    length = min(duration, 1.5)
     if settings["mode"] != "generate":
         check(start + duration <= sum(c["duration"] for c in state["shots"]) + .00001,
               "Preview requires existing pictures across the range.")
@@ -239,10 +241,6 @@ def preview(state, assets, folder, settings, start, duration):
     with tempfile.TemporaryDirectory(prefix="qbriq-fx-preview-") as temp:
         path = Path(temp) / "sample.mp4"
         render(state, assets, folder, path, lambda _: None)
-        frames = []
-        count = max(3, math.ceil(length*24-1e-7))
-        for n in (0, count//2, count-1):
-            image = Path(temp) / f"frame-{n}.jpg"
-            media.ff("-i", path, "-vf", f"select=eq(n\\,{n}),scale=480:480:force_original_aspect_ratio=decrease", "-frames:v", "1", "-q:v", "3", image, timeout=20)
-            frames.append(base64.b64encode(image.read_bytes()).decode("ascii"))
-        return {"frames": frames, "seconds": length}
+        small = Path(temp) / "loop.mp4"
+        media.ff("-i", path, "-an", "-vf", "scale=480:480:force_original_aspect_ratio=decrease:force_divisible_by=2", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "25", "-pix_fmt", "yuv420p", "-movflags", "+faststart", small, timeout=30)
+        return {"video": base64.b64encode(small.read_bytes()).decode("ascii"), "seconds": length}

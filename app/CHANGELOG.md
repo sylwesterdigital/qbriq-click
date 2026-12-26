@@ -1,5 +1,14 @@
 # Release history
 
+## v0.2.92
+- Replace static samples with a muted looping MP4 preview of up to 1.5 seconds, downscaled to 480 pixels after rendering.
+- Expand Metal halftone with source-only mode, mark geometry, tone, colour, motion, audio modulation and blend controls. Sharpness adjusts mark edges.
+- Native Metal and browser interaction require macOS validation.
+
+## v0.2.91
+- Replace full-width FX sliders with compact editable numeric fields and horizontal drag handles with fine adjustment. Group controls in a narrow inspector beside a larger primary rendered frame and two secondary samples. Hide inactive halftone controls and irrelevant Metal caption information. Keep render actions accessible and preserve existing rendering and placement.
+- Browser interaction and native Metal require platform validation.
+
 ## v0.2.90
 - Add an inline three-frame Procedural FX preview using the real selected renderer, source footage, soundtrack and output resolution. Automatically refresh after adjustments, serialize requests, discard stale results and retain the previous preview while rendering. No project media or jobs are created.
 - Replace effect parameter steppers with sliders and live numeric readouts; retain direct numeric entry for timing and seed without spinner buttons. Expand the panel and keep the preview visible while adjusting controls.

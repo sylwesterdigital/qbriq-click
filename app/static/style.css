@@ -2618,13 +2618,30 @@ kbd {
 #timeline .pasteModeLink { flex:0 0 auto; white-space:nowrap; font-size:11px; }
 #timeline .pasteModeLink[aria-pressed="true"] { color:var(--lime); border-color:var(--lime); }
 
-/* Procedural FX: actual rendered contact sheet and direct-manipulation controls. */
-.fxPreview {position:sticky;top:0;z-index:2;background:var(--panel,#17181c);padding:12px;border:1px solid var(--line,#35363c);border-radius:10px;display:grid;gap:8px;}
-.fxPreviewHeader,.fxSlider>span {display:flex;align-items:center;justify-content:space-between;gap:8px;}
-.fxFrames {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;min-height:76px;background:#101115;border-radius:6px;overflow:hidden;align-items:center;}
-.fxFrames img {width:100%;max-height:180px;object-fit:contain;display:block;}
-.fxFrames.stale {opacity:.55;}
-.fxSlider output {font-variant-numeric:tabular-nums;color:inherit;}
-.proceduralForm .fxSlider input[type=range] {appearance:auto;accent-color:#a8d86e;padding:0;height:28px;min-height:28px;background:transparent;border:0;cursor:ew-resize;}
+/* Compact FX inspector: preview and controls occupy separate columns. */
+dialog.fxDialog {width:min(1080px,96vw);max-height:94dvh;}
+.fxDialog #body {padding:12px;}
+.proceduralForm.stack {display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,360px);gap:12px;align-items:start;}
+.fxPreview {position:sticky;top:48px;display:grid;gap:6px;min-width:0;}
+.fxPreviewHeader {display:flex;align-items:center;justify-content:space-between;font-size:12px;}
+.fxFrames {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;background:#101115;align-items:center;min-height:80px;}
+.fxFrames img {width:100%;max-height:16vh;object-fit:contain;display:block;}
+.fxFrames img:first-child {grid-column:1/-1;max-height:44vh;}
+.fxFrames.stale {opacity:.65;}
+.fxInspector {display:grid;gap:8px;min-width:0;}
+.fxGroup {border-bottom:1px solid #35363c;padding:0 0 8px;min-width:0;}
+.fxGroup h3 {font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:#aeb0ba;margin:0 0 5px;}
+.proceduralForm .finishGrid {display:grid;grid-template-columns:1fr;gap:4px;margin:0;}
+.proceduralForm .finishGrid>label,.fxParameter {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);align-items:center;gap:6px;font-size:12px;min-height:28px;}
+.proceduralForm .finishGrid select,.proceduralForm .finishGrid input {font-size:12px;min-height:28px;height:28px;padding:3px 6px;}
+.fxScrub {display:flex;align-items:center;border:1px solid #3b3c42;border-radius:4px;overflow:hidden;background:#222328;}
+.proceduralForm .fxScrub input {border:0;background:transparent;text-align:right;min-width:0;font-variant-numeric:tabular-nums;}
+#body .fxGrip {min-height:26px;height:26px;min-width:30px;padding:0 5px;border:0;border-left:1px solid #3b3c42;border-radius:0;cursor:ew-resize;touch-action:none;color:#b0b2be;background:transparent;}
+.fxGrip:hover {color:var(--lime);}
 .fxTime {appearance:textfield;-moz-appearance:textfield;}
 .fxTime::-webkit-inner-spin-button,.fxTime::-webkit-outer-spin-button {appearance:none;margin:0;}
+.fxFooter {grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:8px;position:sticky;bottom:0;background:#191a1e;padding:8px 0 0;border-top:1px solid #35363c;z-index:3;}
+.fxFooter .actions {flex-shrink:0;}
+@media(max-width:700px){.proceduralForm.stack{grid-template-columns:1fr}.fxPreview{position:static}.fxFrames{grid-template-columns:repeat(3,minmax(0,1fr))}.fxFrames img:first-child{grid-column:auto;max-height:16vh}.fxFooter{flex-wrap:wrap}}
+
+.fxFrames {display:block;min-height:0;} .fxFrames video {display:block;width:100%;max-height:65vh;object-fit:contain;} #fxHalftoneExtra {grid-column:1/-1;width:100%;} #fxHalftoneExtra[hidden]{display:none;}

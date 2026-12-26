@@ -1,6 +1,6 @@
 'use strict';
 // Local clip generator, not a creative export preset. The generated video remains a normal media asset.
-const proceduralDefaults={engine:'graphics',shader:'fluid',halftone:'off',halftonePitch:12,halftoneGrid:'straight',speed:100,scale:100,turbulence:100,mode:'generate',shape:'dot',pattern:'spectrum',reaction:'bands',columns:24,size:70,
+const proceduralDefaults={htSize:100,htAngle:0,htRotation:0,htContrast:100,htThreshold:0,htSoftness:100,htMotion:0,htAudio:45,htOpacity:100,htExposure:0,htSaturation:100,htHue:0,htLow:0,htHigh:100,htPixel:1,htSharp:0,htInk:'source',htBlend:'normal',htInvert:'no',htForeground:'#000000',htBackground:'#ffffff',engine:'graphics',shader:'fluid',halftone:'off',halftonePitch:12,halftoneGrid:'straight',speed:100,scale:100,turbulence:100,mode:'generate',shape:'dot',pattern:'spectrum',reaction:'bands',columns:24,size:70,
   sensitivity:100,opacity:85,foreground:'#d7ff85',accent:'#ff466f',background:'#101115',resolution:'720p',
   seed:42,captions:true,alphabet:'QB RIQ 0123456789 +-*'};
 const proceduralChoices={
@@ -11,7 +11,7 @@ const proceduralChoices={
   mode:[['generate','Generate new graphics'],['overlay','Overlay on existing pictures']],
 };
 let lastProcedural=null;
-const fxSlider=(id,label,min,max,value)=>`<label class="fxSlider" id="fxWrap_${id}"><span>${label}<output id="fxValue_${id}">${value}</output></span><input type="range" id="fx_${id}" min="${min}" max="${max}" step="1" value="${value}"></label>`;
+const fxSlider=(id,label,min,max,value)=>`<div class="fxParameter" id="fxWrap_${id}"><label for="fx_${id}">${label}</label><div class="fxScrub"><input type="number" class="fxTime" id="fx_${id}" min="${min}" max="${max}" step="1" value="${value}" aria-label="${label}"><button type="button" class="fxGrip" data-fx-scrub="${id}" aria-label="Drag to adjust ${label}" title="Drag horizontally to adjust; Shift for fine control">↔</button></div></div>`;
 const fxOptions=(key,value)=>proceduralChoices[key].map(([v,n])=>`<option value="${v}" ${v===value?'selected':''}>${esc(n)}</option>`).join('');
 async function proceduralPanel(){
   stop();
@@ -30,24 +30,24 @@ async function proceduralPanel(){
   if(!metal){defaults.engine="graphics";if(defaults.mode==="distort")defaults.mode="overlay";}
   if(!saved)defaults.mode=clip||test?'overlay':'generate';
   show('Procedural FX',`<form id="proceduralForm" class="stack proceduralForm">
-    <section class="fxPreview"><div class="fxPreviewHeader"><strong>Effect preview</strong><button type="button" id="fxPreviewRetry" class="subtle">Refresh</button></div><div id="fxFrames" class="fxFrames" aria-label="Three rendered frames"></div><small id="fxPreviewStatus" role="status">Preparing preview…</small></section>
-    <div class="finishGrid">
+    <section class="fxPreview"><div class="fxPreviewHeader"><strong>Effect preview</strong><button type="button" id="fxPreviewRetry" class="subtle">Refresh</button></div><div id="fxFrames" class="fxFrames" aria-label="Looping rendered preview"></div><small id="fxPreviewStatus" role="status">Preparing preview…</small></section>
+    <div class="fxInspector"><section class="fxGroup"><h3>Range & output</h3><div class="finishGrid">
       <label>Target<select id="fxScope">${Object.keys(scopes).map(k=>`<option value="${k}" ${k===scope?'selected':''}>${({head:'From playhead',clip:'Current clip',range:'Timeline IN / OUT'})[k]}</option>`).join('')}</select></label>
       <label ${metal?'':'hidden'}>Engine<select id="fx_engine"><option value="graphics">Graphics</option>${metal?`<option value="metal" ${defaults.engine==='metal'?'selected':''}>Metal shaders · GPU</option>`:''}</select></label>
       <label>Output<select id="fx_mode">${fxOptions('mode',defaults.mode)}${metal?`<option value="distort" ${defaults.mode==='distort'?'selected':''}>Distort existing pictures</option>`:''}</select></label>
       <label>Start (s)<input type="number" class="fxTime" id="fxStart" min="0" max="1199.9" step=".001"></label>
       <label>Duration (s)<input type="number" class="fxTime" id="fxDuration" min=".1" max="120" step=".001"></label>
     </div>
-    <div id="fxMetalControls" class="finishGrid">
-      <label>Shader<select id="fx_shader">${['fluid','swirl','waves','fractal','tunnel','kaleidoscope','plasma','vortex','fire','cycle'].map(v=>`<option value="${v}" ${v===defaults.shader?'selected':''}>${v==='cycle'?'Continuous transitions':v[0].toUpperCase()+v.slice(1)}</option>`).join('')}</select></label>
+    </section><section id="fxMetalControls" class="fxGroup"><h3>Shader</h3><div class="finishGrid">
+      <label>Shader<select id="fx_shader">${['fluid','swirl','waves','fractal','tunnel','kaleidoscope','plasma','vortex','fire','cycle','source'].map(v=>`<option value="${v}" ${v===defaults.shader?'selected':''}>${v==='source'?'Source only':v==='cycle'?'Continuous transitions':v[0].toUpperCase()+v.slice(1)}</option>`).join('')}</select></label>
       ${[['speed','Speed (%)',0],['scale','Scale (%)',10],['turbulence','Turbulence (%)',0]].map(([id,label,min])=>fxSlider(id,label,min,400,defaults[id])).join('')}
     </div>
-    <div id="fxHalftoneControls" class="finishGrid">
+    </section><section id="fxHalftoneControls" class="fxGroup"><h3>Halftone</h3><div class="finishGrid">
       <label>Halftone<select id="fx_halftone">${['off','dot','square','diamond','triangle','cross','plus','star','glyph'].map(v=>`<option value="${v}" ${v===defaults.halftone?'selected':''}>${v[0].toUpperCase()+v.slice(1)}</option>`).join('')}</select></label>
       ${fxSlider("halftonePitch","Pitch (px at 720p)",2,80,defaults.halftonePitch)}
-      <label>Halftone grid<select id="fx_halftoneGrid">${['straight','offset'].map(v=>`<option value="${v}" ${v===defaults.halftoneGrid?'selected':''}>${v}</option>`).join('')}</select></label>
+      <label id="fxGridWrap">Grid<select id="fx_halftoneGrid">${['straight','offset'].map(v=>`<option value="${v}" ${v===defaults.halftoneGrid?'selected':''}>${v}</option>`).join('')}</select></label><div id="fxHalftoneExtra" class="finishGrid">${fxSlider("htSize","Mark size (%)",0,200,defaults.htSize)}${fxSlider("htAngle","Grid angle (\u00b0)",-180,180,defaults.htAngle)}${fxSlider("htRotation","Mark rotation (\u00b0)",-180,180,defaults.htRotation)}${fxSlider("htContrast","Contrast (%)",0,300,defaults.htContrast)}${fxSlider("htThreshold","Threshold (%)",0,100,defaults.htThreshold)}${fxSlider("htSoftness","Softness (%)",0,400,defaults.htSoftness)}${fxSlider("htMotion","Rotation speed (\u00b0/s)",-360,360,defaults.htMotion)}${fxSlider("htAudio","Audio size (%)",0,200,defaults.htAudio)}${fxSlider("htOpacity","Halftone opacity (%)",0,100,defaults.htOpacity)}${fxSlider("htExposure","Exposure (\u00d70.01 EV)",-300,300,defaults.htExposure)}${fxSlider("htSaturation","Saturation (%)",0,300,defaults.htSaturation)}${fxSlider("htHue","Hue (\u00b0)",-180,180,defaults.htHue)}${fxSlider("htLow","Colour low (%)",0,99,defaults.htLow)}${fxSlider("htHigh","Colour high (%)",1,100,defaults.htHigh)}${fxSlider("htPixel","Pixelation (px)",1,80,defaults.htPixel)}${fxSlider("htSharp","Sharpness (%)",0,400,defaults.htSharp)}<label>Ink<select id="fx_htInk">${["source", "custom", "mono"].map(v=>`<option value="${v}" ${v===defaults.htInk?'selected':''}>${v}</option>`).join('')}</select></label><label>Blend<select id="fx_htBlend">${["normal", "multiply", "screen"].map(v=>`<option value="${v}" ${v===defaults.htBlend?'selected':''}>${v}</option>`).join('')}</select></label><label>Invert<select id="fx_htInvert">${["no", "yes"].map(v=>`<option value="${v}" ${v===defaults.htInvert?'selected':''}>${v}</option>`).join('')}</select></label><label>Ink colour<input type="color" id="fx_htForeground" value="${esc(defaults.htForeground)}"></label><label>Paper colour<input type="color" id="fx_htBackground" value="${esc(defaults.htBackground)}"></label></div>
     </div>
-    <div class="finishGrid">
+    </section><section class="fxGroup"><h3>Motion & appearance</h3><div class="finishGrid">
       <label id="fxShapeWrap">Shape<select id="fx_shape">${fxOptions('shape',defaults.shape)}</select></label>
       <label id="fxPatternWrap">Pattern<select id="fx_pattern">${fxOptions('pattern',defaults.pattern)}</select></label>
       <label>Audio reaction<select id="fx_reaction">${fxOptions('reaction',defaults.reaction)}</select></label>
@@ -57,23 +57,31 @@ async function proceduralPanel(){
     <div class="fxColours" id="fxColours">${[['foreground','Foreground'],['accent','Accent'],['background','Background']].map(([id,label])=>`<label id="fxWrap_${id}">${label}<input type="color" id="fx_${id}" value="${esc(defaults[id])}"></label>`).join('')}</div>
     <label id="fxAlphabetLabel">ASCII character set<input id="fx_alphabet" maxlength="120" value="${esc(defaults.alphabet)}"></label>
     <label class="captionCheck" id="fxCaptionWrap"><input type="checkbox" id="fx_captions" ${defaults.captions?'checked':''}>React to timed caption words</label>
-    <small id="fxCaptionStatus"></small>
-    <div id="fxNotice" role="status" class="small"></div>
+    <small id="fxCaptionStatus"></small></section></div>
+    <div class="fxFooter"><div id="fxNotice" role="status" class="small"></div>
     <div class="actions"><button type="button" class="subtle" data-act="close">Cancel</button><button id="fxRender" type="submit" class="primary">${icon('Sparkles')}Render local clip</button></div>
+    </div>
   </form>`,true);
   const select=$('#fxScope'), mode=$('#fx_mode'), start=$('#fxStart'), duration=$('#fxDuration'), button=$('#fxRender');
+  modal.classList.add('fxDialog');
+  for(const grip of document.querySelectorAll('#proceduralForm [data-fx-scrub]')){
+    const input=$('#fx_'+grip.dataset.fxScrub);let drag=null;
+    grip.addEventListener('pointerdown',e=>{if(e.button!==0||input.disabled)return;drag={x:e.clientX,value:input.valueAsNumber};grip.setPointerCapture(e.pointerId);e.preventDefault();});
+    grip.addEventListener('pointermove',e=>{if(!drag)return;const step=e.shiftKey ? .2 :Math.max(1,(+input.max- +input.min)/180);input.value=Math.round(Math.max(+input.min,Math.min(+input.max,drag.value+(e.clientX-drag.x)*step)));refresh();});
+    for(const event of ['pointerup','pointercancel','lostpointercapture'])grip.addEventListener(event,()=>{drag=null;});
+  }
   const frames=$('#fxFrames'), previewStatus=$('#fxPreviewStatus');
   let timer, running=false, generation=0, queued=null, closed=false;
-  cleanup=()=>{closed=true;clearTimeout(timer);};
+  cleanup=()=>{closed=true;clearTimeout(timer);modal.classList.remove('fxDialog');};
   async function runPreview(){
     if(closed||running||!queued)return;
     const request=queued;queued=null;running=true;
-    previewStatus.textContent='Rendering three sample frames…';
+    previewStatus.textContent='Rendering animated preview…';
     try{
       const result=await api('/api/projects/'+pid+'/procedural-preview','POST',request.payload);
       if(!closed&&project.id===pid&&request.generation===generation){
-        frames.replaceChildren(...result.frames.map((src,i)=>{const img=document.createElement('img');img.src='data:image/jpeg;base64,'+src;img.alt='Rendered sample '+(i+1);return img;}));
-        frames.classList.remove('stale');previewStatus.textContent='Opening '+result.seconds.toFixed(2)+' s · actual renderer · soundtrack response';
+        const video=document.createElement('video');video.src='data:video/mp4;base64,'+result.video;video.muted=true;video.loop=true;video.autoplay=true;video.playsInline=true;video.controls=true;frames.replaceChildren(video);
+        frames.classList.remove('stale');previewStatus.textContent='Loop · '+result.seconds.toFixed(2)+' s · soundtrack response';
       }
     }catch(e){if(!closed&&project.id===pid&&request.generation===generation)previewStatus.textContent=e.message;}
     finally{running=false;if(queued&&!closed)runPreview();}
@@ -108,15 +116,19 @@ async function proceduralPanel(){
     const a=roundTime(start.valueAsNumber),d=roundTime(duration.valueAsNumber),s=readSettings();
     $('#fxMetalControls').hidden=!isMetal;
     $('#fxHalftoneControls').hidden=!isMetal;
+    $('#fxHalftoneExtra').hidden=s.halftone==='off';
+    $('#fxWrap_halftonePitch').hidden=$('#fxGridWrap').hidden=s.halftone==='off';
+    $('#fxCaptionStatus').hidden=isMetal;
     $('#fx_halftonePitch').disabled=$('#fx_halftoneGrid').disabled=!isMetal||s.halftone==='off';
     for(const id of ['fxShapeWrap','fxPatternWrap','fxWrap_columns','fxWrap_size','fxWrap_seed','fxCaptionWrap'])$('#'+id).hidden=isMetal;
-    $('#fxWrap_foreground').hidden=$('#fxWrap_accent').hidden=isMetal;
+    $('#fxColours').hidden=isMetal;$('#fxWrap_foreground').hidden=$('#fxWrap_accent').hidden=isMetal;
     $('#fxWrap_opacity').hidden=s.mode==='generate';$('#fxWrap_background').hidden=s.mode!=='generate'||isMetal;
     $('#fxAlphabetLabel').hidden=isMetal||!['ascii','mixed'].includes(s.shape);
     const captions=usableCaptions();
     $('#fxCaptionStatus').textContent=isMetal?'Metal uses audio modulation; caption glyphs are available in Graphics.':s.captions?(captions.length?'Words follow saved caption intervals; word timing is distributed inside each caption.':'No aligned captions; audio reaction still works.'):'Caption reaction off.';
     let note=timecode(a)+' – '+timecode(a+d)+' · '+d.toFixed(3)+' s · 24 fps · local render, no API charges';
-    let valid=Object.values(s).every(v=>typeof v!=='number'||Number.isFinite(v))&&Number.isFinite(a)&&Number.isFinite(d)&&a>=0&&d>=.1&&d<=120&&a+d<=1200.00001;
+    let valid=Object.values(s).every(v=>typeof v!=='number'||Number.isFinite(v))&&Array.from(document.querySelectorAll('#proceduralForm .fxParameter input')).every(el=>el.validity.valid)&&Number.isFinite(a)&&Number.isFinite(d)&&a>=0&&d>=.1&&d<=120&&a+d<=1200.00001;
+    if(s.htLow>=s.htHigh||(isMetal&&s.shader==='source'&&(s.mode==='generate'||s.halftone==='off')))valid=false;
     if(!valid)note='Choose a 0.1–120 second range inside the 20-minute timeline.';
     if(s.mode!=='generate'&&a+d>total()+.00001){valid=false;note='Overlay needs existing picture footage across this range. Choose Generate instead.';}
     if(valid)try{artworkSequence(snapshot,[{start:a,end:a+d}],new Map([[0,'generated']]),null);}catch(e){valid=false;note=e.message;}
