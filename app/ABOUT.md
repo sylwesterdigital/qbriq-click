@@ -1,5 +1,7 @@
 # ABOUT — qbriq.click
 
+**v0.2.99:** Restore independent halftone controls with 3D geometry and apply the original halftone kernel to the geometry composite before post-processing. Preserve all mark shapes and settings. Native Metal validation pending.
+
 ## Executive overview
 
 qbriq.click is a browser-based audiovisual production studio for music videos, AI-assisted storyboards, editing, experimental video processing and motion-driven 3D performance. It combines a local macOS workflow with a hosted Ubuntu service. The following inventory describes implemented code, not a certification of every feature in production.

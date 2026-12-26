@@ -48,6 +48,16 @@ int main(int argc,const char **argv){ @autoreleasepool {
  NSUInteger x=pipe.threadExecutionWidth,y=MAX(1,MIN(8,pipe.maxTotalThreadsPerThreadgroup/x));
  [enc dispatchThreads:MTLSizeMake(w,h,1) threadsPerThreadgroup:MTLSizeMake(x,y,1)]; [enc endEncoding]; [cmd commit]; [cmd waitUntilCompleted]; if(cmd.status!=MTLCommandBufferStatusCompleted)return 3;
  }
+ // Apply the original halftone kernel to the completed geometry composite.
+ if(geometry && a[10]>0){
+ float ht[sizeof(a)/sizeof(float)];memcpy(ht,a,sizeof(a));
+ ht[5]=10;ht[6]=10;ht[8]=1;ht[9]=1;
+ id<MTLCommandBuffer> hc=[queue commandBuffer];id<MTLComputeCommandEncoder> he=[hc computeCommandEncoder];
+ [he setComputePipelineState:pipe];[he setBuffer:output offset:0 atIndex:0];[he setBuffer:scratch offset:0 atIndex:1];[he setBytes:ht length:sizeof(ht) atIndex:2];
+ NSUInteger hx=pipe.threadExecutionWidth,hy=MAX(1,MIN(8,pipe.maxTotalThreadsPerThreadgroup/hx));
+ [he dispatchThreads:MTLSizeMake(w,h,1) threadsPerThreadgroup:MTLSizeMake(hx,hy,1)];[he endEncoding];[hc commit];[hc waitUntilCompleted];if(hc.status!=MTLCommandBufferStatusCompleted)return 3;
+ id<MTLBuffer> swap=output;output=scratch;scratch=swap;
+ }
  if(n==0)memcpy(history.contents,output.contents,bytes);
  for(int effect=0;effect<14;effect++){
  float amount=atof(argv[58+effect])/100.0f;if(amount<=0)continue;

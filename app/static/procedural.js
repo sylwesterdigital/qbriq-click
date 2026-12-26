@@ -159,7 +159,7 @@ ${[['geoGrid','Grid columns',8,128],['geoDepth','Depth (%)',0,300],['geoSize','O
     $('#fxMetalControls').hidden=!isMetal;
     $('#fxPostControls').hidden=!isMetal;$('#fxGeometryControls').hidden=!isMetal;$('#fxGeometryExtra').hidden=s.geometry==='off';
     if(s.geometry!=='off')$('#fxMetalControls').hidden=true;
-    $('#fxHalftoneControls').hidden=!isMetal||s.geometry!=='off';
+    $('#fxHalftoneControls').hidden=!isMetal;
     $('#fxHalftoneExtra').hidden=s.halftone==='off';
     $('#fxWrap_halftonePitch').hidden=$('#fxGridWrap').hidden=s.halftone==='off';
     $('#fxCaptionStatus').hidden=isMetal;

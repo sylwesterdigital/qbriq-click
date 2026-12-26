@@ -69,3 +69,24 @@ class MetalTests(unittest.TestCase):
             args=metal_fx.command(s,64,64,2,Path('/features'))
             self.assertEqual(args[58:],['75']+['0']*12+['40'])
         with self.assertRaises(model.Problem): procedural.normalize({'post0':101})
+
+    def test_geometry_halftone_stack(self):
+        ui=(metal_fx.ROOT/'static/procedural.js').read_text()
+        self.assertIn("$('#fxHalftoneControls').hidden=!isMetal;",ui)
+        runner=(metal_fx.ROOT/'metal_runner.txt').read_text()
+        self.assertIn('if(geometry && a[10]>0)',runner)
+        self.assertLess(runner.index('if(geometry && a[10]>0)'),runner.index('for(int effect=0;'))
+        if not metal_fx.available(): return
+        import tempfile, subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            features=Path(tmp)/'features'; features.write_text('0 0 0 0 0\n')
+            source=bytes(v for y in range(128) for x in range(128) for v in (x*2,y*2,128))
+            settings=dict(engine='metal',mode='distort',shader='source',geometry='points',geoGrid=16,halftonePitch=64)
+            def render(shape):
+                s=procedural.normalize(dict(settings,halftone=shape))
+                return subprocess.run(metal_fx.command(s,128,128,1,features),input=source,capture_output=True,check=True,timeout=30).stdout
+            plain=render('off')
+            for shape in metal_fx.HALFTONES[1:]:
+                result=render(shape)
+                self.assertEqual(len(result),len(source))
+                self.assertNotEqual(result,plain)

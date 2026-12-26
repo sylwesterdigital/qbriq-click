@@ -1,5 +1,8 @@
 # Release history
 
+## v0.2.99
+- Restore independent halftone controls with 3D geometry and apply the original halftone kernel to the geometry composite before post-processing. Preserve all mark shapes and settings. Native Metal validation pending.
+
 ## v0.2.98
 - Add 14 stackable Metal post-processing passes with independent intensity, fixed processing order and previous-frame history. Pixel sorting is a directional brightness streak approximation; slit scan uses one previous frame. Native Metal validation pending.
 
