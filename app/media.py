@@ -296,11 +296,11 @@ def waveform(path):
     return [int(100 * (x / peak) ** 0.64) for x in peaks]
 
 
-def ingest(path, kind, folder, ident, ratio, native=False, progress=lambda stage: None):
+def ingest(path, kind, folder, ident, ratio, native=False, progress=lambda stage: None, silent=False):
     """Never serve original untrusted files. Re-encode to browser-friendly formats."""
     progress("Inspecting media format and duration")
     v, a, d = probe(path)
-    if kind == "video" and not v and a:
+    if kind == "video" and not v and a and not silent:
         kind = "audio"
     if (kind == "audio" and not a) or (kind != "audio" and not v):
         raise MediaError("File contents do not match this media type.")
@@ -343,12 +343,11 @@ def ingest(path, kind, folder, ident, ratio, native=False, progress=lambda stage
                     "300",
                     "-map",
                     "0:V:0",
-                    "-map",
-                    "0:a:0?",
+                    *(["-an"] if silent else ["-map", "0:a:0?"]),
                     "-vf",
                     fit(ratio),
                     *CODEC,
-                    *AAC,
+                    *([] if silent else AAC),
                     "-movflags",
                     "+faststart",
                     dest,

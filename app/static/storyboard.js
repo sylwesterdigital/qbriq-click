@@ -537,7 +537,9 @@ function artworkSequence(shots, ranges, chosen, blankId, framing='contain') {
   const append=(c,len,offset=0)=>{if(!len)return;out.push({...c,start:A[c.id]?.kind==='image'||!c.id?0:Math.round(((c.start||0)+offset/1000*(c.speed||1))*1000)/1000,duration:len/1000});};
   const preserve=(a,b)=>{let t=0;for(const c of shots){const end=t+ms(c.duration),lo=Math.max(a,t),hi=Math.min(b,end);if(hi>lo)append(c,hi-lo,lo-t);t=end;if(t>=b)break;}if(b>Math.max(a,total))append({id:blankId,start:0},b-Math.max(a,total));};
   let cursor=0;
-  for(const [i,r] of ranges.entries())if(chosen.has(i)){const a=ms(r.start),b=ms(r.end);if(b<=a||a<cursor)throw Error('Invalid scene timing.');preserve(cursor,a);append({id:chosen.get(i),start:0,...(framing==='cover'?{fit:'cover'}:{})},b-a);cursor=b;}
+  for(const [i,r] of ranges.entries())if(chosen.has(i)){const a=ms(r.start),b=ms(r.end);if(b<=a||a<cursor)throw Error('Invalid scene timing.');preserve(cursor,a);const id=chosen.get(i),asset=A[id],clip={id,start:0,...(framing==='cover'?{fit:'cover'}:{})};
+    if(asset?.kind==='video'){const available=Math.floor(asset.duration*1000);if(available<100)throw Error('Video is too short for a scene.');const n=Math.ceil((b-a)/available);if(n>1200)throw Error('Video loop exceeds timeline capacity.');for(let j=0;j<n;j++){const length=Math.floor((j+1)*(b-a)/n)-Math.floor(j*(b-a)/n);append(clip,length);}}
+    else append(clip,b-a);cursor=b;}
   preserve(cursor,Math.max(cursor,total));
   if(out.length>1200||out.some(c=>c.duration<.1))throw Error('The resulting cut exceeds 1200 clips or contains a fragment shorter than 0.1 s. Adjust scene grouping or existing cuts.');
   return out;
@@ -673,7 +675,7 @@ Object.assign(handlers,{stopLiveStoryboard:()=>stopLiveStoryboard()});
 function artworkPanel(d, follow=false) {
   const pid=project.id, artworkProject=project, groups=[], chosen=new Map(), selectedImages=new Map(), overrides=new Map();
   for(let i=0;i<d.captions.length;i+=d.group)groups.push(d.captions.slice(i,i+d.group).map(c=>c.text).join(' '));
-  show('Find artwork',`<div class="stack"><p>Search free licensed photos and artwork using Openverse, Wikimedia Commons and museum collections. Check the original licence and visible watermarks before use.</p><label>Scene<select id="artScene"><option value="-1">Custom search</option>${groups.map((g,i)=>`<option value="${i}">${i+1} · ${esc(g.slice(0,100))}</option>`).join('')}</select></label><div class="artSearchFields"><label>Keywords / visual description<input id="artQuery" maxlength="500"></label><label>Source<select id="artSource"><option value="all">All sources</option><option value="openverse">Openverse</option><option value="commons">Wikimedia Commons</option><option value="chicago">Art Institute of Chicago</option><option value="met">Metropolitan Museum</option><option value="loc">Library of Congress</option><option value="cleveland">Cleveland Museum of Art</option><option value="wellcome">Wellcome Collection</option></select></label><label>Connection<select id="artConnection"><option value="browser">Browser · direct</option><option value="server">Studio server</option></select></label></div><p class="small"><span id="artConnectionHint">Direct browser access · no API keys or AI tokens. Public repositories receive visual keywords. Browser-reported licence metadata. Made with Openverse.</span></p><label>Timeline placement<select id="artPlacement"><option value="review">Review results first</option><option value="live" ${follow?'selected':''}>Live · place and follow each scene</option></select></label><button id="artAuto" class="primary" ${groups.length?'':'disabled'}>Find and import artwork for all scenes</button><button id="artCancel" class="outline" disabled>Stop automatic search</button><div class="actions"><button id="artBack" class="outline">Back</button><button id="artProbe" class="outline">Test connections</button><button id="artSearch" class="primary">Search artwork</button></div><p id="artStatus" role="status" aria-live="polite"></p><div id="artAlternatives" class="artAlternatives"></div><details id="artDiagnostics" hidden><summary>Search details</summary><div id="artLog" class="small" role="log"></div></details><div id="artResults" class="storyResultGrid"></div><div class="row"><label>Image framing<select id="artFit"><option value="cover" selected>Fill frame · crop edges</option><option value="contain">Entire image · allow borders</option></select></label><div class="spacer"></div><button id="artFitExisting" class="outline" disabled>Apply to existing artwork</button></div><button id="artApply" class="primary" disabled>Apply selected scene sequence</button></div>`,true);
+  show('Find artwork',`<div class="stack"><p>Search free licensed photos and artwork using Openverse, Wikimedia Commons and museum collections. Check the original licence and visible watermarks before use.</p><label>Scene<select id="artScene"><option value="-1">Custom search</option>${groups.map((g,i)=>`<option value="${i}">${i+1} · ${esc(g.slice(0,100))}</option>`).join('')}</select></label><div class="artSearchFields"><label>Keywords / visual description<input id="artQuery" maxlength="500"></label><label>Source<select id="artSource"><option value="all">All sources</option><option value="openverse">Openverse</option><option value="commons">Wikimedia Commons</option><option value="chicago">Art Institute of Chicago</option><option value="met">Metropolitan Museum</option><option value="loc">Library of Congress</option><option value="cleveland">Cleveland Museum of Art</option><option value="wellcome">Wellcome Collection</option><option value="flickr">Flickr · via Openverse</option><option value="stocksnap">StockSnap · via Openverse</option><option value="commons-video">Wikimedia · video footage</option><option value="website">Website crawler</option></select></label><label>Connection<select id="artConnection"><option value="browser">Browser · direct</option><option value="server">Studio server</option></select></label></div><p class="small"><span id="artConnectionHint">Direct browser access · no API keys or AI tokens. Public repositories receive visual keywords. Browser-reported licence metadata. Made with Openverse.</span></p><div id="artWebsiteFields" hidden><label>Public website URL<input id="artWebsite" type="url" placeholder="https://example.org/gallery"></label><div class="row"><label>Assets<select id="artWebsiteKind"><option value="all">Images and video</option><option value="image">Images only</option><option value="video">Video only</option></select></label></div><label class="check"><input type="checkbox" id="artWebsitePermission"> I have permission to reuse the assets from this website, including any embedded sources.</label><p class="small">Otherwise only assets with explicit reusable licence metadata qualify. Up to 8 linked pages, cached for 10 minutes. No paywalls or login. Imported video is silent and loops to fill longer scenes.</p></div><label>Timeline placement<select id="artPlacement"><option value="review">Review results first</option><option value="live" ${follow?'selected':''}>Live · place and follow each scene</option></select></label><button id="artAuto" class="primary" ${groups.length?'':'disabled'}>Find and import artwork for all scenes</button><button id="artCancel" class="outline" disabled>Stop automatic search</button><div class="actions"><button id="artBack" class="outline">Back</button><button id="artProbe" class="outline">Test connections</button><button id="artSearch" class="primary">Search artwork</button></div><p id="artStatus" role="status" aria-live="polite"></p><div id="artAlternatives" class="artAlternatives"></div><details id="artDiagnostics" hidden><summary>Search details</summary><div id="artLog" class="small" role="log"></div></details><div id="artResults" class="storyResultGrid"></div><div class="row"><label>Image framing<select id="artFit"><option value="cover" selected>Fill frame · crop edges</option><option value="contain">Entire image · allow borders</option></select></label><div class="spacer"></div><button id="artFitExisting" class="outline" disabled>Apply to existing artwork</button></div><button id="artApply" class="primary" disabled>Apply selected scene sequence</button></div>`,true);
   const rememberAsset=asset=>{A[asset.id]=asset;if(!project.assets.some(a=>a.id===asset.id))project.assets.unshift(asset);mediaBin();refreshStorage();};
   const apply=$('#artApply'), framing=$('#artFit'), existingFit=$('#artFitExisting');
   framing.value='cover';
@@ -715,16 +717,23 @@ function artworkPanel(d, follow=false) {
   connection.onchange=()=>{
     for(const option of source.options||[])option.disabled=connection.value==='browser'&&['met','loc'].includes(option.value);
     if(connection.value==='browser'&&['met','loc'].includes(source.value))source.value='all';
-    $('#artConnectionHint').textContent=connection.value==='browser'?'Direct browser access · no AI tokens or keys. Public repositories receive visual keywords. Browser-reported licence metadata. Made with Openverse.':'Studio server access · all seven repositories. No AI tokens or keys. Made with Openverse.';
+    $('#artConnectionHint').textContent=connection.value==='browser'?'Direct browser access · no AI tokens or keys. Public repositories receive visual keywords. Browser-reported licence metadata. Made with Openverse.':'Studio server access · licensed repositories and selected website. No AI tokens or keys. Made with Openverse.';
   };
+  const site=$('#artWebsite'),siteType=$('#artWebsiteKind'),sitePermission=$('#artWebsitePermission');
+  source.onchange=()=>{const website=source.value==='website';$('#artWebsiteFields').hidden=!website;
+    if(['website','commons-video','flickr','stocksnap'].includes(source.value))connection.value='server';
+    connection.onchange();};
   connection.onchange();
-  const identity=item=>[item.image,item.source,item.original_url,item.download_url,item.record_id&&item.repository+':'+item.record_id].filter(Boolean);
+  const priorConnectionChange=connection.onchange;
+  connection.onchange=()=>{if(['website','commons-video','flickr','stocksnap'].includes(source.value))connection.value='server';priorConnectionChange();};
+  const identity=item=>item.repository==='Website'?[item.download_url]:[item.image,item.source,item.original_url,item.download_url,item.record_id&&item.repository+':'+item.record_id].filter(Boolean);
   const trace=message=>{diagnostics.hidden=false;const line=document.createElement('div');line.textContent=message;log.append(line);while(log.children.length>200)log.firstElementChild.remove();};
   const previews=artworkPreviewGrid(pid,results,(item,message)=>trace('Preview · '+item.title+' · '+message));
   cleanup=()=>previews.dispose();
   const resetTrace=()=>{log.replaceChildren();alternatives.replaceChildren();diagnostics.hidden=true;};
   const searchRequest=async(key,i=-1,test=false)=>{
     const plan=await api('/api/projects/'+pid+'/artwork/search','POST',{query:key,llm:false,source:source.value,transport:connection.value,
+      ...(source.value==='website'?{website:site.value.trim(),kind:siteType.value||'all',permission:sitePermission.checked===true}:{}),
       ...(test?{probe:true}:i>=0&&!overrides.has(i)?{context:contextFor(i)}:{})});
     return plan.transport==='browser'&&!plan.skipped?artworkBrowserSearch(pid,plan,trace):plan;
   };
@@ -771,7 +780,7 @@ function artworkPanel(d, follow=false) {
       try{await flush();if(project!==artworkProject||!results.isConnected)return;live=makeLiveStoryboard('artwork');liveStoryboard=live;}
       catch(e){status.textContent=e.message;return;}
     }
-    cancelled=false;resetTrace();auto.disabled=true;search.disabled=true;probe.disabled=true;connection.disabled=true;apply.disabled=true;cancel.disabled=false;scene.disabled=true;query.disabled=true;source.disabled=true;
+    cancelled=false;resetTrace();auto.disabled=true;search.disabled=true;probe.disabled=true;connection.disabled=true;apply.disabled=true;cancel.disabled=false;scene.disabled=true;query.disabled=true;source.disabled=true;site.disabled=true;siteType.disabled=true;sitePermission.disabled=true;
     const used=new Set(selectedImages.values()), failures=[], sourceErrors=new Set(), cache=new Map();
     let interrupted='';
     for(const id of chosen.values()){const a=A[id]?.attribution;if(a)for(const k of identity(a))used.add(k);}
@@ -810,7 +819,7 @@ function artworkPanel(d, follow=false) {
           if(interrupted)break;
           if(!asset){const msg=`Scene ${i+1}: no relevant, unused downloadable match`;failures.push(msg);trace(msg);continue;}
           rememberAsset(asset);
-          chosen.set(i,asset.id);for(const k of identity(selectedItem))used.add(k);selectedImages.set(i,selectedItem.image);
+          chosen.set(i,asset.id);for(const k of identity(selectedItem))used.add(k);selectedImages.set(i,selectedItem.download_url||selectedItem.image);
           trace('Scene '+(i+1)+' · imported '+selectedItem.title+(asset.attribution?.importedFrom?.previewFallback?' · preview-sized fallback':''));
           if(live){
             if(!liveGuard(live))break;
@@ -826,7 +835,7 @@ function artworkPanel(d, follow=false) {
         }catch(e){const msg=`Scene ${i+1}: ${e.message}`;failures.push(msg);trace(msg);if([429,502,503,504,507].includes(e.status)){interrupted=e.message;break;}}
       }
     }finally{
-      auto.disabled=false;search.disabled=false;probe.disabled=false;connection.disabled=false;cancel.disabled=true;scene.disabled=false;query.disabled=false;source.disabled=false;updateApply();
+      auto.disabled=false;search.disabled=false;probe.disabled=false;connection.disabled=false;cancel.disabled=true;scene.disabled=false;query.disabled=false;source.disabled=false;site.disabled=false;siteType.disabled=false;sitePermission.disabled=false;updateApply();
       if(chosen.size<groups.length)auto.textContent='Retry missing scenes';
       status.textContent=`${chosen.size}/${groups.length} scenes selected${cancelled?' · stopped':''}${failures.length?' · '+failures.length+' unmatched scenes':''}. ${interrupted|| (chosen.size?'Review and apply the selected scenes.':'No images imported. Try the suggested visual keywords or another source.')}`;
       if(interrupted||sourceErrors.size)diagnostics.open=true;
@@ -848,7 +857,7 @@ function artworkPanel(d, follow=false) {
         img.loading='lazy';img.referrerPolicy='no-referrer';img.alt=item.title;
         const previewLabel=document.createElement('div');previewLabel.className='artPreviewMessage';previewLabel.textContent='Loading preview…';
         const previewBox=document.createElement('div');previewBox.className='artPreviewBox';previewBox.append(img,previewLabel);
-        text.textContent=[item.title,item.creator,item.license,item.repository,item.collection].filter(Boolean).join(' · ');
+        text.textContent=[item.kind==='video'?'Video · silent':'',item.title,item.creator,item.license,item.repository,item.collection].filter(Boolean).join(' · ');
         link.href=item.source;link.target='_blank';link.rel='noopener noreferrer';link.textContent='Source / licence';
         button.textContent=sceneIndex>=0?'Use for scene '+(sceneIndex+1):'Import to media';button.className='outline';
         button.onclick=async()=>{
@@ -865,7 +874,7 @@ function artworkPanel(d, follow=false) {
             rememberAsset(asset);if(live){if(await applyLiveScene(live,ranges,sceneIndex,asset.id,mode))finishLiveStoryboard(live,'Artwork placed · '+timecode(ranges[sceneIndex].start));else finishLiveStoryboard(live,'Artwork saved in Media; timeline was busy or changed.');return;}previews.local(img,previewLabel,file(asset.id,true));
             button.textContent=asset.attribution?.importedFrom?.previewFallback?'Imported · preview sized':'Imported';
             if(sceneIndex>=0){
-              chosen.set(sceneIndex,asset.id);selectedImages.set(sceneIndex,item.image);updateApply();
+              chosen.set(sceneIndex,asset.id);selectedImages.set(sceneIndex,item.download_url||item.image);updateApply();
               status.textContent=chosen.size+' / '+groups.length+' scenes selected';
             }else{
               const place=document.createElement('button');place.className='outline';place.textContent='Append to picture track';
@@ -875,7 +884,7 @@ function artworkPanel(d, follow=false) {
           finally{if(live)finishLiveStoryboard(live,'Artwork import ended. Check Media or retry search.');auto.disabled=!groups.length;search.disabled=false;probe.disabled=false;updateApply();}
         };
         card.append(previewBox,text,link,button);results.append(card);
-        previews.add(img,previewLabel,item);
+        if(item.kind==='video'&&!item.image){img.hidden=true;previewLabel.textContent='Video · thumbnail after import';}else previews.add(img,previewLabel,item);
       }
     }catch(e){status.textContent=e.message;trace(e.message);diagnostics.open=true;}finally{search.disabled=false;auto.disabled=!groups.length;probe.disabled=false;connection.disabled=false;source.disabled=false;scene.disabled=false;}
   };

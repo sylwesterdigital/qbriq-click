@@ -22,6 +22,7 @@ import media
 import storyboard
 import dreamshaper
 import artwork as artwork_repository
+import website_artwork
 import provider_checks
 from cryptography.fernet import InvalidToken
 from model import (
@@ -668,15 +669,15 @@ def create_app(root=None, public=None):
         q = obj.get("query", "")
         check(isinstance(q, str) and 0 < len(q.strip()) <= 500, "Enter search keywords (up to 500 characters).")
         source = obj.get("source", "all")
-        check(isinstance(source,str) and source in ("all",)+artwork_repository.SOURCES,"Unknown artwork source.")
+        check(isinstance(source,str) and source in ("all","website","commons-video","flickr","stocksnap")+artwork_repository.SOURCES,"Unknown artwork source.")
         probe=obj.get("probe") is True
         context=obj.get("context")
         hint=""
         transport=obj.get("transport","server")
         check(transport in ("browser","server"),"Unknown artwork connection.")
-        supported=artwork_repository.BROWSER_SOURCES if transport=="browser" else artwork_repository.SOURCES
+        supported=artwork_repository.BROWSER_SOURCES if transport=="browser" else artwork_repository.SOURCES+("website","commons-video","flickr","stocksnap")
         check(source=="all" or source in supported,"This repository requires the Studio server connection.")
-        names=list(supported) if source=="all" else [source]
+        names=list(artwork_repository.BROWSER_SOURCES if transport=="browser" else artwork_repository.SOURCES) if source=="all" else [source]
         if probe:
             q="forest"
         elif context is not None:
@@ -694,7 +695,16 @@ def create_app(root=None, public=None):
                     "requests":artwork_repository.browser_requests(plan,names)}
         check(artwork_busy.acquire(blocking=False),"Artwork search is busy. Wait for the current searches to finish.",429)
         try:
-            results, errors = artwork_repository.search(q) if source=="all" else artwork_repository.search(q,source)
+            if source=="website":
+                site=obj.get("website","")
+                check(isinstance(site,str) and len(site)<=2000,"Enter a public website URL.")
+                kind=obj.get("kind","all")
+                check(kind in ("all","image","video"),"Invalid website asset type.")
+                results,errors,count=website_artwork.search(site,q,obj.get("permission") is True,kind,probe)
+                errors=["website: "+e for e in errors]
+                hint=f"Indexed {count} public pages · metadata/concept matching"
+            else:
+                results, errors = artwork_repository.search(q) if source=="all" else artwork_repository.search(q,source)
         finally:
             artwork_busy.release()
         # Server results are signed. Browser results use separately marked, browser-supplied metadata.
@@ -750,7 +760,7 @@ def create_app(root=None, public=None):
         check(item.get("transport")!="browser","Preview uses the selected search connection.",400)
         check(preview_busy.acquire(blocking=False),"Preview service busy. Try again shortly.",429)
         try:
-            content,mime=artwork_repository.thumbnail(item)
+            content,mime=website_artwork.thumbnail(item) if item.get("transport")=="website" else artwork_repository.thumbnail(item)
             return Response(content,mimetype=mime)
         finally:
             preview_busy.release()
@@ -786,9 +796,10 @@ def create_app(root=None, public=None):
             store.require_space(db,g.user["id"])
         check(busy.acquire(blocking=False),"Media processing is busy.",429)
         try:
-            store.require_disk(20*1024**2)
+            kind=item.get("kind","image")
+            store.require_disk((350 if kind=="video" else 20)*1024**2)
             with tempfile.TemporaryDirectory(dir=store.root) as tmp:
-                path=Path(tmp)/"artwork.jpg"
+                path=Path(tmp)/("artwork.mp4" if kind=="video" else "artwork.jpg")
                 if browser_upload:
                     f=request.files.get("file")
                     fetched_url=obj.get("downloadedUrl","")
@@ -805,8 +816,8 @@ def create_app(root=None, public=None):
                     download_info={"url":fetched_url,"previewFallback":fetched_url==item.get("image") and fetched_url!=item.get("download_url"),
                                    "browserTransfer":True}
                 else:
-                    download_info=artwork_repository.download(item,path)
-                info=media.ingest(path,"image",store.files,uid(),ratio)
+                    download_info=website_artwork.download(item,path) if item.get("transport")=="website" else artwork_repository.download(item,path)
+                info=media.ingest(path,kind,store.files,uid(),ratio,**({"silent":True} if kind=="video" else {}))
             if download_info:
                 item["importedFrom"]=download_info
             info.update(name=item["title"][:85] or "Artwork",origin="artwork",attribution=item)

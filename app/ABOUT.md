@@ -1,5 +1,7 @@
 # ABOUT — qbriq.click
 
+**v0.2.109:** Website-based storyboard sourcing, metadata and concept ranking, explicit asset rights, Flickr and StockSnap filters via Openverse, Wikimedia video sourcing, silent video placement with looping and existing live storyboard workflow.
+
 **v0.2.108:** Separate licensed artwork sequence and timeline capacity (1200 clips) from paid generation batches (180 shots). Retain 20-minute duration ceiling. Existing repository search remains unchanged.
 
 **v0.2.107:** Add fixed-left word-by-word caption reveal with reserved full-caption layout, stable left anchor, and caption-level entrance animation. Preserve existing centered mode; support preview and ASS export. Selecting the new mode at the default horizontal position moves the anchor to 8%.

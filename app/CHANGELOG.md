@@ -1,5 +1,11 @@
 # Release history
 
+## v0.2.109
+- Add public HTTPS website crawler in Find artwork: linked-page indexing, HTML and structured media metadata, reusable licence checks or explicit user-confirmed permission, bounded requests, robots rules, public-IP DNS pinning and signed imports.
+- Add dedicated Flickr and StockSnap search filters through Openverse, and Wikimedia Commons video search. Web video imports are silent; trim or loop to caption intervals without altering the soundtrack.
+- Rank website results by caption keywords, metadata and a lightweight concept vocabulary. Reuse the crawl for successive scenes. No LLM or image embeddings, and no Google/Bing integration in this release.
+- Add offline crawler, rights, SSRF, video conversion, placement and endpoint regression tests. Live website availability and full deployment suite require verification.
+
 ## v0.2.108
 - Separate licensed artwork sequence and timeline capacity (1200 clips) from paid generation batches (180 shots). Retain 20-minute duration ceiling. Existing repository search remains unchanged.
 

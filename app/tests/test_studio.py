@@ -48,6 +48,24 @@ class StudioTests(unittest.TestCase):
             self.assertEqual(response.json["error"], "Test download reached")
             download.assert_called_once()
 
+    def test_website_crawl_signed_preview_and_import_dispatch(self):
+        item=dict(title="Woodland",creator="",license="CC0",source="https://example.org/gallery",
+                  image="https://example.org/tree.jpg",download_url="https://example.org/tree.jpg",
+                  repository="Website",transport="website",kind="image",relevance=5)
+        with patch("website_artwork.search",return_value=([item.copy()],[],2)) as crawl:
+            r=self.c.post(self.url+"/artwork/search",json={"query":"forest","source":"website","website":"https://example.org/gallery","kind":"image"})
+            self.assertEqual(r.status_code,200)
+            self.assertIn("Indexed 2",r.json["hint"])
+            crawl.assert_called_once_with("https://example.org/gallery","forest",False,"image",False)
+        token=r.json["items"][0]["token"]
+        with patch("website_artwork.thumbnail",return_value=(b"thumb","image/jpeg")) as preview:
+            self.assertEqual(self.c.post(self.url+"/artwork/preview",json={"token":token}).data,b"thumb")
+            preview.assert_called_once()
+        with patch("website_artwork.download",side_effect=model.Problem("Website download reached")) as download:
+            r=self.c.post(self.url+"/artwork/import",json={"token":token})
+            self.assertEqual(r.json["error"],"Website download reached")
+            download.assert_called_once()
+
     def test_artwork_vocals_context_and_connection_probe(self):
         url=self.url+"/artwork/search"
         lyric="Marrriiiiiinnnnnnaaaaaaaa nananananaaaaa"

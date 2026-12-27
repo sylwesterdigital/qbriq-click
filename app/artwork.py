@@ -109,12 +109,12 @@ def open_licence(name, link, creator):
 BROWSER_SOURCES=("openverse","commons","chicago","cleveland","wellcome")
 def request_spec(name,q):
     """Fixed, anonymous API endpoints shared between server and browser transports."""
-    if name=="commons":return ("https://commons.wikimedia.org/w/api.php",dict(action="query",generator="search",
-           gsrsearch=q+" filetype:bitmap",gsrnamespace=6,gsrlimit=24,prop="imageinfo",
+    if name in ("commons","commons-video"):return ("https://commons.wikimedia.org/w/api.php",dict(action="query",generator="search",
+           gsrsearch=q+(" filetype:video" if name=="commons-video" else " filetype:bitmap"),gsrnamespace=6,gsrlimit=24,prop="imageinfo",
            iiprop="url|extmetadata|mime",iiurlwidth=1000,format="json",formatversion=2,maxlag=5))
     if name=="chicago":return ("https://api.artic.edu/api/v1/artworks/search",{"q":q,
             "query[term][is_public_domain]":"true","fields":"id,title,artist_display,image_id,is_public_domain,description","limit":18})
-    if name=="openverse":return ("https://api.openverse.org/v1/images/",{"q":q[:200],"license":"by,cc0,pdm","mature":"false","page_size":20})
+    if name in ("openverse","flickr","stocksnap"):return ("https://api.openverse.org/v1/images/",{"q":q[:200],"license":"by,cc0,pdm","mature":"false","page_size":20,**({"source":name} if name!="openverse" else {})})
     if name=="cleveland":return ("https://openaccess-api.clevelandart.org/api/artworks/",{"q":q,"cc0":1,"has_image":1,"limit":18})
     if name=="wellcome":return ("https://api.wellcomecollection.org/catalogue/v2/images",
             {"query":q,"pageSize":18,"locations.license":"cc0,pdm,cc-by","include":"source.contributors,source.subjects"})
@@ -124,7 +124,11 @@ def commons(q):
     url,params=request_spec("commons",q)
     yield from parse_commons(get(url,params))
 
-def parse_commons(obj):
+def commons_video(q):
+    url,params=request_spec("commons-video",q)
+    yield from parse_commons(get(url,params),video=True)
+
+def parse_commons(obj,video=False):
     pages=obj.get("query",{}).get("pages",[])
     if isinstance(pages,dict):pages=list(pages.values())
     if not isinstance(pages,list):raise RepositoryResponseError("Commons returned unexpected image records")
@@ -137,12 +141,14 @@ def parse_commons(obj):
         creator=clean(val("Artist"))
         lic=open_licence(str(val("LicenseShortName")),str(val("LicenseUrl")),creator)
         thumb=i.get("thumburl") or i.get("url")
-        if not lic or not allowed(thumb) or i.get("mime") not in MIMES:continue
+        if not lic or not allowed(thumb) or i.get("mime") not in ({"video/mp4","video/webm"} if video else MIMES):continue
+        if video and (not allowed(i.get("url")) or i.get("size",0)>100*1024**2):continue
         if "watermark" in (title+" "+desc).lower():continue
         original=i.get("url")
         yield dict(title=title,creator=creator,description=desc,license=lic[0],license_url=lic[1],
-                   source=public_link(i.get("descriptionurl")),image=thumb,
-                   download_url=original if allowed(original) else thumb,repository="Wikimedia Commons")
+                   source=public_link(i.get("descriptionurl")),image=thumb if not video or thumb!=original else "",
+                   download_url=original if allowed(original) else thumb,repository="Wikimedia Commons",
+                   **({"kind":"video","transport":"website"} if video else {}))
 
 def chicago(q):
     url,params=request_spec("chicago",q)
@@ -198,10 +204,14 @@ def openverse(q):
     url,params=request_spec("openverse",q)
     yield from parse_openverse(get(url,params))
 
+def indexed_source(q,name):
+    url,params=request_spec(name,q)
+    yield from parse_openverse(get(url,params))
+
 def parse_openverse(obj):
     for p in records(obj,"results"):
         ident=str(p.get("id",""))
-        if not UUID.fullmatch(ident) or p.get("mature") is True:continue
+        if not UUID.fullmatch(ident) or p.get("mature") is True or p.get("watermarked") is True:continue
         code=str(p.get("license","")).lower();creator=clean(p.get("creator"))
         name={"cc0":"CC0","pdm":"Public domain","by":"CC BY "+str(p.get("license_version",""))}.get(code)
         lic=open_licence(name,str(p.get("license_url","")),creator) if name else None
@@ -439,14 +449,17 @@ def reason(e):
 
 def same_artwork(a,b):
     """Match stable source records or trusted original URLs across aggregators."""
+    if a.get("repository")=="Website" or b.get("repository")=="Website":
+        return bool(a.get("download_url") and a["download_url"]==b.get("download_url"))
     for ka in ("image","download_url","original_url"):
         if a.get(ka) and any(a[ka]==b.get(kb) for kb in ("image","download_url","original_url")):return True
-    if a.get("source") and a["source"]==b.get("source"):return True
+    if a.get("repository")!="Website" and b.get("repository")!="Website" and a.get("source") and a["source"]==b.get("source"):return True
     return bool(a.get("record_id") and a.get("record_id")==b.get("record_id") and a.get("repository")==b.get("repository"))
 
 def search(q, source=None):
     plan=query_plan(q)
     providers={"openverse":openverse,"commons":commons,"chicago":chicago,"met":met,"loc":loc,"cleveland":cleveland,"wellcome":wellcome}
+    providers.update({"commons-video":commons_video,"flickr":lambda q:indexed_source(q,"flickr"),"stocksnap":lambda q:indexed_source(q,"stocksnap")})
     names=[source] if source in providers else list(SOURCES)
     started=time.monotonic()
     def run(name):

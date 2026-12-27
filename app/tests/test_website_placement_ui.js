@@ -1,0 +1,10 @@
+const fs=require('fs'),vm=require('vm'),path=require('path'),assert=require('assert/strict');
+const source=fs.readFileSync(path.join(__dirname,'../static/storyboard.js'),'utf8');
+const context={A:{original:{kind:'image'},v:{kind:'video',duration:1.25}}};
+vm.createContext(context);
+vm.runInContext(source.slice(source.indexOf('function artworkSequence('),source.indexOf('// The live controller')),context);
+const clips=context.artworkSequence([{id:'original',duration:6,start:0}],[{start:1,end:5}],new Map([[0,'v']]),null,'cover');
+assert.equal(clips[0].id,'original');assert.equal(clips.at(-1).id,'original');
+assert.equal(clips.slice(1,-1).reduce((n,c)=>n+c.duration,0),4);
+assert.ok(clips.slice(1,-1).every(c=>c.id==='v'&&c.duration<=1.25&&c.fit==='cover'));
+console.log('Website video placement passed');
