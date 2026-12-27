@@ -1,5 +1,7 @@
 # ABOUT — qbriq.click
 
+**v0.2.111:** Compact timeline placement controls and context actions. Storyboard update workflow separates missing-interval repair, selected-clip artwork refresh and full storyboard creation; existing timing and soundtrack are preserved during partial updates.
+
 **v0.2.110:** Caption-aware fallback matching and repair of explicit black timeline placeholders and uncovered soundtrack intervals. Amber GAP markers, review/live repair, rescan, strict fallback option and unchanged non-placeholder footage.
 
 **v0.2.109:** Website-based storyboard sourcing, metadata and concept ranking, explicit asset rights, Flickr and StockSnap filters via Openverse, Wikimedia video sourcing, silent video placement with looping and existing live storyboard workflow.

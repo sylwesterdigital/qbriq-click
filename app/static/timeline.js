@@ -279,6 +279,16 @@ function selectedClipIndices() {
     ? [...multiClips].filter(i => Number.isInteger(i) && list[i]).sort((a,b) => a-b)
     : [selected];
 }
+function syncPlacementControls() {
+  const mode=$('#assetPlacement')?.value||'append', duration=$('#assetPlacementLength')?.value||'native';
+  const labels={append:'Append',replace:'Replace',overwrite:'Overwrite',ripple:'Insert'};
+  const hints={append:'Add after the last picture clip.',replace:'Swap one selected picture clip, keeping its timing.',overwrite:'Replace only the chosen time range; later clips stay in place.',ripple:'Insert time at the playhead and shift later picture clips.'};
+  const range=mode==='overwrite'||mode==='ripple';
+  $('#placementLabel').textContent='Add: '+(labels[mode]||labels.append);
+  $('#placementHint').textContent=hints[mode]||hints.append;
+  $('#placementLengthRow').hidden=!range;
+  $('#placementSecondsRow').hidden=!range||duration!=='custom';
+}
 function syncPasteMode() {
   const button = $('#pasteModeToggle');
   if (!button) return;
@@ -826,7 +836,7 @@ function openClipMenu(x, y, focus = false) {
   stop();
   const s = currentClip(),
     a = s ? A[s.id] : null;
-  if (!a && !clipCopy) return;
+
   const isMovie = a?.kind === 'video';
   const count = selectedClipIndices().length;
   const copied = clipCopy?.clips.length || 0;
@@ -845,7 +855,7 @@ function openClipMenu(x, y, focus = false) {
     ${s && lane==='video' ? menuButton('procedural','Procedural FX…','Grid2x2') : ''}
     ${s ? menuButton('duplicate', 'Duplicate', 'Copy', 'Shift D') + menuButton('copy', count > 1 ? 'Copy ' + count + ' clips' : 'Copy clip', 'Copy', modLabel + ' C') : ''}
     ${menuButton('paste', 'Paste' + (copied > 1 ? ' ' + copied + ' clips' : '') + ' · ' + (pasteMode === 'append' ? 'Append' : 'Insert'), 'FolderPlus', modLabel + ' V', !copied)}
-    ${s ? `<div class="moveRow">${menuButton('moveLeft', 'Left', 'MoveLeft', '', selected === 0)}${menuButton('moveRight', 'Right', 'MoveRight', '', selected === clipsFor(lane).length - 1)}</div><hr>` + menuButton('remove', count > 1 ? 'Remove ' + count + ' clips' : 'Remove clip', 'Trash2', 'X') : ''}`;
+    ${s ? `<div class="moveRow">${menuButton('moveLeft', 'Left', 'MoveLeft', '', selected === 0)}${menuButton('moveRight', 'Right', 'MoveRight', '', selected === clipsFor(lane).length - 1)}</div><hr>` + menuButton('remove', count > 1 ? 'Remove ' + count + ' clips' : 'Remove clip', 'Trash2', 'X') : ''}<hr>${menuButton('shortcuts','Keyboard shortcuts','CircleHelp','?')}`;
   if ($('#speed')) $('#speed').onchange = (e) => changeSpeed(+e.target.value);
   if ($('#menuFraming')) $('#menuFraming').onchange = e => setClipFraming(
     multiClips.has(selected) ? [...multiClips] : [selected], e.target.value);
@@ -868,10 +878,13 @@ sequence.oncontextmenu = (e) => {
 };
 document.addEventListener('pointerdown', (e) => {
   if (!clipMenu.hidden && !e.target.closest('#clipMenu,[data-act=clipMenu]')) closeClipMenu();
+  const settings=$('#placementSettings');if(settings?.open&&!e.target.closest('#placementSettings'))settings.open=false;
 });
 clipMenu.addEventListener('click', (e) => {
   if (e.target.closest('button')) closeClipMenu();
 });
+document.addEventListener('change',e=>{if(['assetPlacement','assetPlacementLength'].includes(e.target.id))syncPlacementControls();});
+document.addEventListener("keydown",e=>{if(e.key==='Escape'&&$('#placementSettings')?.open){$('#placementSettings').open=false;$('#placementSettings summary')?.focus();}});
 window.addEventListener('resize', closeClipMenu);
 $('#scroll').addEventListener('scroll', closeClipMenu);
 function shortcuts() {
@@ -897,7 +910,7 @@ function shortcuts() {
   ];
   show(
     'Keyboard shortcuts',
-    `<p>Drag an edge to trim. Hover over a trimmed video or music clip and drag ↔ Slip left for earlier material or right for later. Both cuts stay fixed. Drag the clip body to reorder. Shift-click to select a range, then copy it. Use Paste: Append or Paste: Insert in the timeline toolbar before pasting. Insert splits the clip at the playhead and shifts only the copied track.</p>
+    `<p>Drag an edge to trim. Hover over a trimmed video or music clip and drag ↔ Slip left for earlier material or right for later. Both cuts stay fixed. Drag the clip body to reorder. Shift-click to select a range, then copy it. Open the Add placement control and choose Paste: Append or Paste: Insert before pasting. Insert splits the clip at the playhead and shifts only the copied track.</p>
     <div class="keyRows">${rows.map(([label, key]) => `<div>${label}<kbd>${key}</kbd></div>`).join('')}</div>
     <p>Shift F also works in a Media video. It attaches a still without changing the cut. F inserts a 2 s hold. Removing a clip leaves its file in Media. Text fields keep their usual shortcuts.</p>`,
   );

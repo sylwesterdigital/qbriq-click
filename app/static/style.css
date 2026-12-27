@@ -2673,3 +2673,29 @@ dialog.fxDialog {width:min(1080px,96vw);max-height:94dvh;}
 .shot.storyboardGap{background-image:repeating-linear-gradient(135deg,#42301e 0 5px,#201c18 5px 10px)!important;box-shadow:inset 0 0 0 1px #dc9a42;}
 .shot.storyboardGap b{color:#ffd08a;font-weight:700;}
 .shot.storyboardGap.narrow b{display:block;left:2px;font-size:8px;}
+
+/* Compact timeline controls: settings open above the toolbar, never consume track space. */
+#timeline .placementSettings{position:relative;flex:0 0 auto;}
+#timeline .placementSettings summary{display:flex;align-items:center;gap:5px;cursor:pointer;list-style:none;white-space:nowrap;margin:0;}
+#timeline .placementSettings summary::-webkit-details-marker{display:none;}
+#timeline .placementSettings summary svg{width:14px;height:14px;flex:none;}
+#timeline .placementSettings[open] summary{border-color:var(--lime);}
+#timeline .placementPanel{position:absolute;bottom:calc(100% + 8px);right:0;width:250px;padding:12px;background:#202126;border:1px solid #41434b;border-radius:8px;box-shadow:0 8px 24px #0008;z-index:75;display:grid;gap:9px;}
+#timeline .placementPanel label{display:grid;gap:4px;}
+#timeline .placementPanel label[hidden]{display:none;}
+#timeline .placementPanel select,#timeline .placementPanel input{width:100%;max-width:none;min-width:0;}
+#timeline .placementClipboard{display:flex;align-items:center;justify-content:space-between;border-top:1px solid #41434b;padding-top:9px;}
+#timeline #jobLink{min-width:0;max-width:180px;flex:0 1 180px;}
+#timeline .bar .divider{margin:0 4px;}
+#timeline .bar .compact{white-space:nowrap;flex-shrink:0;}
+@media(max-width:1050px){#timeline .bar .imageAtHeadLink span,#timeline .bar .exportRangeLink span{display:none;}#timeline #jobLink{max-width:100px;}#timeline .bar #zoom{width:62px;}}
+@media(max-width:700px){#timeline .bar #placementLabel{max-width:74px;overflow:hidden;text-overflow:ellipsis;}#timeline .bar .storyboardLink span{display:none;}#timeline .bar #jobLink span{display:none;}#timeline #jobLink{flex:0 0 auto;}#timeline .placementPanel{right:auto;left:0;}}
+
+.storyWorkflow .workflowChoice{display:flex;align-items:center;text-align:left;gap:10px;padding:12px;justify-content:flex-start;}
+.storyWorkflow .workflowChoice span{display:grid;gap:4px;}
+.storyWorkflow .workflowChoice svg{flex:none;width:18px;height:18px;}
+.storyWorkflow .workflowChoice small{font-weight:400;}
+
+#timeline .placementSettings summary{border-radius:7px;}
+#timeline .placementSettings summary:focus-visible{outline:2px solid var(--lime);outline-offset:2px;}
+.storyWorkflow .workflowChoice{height:auto;min-height:54px;white-space:normal;}

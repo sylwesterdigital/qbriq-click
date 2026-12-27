@@ -53,6 +53,12 @@ const key=k=>{let prevented=false;events.keydown({key:k,metaKey:true,ctrlKey:fal
 (async()=>{
   assert.match(html,/id="pasteModeToggle" data-act="pasteMode" aria-pressed="false"/);
   fixture();assert.equal(node('#pasteModeToggle').textContent,'Paste: Append');
+  assert.match(html,/<details id="placementSettings"/);
+  node('#assetPlacement').value='append';node('#assetPlacementLength').value='custom';c.syncPlacementControls();
+  assert.equal(node('#placementLengthRow').hidden,true);assert.equal(node('#placementSecondsRow').hidden,true);
+  node('#assetPlacement').value='overwrite';c.syncPlacementControls();
+  assert.equal(node('#placementLabel').textContent,'Add: Overwrite');assert.equal(node('#placementSecondsRow').hidden,false);
+  node('#assetPlacementLength').value='frame';c.syncPlacementControls();assert.equal(node('#placementSecondsRow').hidden,true);
   // Asset overwrite preserves all time outside the range, including source offsets.
   fixture(); const original=plain(c.S.shots); c.pos=3;
   node('#assetPlacement').value='overwrite';node('#assetPlacementLength').value='frame';

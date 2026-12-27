@@ -1,5 +1,10 @@
 # Release history
 
+## v0.2.111
+- Consolidate add placement, conditional duration, and clipboard paste mode into one compact timeline control. Move duplicate, trim and keyboard shortcuts into the existing clip actions menu. Compact job status and responsive toolbar labels.
+- Storyboard opens a focused update workflow for existing edits: fill marked gaps, refresh selected picture clips using licensed artwork, or build/rebuild using the caption and generation settings. Selected refresh preserves timing, unrelated footage and soundtrack; stale cuts are rejected.
+- Preserve valid sub-100 ms picture fragments during artwork placement. Added offline UI coverage of placement controls, selected refresh and stale-target protection.
+
 ## v0.2.110
 - Add default artwork fallback matching: try nearby caption or visual-direction keywords, then weaker licensed results; reuse the closest available artwork still for otherwise empty scenes. Strict mode remains available. Label approximate matches and remaining intervals; do not bypass source refusals or rate limits.
 - Add Repair black gaps in Storyboard and Find artwork, with timestamped missing intervals, caption-aware splitting, preserved non-placeholder clips and soundtrack, review/live placement, rescan and stale-timeline protection. Include uncovered soundtrack tail; deliberately black user footage is not detected or replaced.

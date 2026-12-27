@@ -528,6 +528,7 @@ function storyboardResults(job) {
 }
 Object.assign(handlers,{
   storyboard:()=>storyboardPanel(),
+  storyboardWorkflow:()=>storyboardWorkflow(),
   storyboardJob:(button)=>storyboardPanel(button.dataset.job),
 });
 
@@ -542,7 +543,7 @@ function artworkSequence(shots, ranges, chosen, blankId, framing='contain') {
     if(asset?.kind==='video'){const available=Math.floor(asset.duration*1000);if(available<100)throw Error('Video is too short for a scene.');const n=Math.ceil((b-a)/available);if(n>1200)throw Error('Video loop exceeds timeline capacity.');for(let j=0;j<n;j++){const length=Math.floor((j+1)*(b-a)/n)-Math.floor(j*(b-a)/n);append(clip,length);}}
     else append(clip,b-a);cursor=b;}
   preserve(cursor,Math.max(cursor,total));
-  if(out.length>1200||out.some(c=>c.duration<.1))throw Error('The resulting cut exceeds 1200 clips or contains a fragment shorter than 0.1 s. Adjust scene grouping or existing cuts.');
+  if(out.length>1200||out.some(c=>c.duration<.001))throw Error('The resulting cut exceeds 1200 clips or contains a fragment shorter than 0.001 s. Adjust scene grouping or existing cuts.');
   return out;
 }
 // The live controller is intentionally scoped to the open project/browser session.
@@ -693,33 +694,68 @@ function artworkGapScenes(shots,assets,ranges,groups,end,defaultQuery='abstract 
   }
   return result;
 }
-function artworkPanel(d, follow=false, repair=false, settings=null) {
+// One search scene per selected clip: keep the exact edit boundaries.
+function artworkSelectionScenes(shots, indices, ranges, groups, fallback='abstract texture') {
+  const wanted=new Set(indices), result=[];let at=0;
+  for(const [i,c] of shots.entries()){
+    const end=at+Math.round(c.duration*1000);
+    if(wanted.has(i)&&end>at){
+      const start=at/1000, finish=end/1000, mid=(start+finish)/2;
+      let k=ranges.findIndex(r=>mid>=r.start&&mid<r.end);
+      if(k<0&&ranges.length)k=ranges.reduce((best,r,j)=>Math.abs(r.start-mid)<Math.abs(ranges[best].start-mid)?j:best,0);
+      result.push({start,end:finish,query:groups[k]||fallback});
+    }
+    at=end;
+  }
+  return result;
+}
+function storyboardWorkflow() {
+  stop();
+  const d=storyboardDraft(), indices=lane==='video'?selectedClipIndices():[];
+  if(!storyboardSourceMatches(d.source))return storyboardPanel();
+  const groups=[], size=Math.max(1,d.group||1);
+  for(let i=0;i<d.captions.length;i+=size)groups.push(d.captions.slice(i,i+size).map(c=>c.text).join(' '));
+  const end=storyboardLength(d.source), ranges=groups.map((_,i)=>({start:i?d.captions[i*size].start:0,end:d.captions[(i+1)*size]?.start??end}));
+  const missing=artworkGapScenes(S.shots,A,ranges,groups,end).length;
+  if(!S.shots.length)return storyboardPanel();
+  show('Storyboard',`<div class="storyWorkflow stack">
+    <button class="outline workflowChoice" id="workflowGaps" ${missing?'':'disabled'}>${icon('ImagePlus')}<span><strong>Fill missing sections</strong><small>${missing?missing+' intervals · keep existing clips':'No marked gaps or uncovered soundtrack'}</small></span></button>
+    <button class="outline workflowChoice" id="workflowSelection" ${indices.length?'':'disabled'}>${icon('RefreshCw')}<span><strong>Refresh selected ${indices.length===1?'clip':'clips'}</strong><small>${indices.length?indices.length+' selected · keep timing and other footage':'Select picture clips on the timeline first'}</small></span></button>
+    <button class="outline workflowChoice" id="workflowBuild">${icon('Sparkles')}<span><strong>Build or rebuild storyboard</strong><small>Full soundtrack · captions and generation settings</small></span></button>
+  </div>`);
+  $('#workflowGaps').onclick=()=>artworkPanel(d,false,true);
+  $('#workflowSelection').onclick=()=>artworkPanel(d,false,false,null,indices);
+  $('#workflowBuild').onclick=()=>storyboardPanel().catch(report);
+}
+function artworkPanel(d, follow=false, repair=false, settings=null, selectionIndices=null) {
   const pid=project.id, artworkProject=project, groups=[], chosen=new Map(), selectedImages=new Map(), overrides=new Map(), approximate=new Map();
   for(let i=0;i<d.captions.length;i+=d.group)groups.push(d.captions.slice(i,i+d.group).map(c=>c.text).join(' '));
   let ranges=groups.map((_,i)=>({start:i?d.captions[i*d.group].start:0,end:d.captions[(i+1)*d.group]?.start??storyboardLength(d.source)}));
   const original=typeof S==='undefined'?[]:S.shots;
   const repairSnapshot=JSON.stringify(original);
   const gapScenes=artworkGapScenes(original,A,ranges,groups,storyboardLength(d.source),(d.style||'abstract texture').slice(0,500));
-  if(repair){ranges=gapScenes.map(({start,end})=>({start,end}));groups.splice(0,groups.length,...gapScenes.map(g=>g.query));}
-  const unchanged=()=>!repair||JSON.stringify(S.shots)===repairSnapshot;
-  show(repair?'Repair black gaps':'Find artwork',`<div class="stack"><div class="row"><button id="artRepair" class="outline compact">${repair?'Rescan gaps':'Repair black gaps ('+gapScenes.length+')'}</button><span class="small">${repair?gapScenes.length+' missing intervals · other clips preserved':''}</span></div><label>Scene<select id="artScene"><option value="-1">Custom search</option>${groups.map((g,i)=>`<option value="${i}">${i+1} · ${repair?timecode(ranges[i].start)+'–'+timecode(ranges[i].end)+' · ':''}${esc(g.slice(0,100))}</option>`).join('')}</select></label><div class="artSearchFields"><label>Keywords / visual description<input id="artQuery" maxlength="500"></label><label>Source<select id="artSource"><option value="all">All sources</option><option value="openverse">Openverse</option><option value="commons">Wikimedia Commons</option><option value="chicago">Art Institute of Chicago</option><option value="met">Metropolitan Museum</option><option value="loc">Library of Congress</option><option value="cleveland">Cleveland Museum of Art</option><option value="wellcome">Wellcome Collection</option><option value="flickr">Flickr · via Openverse</option><option value="stocksnap">StockSnap · via Openverse</option><option value="commons-video">Wikimedia · video footage</option><option value="website">Website crawler</option></select></label><label>Connection<select id="artConnection"><option value="browser">Browser · direct</option><option value="server">Studio server</option></select></label></div><p class="small"><span id="artConnectionHint">Direct browser access · no API keys or AI tokens. Public repositories receive visual keywords. Browser-reported licence metadata. Made with Openverse.</span></p><div id="artWebsiteFields" hidden><label>Public website URL<input id="artWebsite" type="url" placeholder="https://example.org/gallery"></label><div class="row"><label>Assets<select id="artWebsiteKind"><option value="all">Images and video</option><option value="image">Images only</option><option value="video">Video only</option></select></label></div><label class="check"><input type="checkbox" id="artWebsitePermission"> I have permission to reuse the assets from this website, including any embedded sources.</label><p class="small">Otherwise only assets with explicit reusable licence metadata qualify. Up to 8 linked pages, cached for 10 minutes. No paywalls or login. Imported video is silent and loops to fill longer scenes.</p></div><label>Timeline placement<select id="artPlacement"><option value="review">Review results first</option><option value="live" ${follow?'selected':''}>Live · place and follow each scene</option></select></label><label>When no exact match<select id="artFallback"><option value="broaden">Broader matches + nearby stills</option><option value="strict">Leave unmatched</option></select></label><button id="artAuto" class="primary" ${groups.length?'':'disabled'}>${repair?'Search and replace missing intervals':'Find and import artwork for all scenes'}</button><button id="artCancel" class="outline" disabled>Stop automatic search</button><div class="actions"><button id="artBack" class="outline">Back</button><button id="artProbe" class="outline">Test connections</button><button id="artSearch" class="primary">Search artwork</button></div><p id="artStatus" role="status" aria-live="polite"></p><div id="artAlternatives" class="artAlternatives"></div><details id="artDiagnostics" hidden><summary>Search details</summary><div id="artLog" class="small" role="log"></div></details><div id="artResults" class="storyResultGrid"></div><div class="row"><label>Image framing<select id="artFit"><option value="cover" selected>Fill frame · crop edges</option><option value="contain">Entire image · allow borders</option></select></label><div class="spacer"></div><button id="artFitExisting" class="outline" disabled>Apply to existing artwork</button></div><button id="artApply" class="primary" disabled>Apply selected scene sequence</button></div>`,true);
+  const selectedScope=Array.isArray(selectionIndices), partial=repair||selectedScope;
+  const scoped=selectedScope?artworkSelectionScenes(original,selectionIndices,ranges,groups,(d.style||'abstract texture').slice(0,500)):gapScenes;
+  if(partial){ranges=scoped.map(({start,end})=>({start,end}));groups.splice(0,groups.length,...scoped.map(g=>g.query));}
+  const unchanged=()=>!partial||(JSON.stringify(S.shots)===repairSnapshot&&storyboardSourceMatches(d.source));
+  show(selectedScope?'Refresh selected clips':repair?'Fill missing sections':'Find artwork',`<div class="stack"><div class="row"><button id="artRepair" class="outline compact">${repair?'Rescan gaps':'Fill missing sections ('+gapScenes.length+')'}</button><span class="small">${partial?scoped.length+(selectedScope?' selected clips':' missing intervals')+' · other clips preserved':''}</span></div><label>Scene<select id="artScene"><option value="-1">Custom search</option>${groups.map((g,i)=>`<option value="${i}">${i+1} · ${partial?timecode(ranges[i].start)+'–'+timecode(ranges[i].end)+' · ':''}${esc(g.slice(0,100))}</option>`).join('')}</select></label><div class="artSearchFields"><label>Keywords / visual description<input id="artQuery" maxlength="500"></label><label>Source<select id="artSource"><option value="all">All sources</option><option value="openverse">Openverse</option><option value="commons">Wikimedia Commons</option><option value="chicago">Art Institute of Chicago</option><option value="met">Metropolitan Museum</option><option value="loc">Library of Congress</option><option value="cleveland">Cleveland Museum of Art</option><option value="wellcome">Wellcome Collection</option><option value="flickr">Flickr · via Openverse</option><option value="stocksnap">StockSnap · via Openverse</option><option value="commons-video">Wikimedia · video footage</option><option value="website">Website crawler</option></select></label><label>Connection<select id="artConnection"><option value="browser">Browser · direct</option><option value="server">Studio server</option></select></label></div><p class="small"><span id="artConnectionHint">Direct browser access · no API keys or AI tokens. Public repositories receive visual keywords. Browser-reported licence metadata. Made with Openverse.</span></p><div id="artWebsiteFields" hidden><label>Public website URL<input id="artWebsite" type="url" placeholder="https://example.org/gallery"></label><div class="row"><label>Assets<select id="artWebsiteKind"><option value="all">Images and video</option><option value="image">Images only</option><option value="video">Video only</option></select></label></div><label class="check"><input type="checkbox" id="artWebsitePermission"> I have permission to reuse the assets from this website, including any embedded sources.</label><p class="small">Otherwise only assets with explicit reusable licence metadata qualify. Up to 8 linked pages, cached for 10 minutes. No paywalls or login. Imported video is silent and loops to fill longer scenes.</p></div><label>Timeline placement<select id="artPlacement"><option value="review">Review results first</option><option value="live" ${follow?'selected':''}>Live · place and follow each scene</option></select></label><label>When no exact match<select id="artFallback"><option value="broaden">Broader matches + nearby stills</option><option value="strict">Leave unmatched</option></select></label><button id="artAuto" class="primary" ${groups.length?'':'disabled'}>${selectedScope?'Find replacements for selected clips':repair?'Search and replace missing intervals':'Find and import artwork for all scenes'}</button><button id="artCancel" class="outline" disabled>Stop automatic search</button><div class="actions"><button id="artBack" class="outline">Back</button><button id="artProbe" class="outline">Test connections</button><button id="artSearch" class="primary">Search artwork</button></div><p id="artStatus" role="status" aria-live="polite"></p><div id="artAlternatives" class="artAlternatives"></div><details id="artDiagnostics" hidden><summary>Search details</summary><div id="artLog" class="small" role="log"></div></details><div id="artResults" class="storyResultGrid"></div><div class="row"><label>Image framing<select id="artFit"><option value="cover" selected>Fill frame · crop edges</option><option value="contain">Entire image · allow borders</option></select></label><div class="spacer"></div><button id="artFitExisting" class="outline" ${partial?'hidden':''} disabled>Apply to existing artwork</button></div><button id="artApply" class="primary" disabled>Apply selected scene sequence</button></div>`,true);
   const rememberAsset=asset=>{A[asset.id]=asset;if(!project.assets.some(a=>a.id===asset.id))project.assets.unshift(asset);mediaBin();refreshStorage();};
   const apply=$('#artApply'), framing=$('#artFit'), existingFit=$('#artFitExisting');
   framing.value='cover';
   if(follow)$('#artPlacement').value='live';
   const artworkIndices=()=>typeof S==='undefined'?[]:S.shots.flatMap((c,i)=>A[c.id]?.origin==='artwork'?[i]:[]);
-  const refreshFit=()=>{existingFit.disabled=!artworkIndices().length;};
+  const refreshFit=()=>{existingFit.disabled=partial||!artworkIndices().length;};
   refreshFit();
   existingFit.onclick=()=>{
     if(project.id!==pid)return;
-    setClipFraming(artworkIndices(),framing.value);
+    setClipFraming(selectedScope?artworkIndices().filter(i=>selectionIndices.includes(i)):artworkIndices(),framing.value);
     status.textContent='Framing updated for existing artwork clips.';
   };
   let blankId=null;
   const updateApply=()=>{apply.disabled=!chosen.size;apply.textContent=`Apply ${chosen.size} selected scene${chosen.size===1?'':'s'} to timeline`;};
   apply.onclick=async()=>{
     if(project.id!==pid||!storyboardSourceMatches(d.source))return tell('Soundtrack changed.');
-    if(!unchanged())return tell('Timeline changed. Reopen Repair black gaps to rescan.');
+    if(!unchanged())return tell('Timeline changed. Reopen storyboard to select the current intervals.');
     if(!chosen.size)return;
     apply.disabled=true;auto.disabled=true;search.disabled=true;probe.disabled=true;connection.disabled=true;
     try{
@@ -731,8 +767,8 @@ function artworkPanel(d, follow=false, repair=false, settings=null) {
         next=artworkSequence(S.shots,ranges,selection,blankId,mode);
       }
       if(project.id!==pid||!storyboardSourceMatches(d.source)||JSON.stringify(S.shots)!==snapshot)throw Error('Timeline changed; retry application.');
-      stop();edit('Placed licensed artwork storyboard',()=>{S.shots=next;lane='video';selected=0;pos=0;multiClips.clear();selectionAnchor=-1;});
-      status.textContent=`Placed ${selection.size} scenes. Other footage preserved. Use Repair black gaps to find remaining placeholders.`;
+      stop();edit(partial?'Updated storyboard sections':'Placed licensed artwork storyboard',()=>{S.shots=next;lane='video';pos=partial?ranges[Math.min(...selection.keys())].start:0;selected=partial?pictureIndexAtHead():0;multiClips.clear();selectionAnchor=-1;});
+      status.textContent=`Placed ${selection.size} scenes. Other footage preserved. Use Storyboard → Fill missing sections to find remaining placeholders.`;
       auto.textContent=repair?'Rescan gaps before retrying':'Retry missing scenes';refreshFit();
     }catch(e){status.textContent=e.message;}finally{updateApply();auto.disabled=false;search.disabled=false;probe.disabled=false;connection.disabled=false;}
   };
@@ -790,7 +826,7 @@ function artworkPanel(d, follow=false, repair=false, settings=null) {
   scene.onchange=()=>{query.value=sceneQuery(+scene.value);alternatives.replaceChildren();};
   query.oninput=()=>{const i=+scene.value;if(i>=0){if(query.value===(groups[i]||'').slice(0,500))overrides.delete(i);else overrides.set(i,query.value.trim());}};
   if(groups.length){scene.value='0';scene.onchange();}
-  $('#artBack').onclick=()=>storyboardPanel().catch(report);
+  $('#artBack').onclick=()=>partial?storyboardWorkflow():storyboardPanel().catch(report);
   const auto=$('#artAuto'), cancel=$('#artCancel');
   let cancelled=false;
   probe.onclick=async()=>{
@@ -810,7 +846,7 @@ function artworkPanel(d, follow=false, repair=false, settings=null) {
   };
   cancel.onclick=()=>{cancelled=true;status.textContent='Stopping after current request…';};
   auto.onclick=async()=>{
-    if(!unchanged())return tell('Timeline changed. Reopen Repair black gaps to rescan.');
+    if(!unchanged())return tell('Timeline changed. Reopen storyboard to select the current intervals.');
     const broaden=fallback.value==='broaden';
     const follow=$('#artPlacement')?.value==='live';
     let live=null;
@@ -932,7 +968,7 @@ function artworkPanel(d, follow=false, repair=false, settings=null) {
         link.href=item.source;link.target='_blank';link.rel='noopener noreferrer';link.textContent='Source / licence';
         button.textContent=sceneIndex>=0?'Use for scene '+(sceneIndex+1):'Import to media';button.className='outline';
         button.onclick=async()=>{
-          if(!unchanged())return tell('Timeline changed. Reopen Repair black gaps to rescan.');
+          if(!unchanged())return tell('Timeline changed. Reopen storyboard to select the current intervals.');
           let live=null;
           const mode=framing.value;
           if(sceneIndex>=0&&$('#artPlacement')?.value==='live'){

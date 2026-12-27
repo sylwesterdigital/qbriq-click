@@ -167,6 +167,23 @@ async function main(){
  c.artworkPanel({group:1,captions,source:fixtureMusic},false,true);c.S.shots=[shot('tail',24)];
  await $('#artAuto').onclick();assert.match(messages.at(-1),/Timeline changed/);
  assert.equal(artworkCalls.length,0);
+ // Refresh only selected existing clips, including a one-frame cut elsewhere.
+ reset([shot('tail',.042),shot('old',7.958,3,1.5),shot('tail',8),shot('old',8,12,1)]);
+ const prior=structuredClone(c.S.shots), replacement=item('replacement','Forest');
+ const selectedScenes=c.artworkSelectionScenes(c.S.shots,[2],[{start:0,end:8},{start:8,end:16},{start:16,end:24}],['router','forest','bear']);
+ assert.deepEqual(JSON.parse(JSON.stringify(selectedScenes)),[{start:8,end:16,query:'forest'}]);
+ responses=[{query:'forest',items:[replacement],errors:[]},{id:'replacement',kind:'image',origin:'artwork',attribution:replacement}];
+ c.artworkPanel({group:1,captions,source:fixtureMusic},false,false,null,[2]);
+ assert.equal($('#artFitExisting').disabled,true);
+ await $('#artAuto').onclick();await $('#artApply').onclick();
+ assert.deepEqual(JSON.parse(JSON.stringify(c.S.shots.slice(0,2))),prior.slice(0,2));
+ assert.equal(c.S.shots[2].id,'replacement');assert.equal(c.S.shots[2].duration,8);
+ assert.deepEqual(JSON.parse(JSON.stringify(c.S.shots[3])),prior[3]);
+ assert.equal(c.pos,8);assert.deepEqual(c.S.music,fixtureMusic);
+ reset([shot('tail',24)]);
+ c.artworkPanel({group:1,captions,source:fixtureMusic},false,false,null,[0]);
+ c.S.shots=[shot('old',24)];
+ await $('#artAuto').onclick();assert.equal(artworkCalls.length,0);assert.match(messages.at(-1),/Timeline changed/);
  console.log('PASS: live AI and artwork placement, preview following, multi-result polling, safe pause, stop, failure, review, sparse ranges, framing and preserved footage.');
 }
 main().catch(e=>{console.error(e);process.exitCode=1});

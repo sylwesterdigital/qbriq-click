@@ -323,9 +323,9 @@ function travel(src, dst, label) {
 function buttons() {
   $('[data-act=undo]').disabled = !undo.length;
   $('[data-act=redo]').disabled = !redo.length;
-  for (let act of ['split', 'duplicate', 'remove', 'trim'])
+  for (let act of ['split', 'remove'])
     $('#timeline [data-act=' + act + ']').disabled = !currentClip();
-  $('#timeline [data-act=clipMenu]').disabled = !currentClip() && !clipCopy;
+  syncPlacementControls();
   syncPasteMode();
   imageDirector();
 }
