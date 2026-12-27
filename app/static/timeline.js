@@ -97,7 +97,8 @@ function renderClips(which, len, w) {
       const a = A[s.id],
         on = which === lane && (multiClips.size ? multiClips.has(i) : selected === i),
         px = (w * s.duration) / len;
-      const label = isAudio ? 'Audio' : 'Shot',
+      const gap=!isAudio&&a.origin==='timeline-gap';
+      const label = isAudio ? 'Audio' : gap?'Black gap':'Shot',
         num = String(i + 1).padStart(2, '0');
       const badge = [
         a.reverseOf ? '↤' : '',
@@ -112,13 +113,13 @@ function renderClips(which, len, w) {
           ? ` · Source ${s.start}s–${roundTime(sourceTime(s, s.duration))}s · Drag ↔ or ${slipKey}-drag to slip`
           : '',
         title = `${label} ${num} · ${name} · ${s.duration}s ${badge}${hint} · Right-click for actions`;
-      const content = isAudio ? clipWaveform(s, px) + `<span>${name}</span>` : `<b>${num}</b>`;
+      const content = isAudio ? clipWaveform(s, px) + `<span>${name}</span>` : `<b>${gap?'GAP':num}</b>`;
       const slip = limit
         ? `<i class="slipTrack" aria-hidden="true"><i data-slip style="--at:${slipPosition(s.start, limit)}"
             title="Drag to slip · left for earlier, right for later · ${slipKey}-drag for fine control">↔${px >= 110 ? ' Slip' : ''}</i></i>`
         : '';
       return `<button draggable="true" title="${title}" aria-label="${title}" aria-pressed="${on}" data-${isAudio ? 'music' : 'shot'}="${i}"
-      class="${isAudio ? 'waveBox' : 'shot'} clip ${on ? 'on' : ''} ${px < 38 ? 'narrow' : ''}"
+      class="${isAudio ? 'waveBox' : 'shot'} clip ${gap?'storyboardGap':''} ${on ? 'on' : ''} ${px < 38 ? 'narrow' : ''}"
       style="width:${(100 * s.duration) / len}%;${isAudio ? '' : `background-image:url(${file(s.id, true)})`}">
       ${content}${badge ? `<em>${badge}</em>` : ''}${slip}
       <i data-edge="left" title="Drag to trim start"></i><i data-edge="right" title="Drag to trim end"></i>

@@ -2668,3 +2668,8 @@ dialog.fxDialog {width:min(1080px,96vw);max-height:94dvh;}
 #timeline #assetPlacement, #timeline #assetPlacementLength { width: auto; max-width: 150px; min-width: 0; flex: 0 1 auto; }
 
 .captionOverlay.captionFixedLeft { text-align:left; transform-origin:0 100%; transform:translate(0,-100%) rotate(var(--cc-rotation,0deg)) scale(var(--cc-scale,1)); max-width:min(var(--cc-visible-width,89%),calc(var(--cc-view-width,100%) * (0.945 - var(--cc-x,.055)))); }
+
+/* Unmistakable repair targets without hiding the black preview. */
+.shot.storyboardGap{background-image:repeating-linear-gradient(135deg,#42301e 0 5px,#201c18 5px 10px)!important;box-shadow:inset 0 0 0 1px #dc9a42;}
+.shot.storyboardGap b{color:#ffd08a;font-weight:700;}
+.shot.storyboardGap.narrow b{display:block;left:2px;font-size:8px;}

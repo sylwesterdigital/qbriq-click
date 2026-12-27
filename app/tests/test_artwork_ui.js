@@ -22,7 +22,7 @@ const c={console,FormData,Blob,URL,AbortController,setTimeout,clearTimeout,proje
 vm.createContext(c);
 vm.runInContext(fs.readFileSync(path.join(__dirname,'../static/artwork-browser.js'),'utf8'),c);
 const source=fs.readFileSync(path.join(__dirname,'../static/storyboard.js'),'utf8');
-vm.runInContext(source.slice(source.indexOf('function artworkPanel('),source.indexOf('// Context-sensitive image director')),c);
+vm.runInContext(source.slice(source.indexOf('function artworkGapScenes('),source.indexOf('// Context-sensitive image director')),c);
 const n=id=>nodes.get('#'+id);
 const draft={group:1,captions:[{start:0,text:'router'},{start:3,text:'bear'},{start:6,text:'forest'}]};
 const item={title:'Router',source:'https://example.org/router',image:'https://api.openverse.org/v1/images/a/thumb/',token:'token',license:'CC0',repository:'Openverse',collection:'flickr',relevance:8};

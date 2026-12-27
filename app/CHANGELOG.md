@@ -1,5 +1,10 @@
 # Release history
 
+## v0.2.110
+- Add default artwork fallback matching: try nearby caption or visual-direction keywords, then weaker licensed results; reuse the closest available artwork still for otherwise empty scenes. Strict mode remains available. Label approximate matches and remaining intervals; do not bypass source refusals or rate limits.
+- Add Repair black gaps in Storyboard and Find artwork, with timestamped missing intervals, caption-aware splitting, preserved non-placeholder clips and soundtrack, review/live placement, rescan and stale-timeline protection. Include uncovered soundtrack tail; deliberately black user footage is not detected or replaced.
+- Mark explicit black timeline placeholders with amber striped GAP thumbnails. Add regression coverage of partial-gap repair, fallback reuse, weak matches, stale targets and review/live placement.
+
 ## v0.2.109
 - Add public HTTPS website crawler in Find artwork: linked-page indexing, HTML and structured media metadata, reusable licence checks or explicit user-confirmed permission, bounded requests, robots rules, public-IP DNS pinning and signed imports.
 - Add dedicated Flickr and StockSnap search filters through Openverse, and Wikimedia Commons video search. Web video imports are silent; trim or loop to caption intervals without altering the soundtrack.

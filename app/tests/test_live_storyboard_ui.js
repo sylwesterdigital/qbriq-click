@@ -53,7 +53,7 @@ function reset(shots=[]){
  c.S.ratio='16:9';c.project=project;project.jobs=[];project.assets=[];
  c.A={old:{id:'old',kind:'video'},tail:{id:'tail',kind:'image'}};
  c.modal.open=false;c.playing=false;c.trimDrag=null;c.pending=new Set(['j']);c.pollFailures=0;
- edits=[];seeks=[];messages=[];saves=0;popups=0;details=0;statusList=[];assetList=[];
+ edits=[];seeks=[];messages=[];saves=0;popups=0;details=0;statusList=[];assetList=[];artworkCalls=[];
  scroll.scrollLeft=0;
 }
 function update(ids,status='waiting',kind='image',scenes=plan){
@@ -108,10 +108,65 @@ async function main(){
   {query:'forest',items:[],errors:[]},{query:'bear',items:[third],errors:[]},{id:'c',kind:'image',attribution:third}];
  c.artworkPanel({group:1,captions,source:fixtureMusic},true);
  assert.equal($('#artPlacement').value,'live');
+ $('#artFallback').value='strict';
  await $('#artAuto').onclick();
  assert.deepEqual(Array.from(c.S.shots,x=>x.id),['a','gap','c']);assert.deepEqual(seeks,[2,16]);
  assert.equal(c.S.shots[0].fit,'cover');assert.equal(c.modal.open,false);assert.equal(current(),null);
  assert.equal(artworkCalls.length,5);assert.equal(popups,0);
+ // Repair only the tagged black spacer, split it at caption boundaries.
+ reset([shot('old',4,10,1.5),shot('gap',8),shot('tail',12)]);
+ c.A.gap={id:'gap',kind:'image',origin:'timeline-gap'};
+ c.A.tail.name='Intentional black image';
+ const expectedGaps=c.artworkGapScenes(c.S.shots,c.A,[{start:0,end:8},{start:8,end:16},{start:16,end:24}],['router','forest','bear'],24);
+ assert.deepEqual(JSON.parse(JSON.stringify(expectedGaps)),[{start:4,end:8,query:'router'},{start:8,end:12,query:'forest'}]);
+ const repaired=item('repair','Router artwork');
+ responses=[{query:'router',items:[repaired],errors:[]},{id:'repair',kind:'image',origin:'artwork',attribution:repaired},
+   {query:'forest',items:[],errors:[]},{query:'router',items:[repaired],errors:[]}];
+ c.artworkPanel({group:1,captions,source:fixtureMusic},true,true);
+ assert.equal($('#artFallback').value,'broaden');
+ await $('#artAuto').onclick();
+ assert.deepEqual(Array.from(c.S.shots,x=>x.id),['old','repair','repair','tail']);
+ assert.equal(c.S.shots[0].duration,4);assert.equal(c.S.shots[0].start,10);assert.equal(c.S.shots[0].speed,1.5);
+ assert.equal(c.S.shots.at(-1).duration,12);assert.equal(c.S.shots[1].duration,4);assert.equal(c.S.shots[2].duration,4);
+ assert.match(messages.at(-1),/1 fallback matches/);
+ assert.equal(artworkCalls.filter(x=>x.route.endsWith('/import')).length,1);
+ // A weak but licensed repository result is used when there is no stronger candidate.
+ reset([shot('gap',24)]);c.A.gap={id:'gap',kind:'image',origin:'timeline-gap'};
+ const weak={...item('weak','Landscape'),relevance:0};
+ responses=[{query:'forest',items:[weak],errors:[]},{id:'weak',kind:'image',origin:'artwork',attribution:weak}];
+ c.artworkPanel({group:1,captions:[{start:0,end:24,text:'forest'}],source:fixtureMusic},true,true);
+ await $('#artAuto').onclick();
+ assert.deepEqual(Array.from(c.S.shots,x=>x.id),['weak']);assert.match(messages.at(-1),/1 fallback matches/);
+ // Empty single-scene search uses visual direction rather than ending at a black frame.
+ reset([shot('gap',24)]);c.A.gap={id:'gap',kind:'image',origin:'timeline-gap'};
+ const neutral=item('neutral','Abstract texture');
+ responses=[{query:'unmatched',items:[],errors:[]},{query:'abstract texture',items:[neutral],errors:[]},{id:'neutral',kind:'image',origin:'artwork',attribution:neutral}];
+ c.artworkPanel({group:1,captions:[{start:0,end:24,text:'unmatched'}],source:fixtureMusic,style:'abstract texture'},true,true);
+ await $('#artAuto').onclick();
+ assert.deepEqual(Array.from(c.S.shots,x=>x.id),['neutral']);
+ assert.equal(artworkCalls[1].data.query,'abstract texture');assert.match(messages.at(-1),/1 fallback matches/);
+ // An uncovered soundtrack tail is included, but intentional black image pixels are not inspected.
+ const tailGaps=c.artworkGapScenes([shot('tail',10)],{tail:{kind:'image'}},[{start:0,end:24}],['forest'],24);
+ assert.deepEqual(JSON.parse(JSON.stringify(tailGaps)),[{start:10,end:24,query:'forest'}]);
+ // Review repair must not overwrite existing footage or change the soundtrack.
+ reset([shot('old',8,3,1.5),shot('gap',8),shot('tail',8)]);
+ c.A.gap={id:'gap',kind:'image',origin:'timeline-gap'};
+ const review=item('review','Forest');
+ responses=[{query:'forest',items:[review],errors:[]},{id:'review',kind:'image',origin:'artwork',attribution:review}];
+ c.artworkPanel({group:1,captions,source:fixtureMusic},false,true);
+ await $('#artAuto').onclick();
+ assert.deepEqual(Array.from(c.S.shots,x=>x.id),['old','gap','tail']);
+ await $('#artApply').onclick();
+ assert.deepEqual(Array.from(c.S.shots,x=>x.id),['old','review','tail']);
+ assert.equal(c.S.shots[0].start,3);assert.equal(c.S.shots[0].speed,1.5);
+ assert.deepEqual(c.S.music,fixtureMusic);assert.equal(edits.length,1);
+ $('#artRepair').onclick();
+ assert.match($('#artStatus').textContent,/No black placeholders/);
+ // If the cut changes while repair is open, no search or replacement may begin.
+ reset([shot('gap',24)]);c.A.gap={id:'gap',kind:'image',origin:'timeline-gap'};
+ c.artworkPanel({group:1,captions,source:fixtureMusic},false,true);c.S.shots=[shot('tail',24)];
+ await $('#artAuto').onclick();assert.match(messages.at(-1),/Timeline changed/);
+ assert.equal(artworkCalls.length,0);
  console.log('PASS: live AI and artwork placement, preview following, multi-result polling, safe pause, stop, failure, review, sparse ranges, framing and preserved footage.');
 }
 main().catch(e=>{console.error(e);process.exitCode=1});
