@@ -1,5 +1,10 @@
 # Release history
 
+## v0.2.112
+- Remove automatic nearby-still reuse from artwork sourcing. Broader search may select only unused results; unmatched gap intervals remain marked instead of being filled with repeated images.
+- Gap repair excludes media IDs and source identities already on the timeline, including earlier repair runs; validate search, manual selection, review and live placement. Reject overlaps with existing footage, duplicate replacements and videos that would require looping. Preserve untouched clip records exactly.
+- Regression coverage for repeated repair, distinct artwork, stale scope, duplicate asset aliases and short videos. Existing repeated clips are not automatically changed.
+
 ## v0.2.111
 - Consolidate add placement, conditional duration, and clipboard paste mode into one compact timeline control. Move duplicate, trim and keyboard shortcuts into the existing clip actions menu. Compact job status and responsive toolbar labels.
 - Storyboard opens a focused update workflow for existing edits: fill marked gaps, refresh selected picture clips using licensed artwork, or build/rebuild using the caption and generation settings. Selected refresh preserves timing, unrelated footage and soundtrack; stale cuts are rejected.

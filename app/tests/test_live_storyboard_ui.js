@@ -125,11 +125,32 @@ async function main(){
  c.artworkPanel({group:1,captions,source:fixtureMusic},true,true);
  assert.equal($('#artFallback').value,'broaden');
  await $('#artAuto').onclick();
- assert.deepEqual(Array.from(c.S.shots,x=>x.id),['old','repair','repair','tail']);
+ assert.deepEqual(Array.from(c.S.shots,x=>x.id),['old','repair','gap','tail']);
  assert.equal(c.S.shots[0].duration,4);assert.equal(c.S.shots[0].start,10);assert.equal(c.S.shots[0].speed,1.5);
  assert.equal(c.S.shots.at(-1).duration,12);assert.equal(c.S.shots[1].duration,4);assert.equal(c.S.shots[2].duration,4);
- assert.match(messages.at(-1),/1 fallback matches/);
+ assert.match(messages.at(-1),/1\/2 artwork scenes placed/);
  assert.equal(artworkCalls.filter(x=>x.route.endsWith('/import')).length,1);
+ // A subsequent repair cannot select artwork that already appears in the cut.
+ const existing=structuredClone(c.S.shots);
+ const fresh=item('fresh','Forest');
+ responses=[{query:'forest',items:[repaired,fresh],errors:[]},{id:'fresh',kind:'image',origin:'artwork',attribution:fresh}];
+ c.artworkPanel({group:1,captions,source:fixtureMusic},false,true);
+ await $('#artAuto').onclick();await $('#artApply').onclick();
+ assert.deepEqual(Array.from(c.S.shots,x=>x.id),['old','repair','fresh','tail']);
+ assert.deepEqual(JSON.parse(JSON.stringify(c.S.shots[0])),existing[0]);assert.deepEqual(JSON.parse(JSON.stringify(c.S.shots[1])),existing[1]);assert.deepEqual(JSON.parse(JSON.stringify(c.S.shots[3])),existing[3]);
+ // Placement itself must reject an attempted overwrite or duplicate, regardless of search.
+ assert.throws(()=>c.artworkSequence(c.S.shots,[{start:0,end:4}],new Map([[0,'fresh']]),null,'cover',true),/cannot replace existing footage/);
+ assert.throws(()=>c.artworkSequence(existing,[{start:8,end:12}],new Map([[0,'repair']]),null,'cover',true),/already on the timeline/);
+ c.A.short={id:'short',kind:'video',duration:1};
+ assert.throws(()=>c.artworkSequence(existing,[{start:8,end:12}],new Map([[0,'short']]),null,'cover',true),/too short/);
+ // Different source records that resolve to the same imported asset are rejected.
+ reset([shot('tail',8),shot('gap',8),shot('old',8,2)]);
+ c.A.gap={id:'gap',kind:'image',origin:'timeline-gap'};
+ const alias=item('alias','Alias'), alternative=item('alternative','Alternative');
+ responses=[{query:'forest',items:[alias,alternative],errors:[]},{id:'tail',kind:'image',origin:'artwork',attribution:alias},{id:'alternative',kind:'image',origin:'artwork',attribution:alternative}];
+ c.artworkPanel({group:1,captions,source:fixtureMusic},false,true);
+ await $('#artAuto').onclick();await $('#artApply').onclick();
+ assert.deepEqual(Array.from(c.S.shots,x=>x.id),['tail','alternative','old']);
  // A weak but licensed repository result is used when there is no stronger candidate.
  reset([shot('gap',24)]);c.A.gap={id:'gap',kind:'image',origin:'timeline-gap'};
  const weak={...item('weak','Landscape'),relevance:0};
